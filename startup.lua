@@ -30,6 +30,7 @@ end
 local role = readRole()
 local label = (role == "hub" and "Pebble Home Server")
     or (role == "worker" and "Pebble Wired Worker")
+    or (role == "gps" and "Pebble GPS Tower")
     or "PebbleOS"
 
 term.setBackgroundColor(colors.black)
@@ -59,6 +60,8 @@ local ok, err = xpcall(function()
         require("pebble.server.hub").run()
     elseif role == "worker" then
         require("pebble.server.worker").run()
+    elseif role == "gps" then
+        require("pebble.server.gps_host").run()
     else
         require("pebble.os.os").run()
     end

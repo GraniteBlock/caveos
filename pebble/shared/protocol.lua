@@ -56,7 +56,7 @@ Protocol.TYPES = {
     profile_request = true,
     profile_snapshot = true,
 
-    -- Online apps: Chat, Mail, Directory
+    -- Online apps: Chat, Mail, Unified Messages (WhatsApp-style), Groups, GPS, Directory
     chat_send = true,
     chat_history_request = true,
     chat_message = true,
@@ -66,6 +66,19 @@ Protocol.TYPES = {
     mail_list = true,
     mail_delete = true,
     mail_result = true,
+    msg_threads_request = true,
+    msg_threads = true,
+    msg_history_request = true,
+    msg_history = true,
+    msg_send = true,
+    msg_received = true,
+    msg_create_group = true,
+    msg_group_add = true,
+    msg_group_leave = true,
+    msg_group_result = true,
+    gps_update = true,
+    gps_list_request = true,
+    gps_list = true,
     directory_request = true,
     directory_snapshot = true,
 
@@ -89,6 +102,14 @@ Protocol.SPECTATOR_ALLOWED = {
     mail_send = true,
     mail_list_request = true,
     mail_delete = true,
+    msg_threads_request = true,
+    msg_history_request = true,
+    msg_send = true,
+    msg_create_group = true,
+    msg_group_add = true,
+    msg_group_leave = true,
+    gps_update = true,
+    gps_list_request = true,
     directory_request = true,
 }
 

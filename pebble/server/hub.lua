@@ -91,7 +91,12 @@ function Hub.run()
     local loginFailures = {} -- "cid:lowerName" -> { count, lockedUntil }
     local chatHistory = Storage.loadTable(config.paths.serverChat, {})
     local mailboxes = Storage.loadTable(config.paths.serverMail, {})
+    local groups = Storage.loadTable(config.paths.serverGroups, {})
+    local dms = Storage.loadTable(config.paths.serverDms, {})
+    local locations = Storage.loadTable(config.paths.serverLocations, {})
     local lastChatAt = {}
+    local lastGpsSaveAt = {}
+    local consoleView = "lobbies"
     local logs = {}
 
     local function pushLog(msg)
@@ -195,6 +200,124 @@ function Hub.run()
         Transport.broadcast(env)
     end
 
+    local function buildGpsList()
+        local out = {}
+        for lower, loc in pairs(locations) do
+            if type(loc) == "table" and loc.sharing ~= false and type(loc.x) == "number" and type(loc.y) == "number" and type(loc.z) == "number" then
+                local s = Sessions.findByUsername(sessions, loc.username or lower)
+                out[#out + 1] = {
+                    username = loc.username or lower,
+                    x = loc.x,
+                    y = loc.y,
+                    z = loc.z,
+                    updatedAt = loc.updatedAt or 0,
+                    online = (s ~= nil and s.connected) and true or false,
+                    status = (s and s.connected) and s.status or "OFFLINE",
+                }
+            end
+        end
+        table.sort(out, function(a, b)
+            if a.online ~= b.online then return a.online end
+            return a.username:lower() < b.username:lower()
+        end)
+        return out
+    end
+
+    local function dmThreadId(userA, userB)
+        local a = tostring(userA):lower()
+        local b = tostring(userB):lower()
+        if a > b then a, b = b, a end
+        return "dm:" .. a .. ":" .. b
+    end
+
+    local function canAccessThread(threadID, lowerUser)
+        if threadID == "global" then return true end
+        if type(threadID) ~= "string" then return false end
+        local a, b = threadID:match("^dm:([a-z0-9_]+):([a-z0-9_]+)$")
+        if a and b then
+            return lowerUser == a or lowerUser == b
+        end
+        local g = groups[threadID]
+        if g and type(g.members) == "table" and g.members[lowerUser] ~= nil then
+            return true
+        end
+        return false
+    end
+
+    local function getThreadMessages(threadID)
+        if threadID == "global" then return chatHistory end
+        local a, b = threadID:match("^dm:([a-z0-9_]+):([a-z0-9_]+)$")
+        if a and b then
+            local key = a .. ":" .. b
+            return (dms[key] and dms[key].messages) or {}
+        end
+        local g = groups[threadID]
+        return (g and g.messages) or {}
+    end
+
+    local function buildThreadsFor(session)
+        local lower = session.username:lower()
+        local out = {}
+        local lastGlobal = chatHistory[#chatHistory]
+        out[#out + 1] = {
+            id = "global",
+            kind = "global",
+            name = "Everyone",
+            memberCount = Sessions.countOnline(sessions),
+            lastText = lastGlobal and (tostring(lastGlobal.sender) .. ": " .. tostring(lastGlobal.text)) or "Shared group chat",
+            lastAt = lastGlobal and (lastGlobal.at or 0) or 0,
+        }
+        -- Custom group chats where this user is a member
+        for gid, g in pairs(groups) do
+            if type(g) == "table" and type(g.members) == "table" and g.members[lower] ~= nil then
+                local mCount = 0
+                local mNames = {}
+                for _, disp in pairs(g.members) do
+                    mCount = mCount + 1
+                    mNames[#mNames + 1] = disp
+                end
+                table.sort(mNames, function(x, y) return x:lower() < y:lower() end)
+                local msgs = g.messages or {}
+                local lastM = msgs[#msgs]
+                out[#out + 1] = {
+                    id = gid,
+                    kind = "group",
+                    name = g.name or "Group",
+                    memberCount = mCount,
+                    members = mNames,
+                    lastText = lastM and (tostring(lastM.sender) .. ": " .. tostring(lastM.text)) or "No messages yet",
+                    lastAt = lastM and (lastM.at or 0) or (g.createdAt or 0),
+                }
+            end
+        end
+        -- Direct message threads involving this user
+        for key, conv in pairs(dms) do
+            local a, b = key:match("^([a-z0-9_]+):([a-z0-9_]+)$")
+            if a and b and (lower == a or lower == b) and type(conv) == "table" then
+                local peerKey = (lower == a) and b or a
+                local peerName = (conv.users and conv.users[peerKey]) or peerKey
+                local msgs = conv.messages or {}
+                local lastM = msgs[#msgs]
+                out[#out + 1] = {
+                    id = "dm:" .. key,
+                    kind = "dm",
+                    name = peerName,
+                    peer = peerName,
+                    memberCount = 2,
+                    lastText = lastM and tostring(lastM.text) or "Start chatting",
+                    lastAt = lastM and (lastM.at or 0) or 0,
+                }
+            end
+        end
+        table.sort(out, function(x, y)
+            if x.kind == "global" then return true end
+            if y.kind == "global" then return false end
+            if (x.lastAt or 0) ~= (y.lastAt or 0) then return (x.lastAt or 0) > (y.lastAt or 0) end
+            return tostring(x.name):lower() < tostring(y.name):lower()
+        end)
+        return out
+    end
+
     local function renderConsole()
         local state = {
             computerID = os.getComputerID and os.getComputerID() or 0,
@@ -203,6 +326,8 @@ function Hub.run()
             workers = Cluster.listWorkers(cluster),
             onlineCount = Sessions.countOnline(sessions),
             lobbies = Lobby.listSummaries(lobbies, Registry, sessions, Sessions),
+            gpsList = buildGpsList(),
+            view = consoleView,
             plugins = Registry.getIds(),
             logs = logs,
         }
@@ -549,6 +674,291 @@ function Hub.run()
             sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("mail_result", {
                 message = deleted and "Deleted" or "Not found",
             }, { requestID = msg.requestID, success = deleted }))
+            return
+        end
+
+        if mtype == "msg_threads_request" then
+            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_threads", {
+                threads = buildThreadsFor(session),
+            }, { requestID = msg.requestID, success = true }))
+            return
+        end
+
+        if mtype == "msg_history_request" then
+            local tid = type(payload.threadID) == "string" and payload.threadID or "global"
+            local lower = session.username:lower()
+            if not canAccessThread(tid, lower) then
+                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "forbidden", "No access to chat"))
+                return
+            end
+            local info = { id = tid, name = "Everyone", kind = "global" }
+            if tid == "global" then
+                info.memberCount = Sessions.countOnline(sessions)
+            elseif groups[tid] then
+                local g = groups[tid]
+                local mNames = {}
+                for _, disp in pairs(g.members or {}) do mNames[#mNames + 1] = disp end
+                table.sort(mNames, function(x, y) return x:lower() < y:lower() end)
+                info.kind = "group"
+                info.name = g.name or "Group"
+                info.members = mNames
+                info.memberCount = #mNames
+            else
+                local a, b = tid:match("^dm:([a-z0-9_]+):([a-z0-9_]+)$")
+                if a and b then
+                    local key = a .. ":" .. b
+                    local peerKey = (lower == a) and b or a
+                    info.kind = "dm"
+                    info.name = (dms[key] and dms[key].users and dms[key].users[peerKey]) or peerKey
+                end
+            end
+            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_history", {
+                thread = info,
+                messages = getThreadMessages(tid),
+            }, { requestID = msg.requestID, success = true }))
+            return
+        end
+
+        if mtype == "msg_send" then
+            local tid = type(payload.threadID) == "string" and payload.threadID or "global"
+            local text = type(payload.text) == "string" and payload.text:gsub("^%s+", ""):gsub("%s+$", "") or ""
+            if text == "" then
+                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "empty_message", "Message is empty"))
+                return
+            end
+            local now = Storage.nowEpoch()
+            if lastChatAt[session.sessionID] and (now - lastChatAt[session.sessionID]) < 400 then
+                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "rate_limit", "Slow down a moment"))
+                return
+            end
+            local lower = session.username:lower()
+
+            -- Allow starting a new DM directly by sending to "dm:<target>" or passing payload.peer
+            if payload.peer and type(payload.peer) == "string" then
+                local peer = payload.peer:gsub("^%s+", ""):gsub("%s+$", "")
+                if not Storage.isValidUsername(peer) then
+                    sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "bad_user", "Invalid username"))
+                    return
+                end
+                if peer:lower() == lower then
+                    sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "self_dm", "Pick another player"))
+                    return
+                end
+                tid = dmThreadId(session.username, peer)
+                local key = tid:sub(4)
+                if not dms[key] then
+                    dms[key] = { users = { [lower] = session.username, [peer:lower()] = peer }, messages = {} }
+                end
+            end
+
+            if not canAccessThread(tid, lower) then
+                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "forbidden", "Not a member of this chat"))
+                return
+            end
+
+            lastChatAt[session.sessionID] = now
+            local entry = {
+                id = Storage.randomId("m"),
+                threadID = tid,
+                sender = session.username,
+                text = text:sub(1, 160),
+                at = now,
+            }
+
+            if tid == "global" then
+                chatHistory[#chatHistory + 1] = entry
+                if #chatHistory > 60 then table.remove(chatHistory, 1) end
+                Storage.saveTable(config.paths.serverChat, chatHistory)
+                local pushEnv = Protocol.makeEnvelope("msg_received", entry, { success = true })
+                local legacyEnv = Protocol.makeEnvelope("chat_message", entry, { success = true })
+                for _, s in pairs(sessions.byId) do
+                    if s.connected then
+                        sendToSession(s, pushEnv)
+                        sendToSession(s, legacyEnv)
+                    end
+                end
+            elseif groups[tid] then
+                local g = groups[tid]
+                if not g.messages then g.messages = {} end
+                g.messages[#g.messages + 1] = entry
+                if #g.messages > 60 then table.remove(g.messages, 1) end
+                Storage.saveTable(config.paths.serverGroups, groups)
+                local pushEnv = Protocol.makeEnvelope("msg_received", entry, { success = true })
+                for memberKey in pairs(g.members) do
+                    local ms = Sessions.findByUsername(sessions, memberKey)
+                    if ms and ms.connected then sendToSession(ms, pushEnv) end
+                end
+            else
+                local a, b = tid:match("^dm:([a-z0-9_]+):([a-z0-9_]+)$")
+                local key = a .. ":" .. b
+                if not dms[key] then
+                    dms[key] = { users = { [a] = a, [b] = b }, messages = {} }
+                end
+                if not dms[key].users then dms[key].users = {} end
+                dms[key].users[lower] = session.username
+                if not dms[key].messages then dms[key].messages = {} end
+                dms[key].messages[#dms[key].messages + 1] = entry
+                if #dms[key].messages > 60 then table.remove(dms[key].messages, 1) end
+                Storage.saveTable(config.paths.serverDms, dms)
+                local pushEnv = Protocol.makeEnvelope("msg_received", entry, { success = true })
+                local sA = Sessions.findByUsername(sessions, a)
+                local sB = Sessions.findByUsername(sessions, b)
+                if sA and sA.connected then sendToSession(sA, pushEnv) end
+                if sB and sB.connected and (not sA or sB.sessionID ~= sA.sessionID) then sendToSession(sB, pushEnv) end
+            end
+
+            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("action_result", {
+                message = "Sent",
+                threadID = tid,
+            }, { requestID = msg.requestID, success = true }))
+            return
+        end
+
+        if mtype == "msg_create_group" then
+            local name = type(payload.name) == "string" and payload.name:gsub("^%s+", ""):gsub("%s+$", "") or ""
+            if #name < 1 then
+                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
+                    message = "Group name required",
+                }, { requestID = msg.requestID, success = false }))
+                return
+            end
+            name = name:sub(1, 18)
+            local gid = Storage.randomId("grp")
+            local members = { [session.username:lower()] = session.username }
+            local added = 0
+            if type(payload.members) == "table" then
+                for i = 1, math.min(#payload.members, 20) do
+                    local rawName = payload.members[i]
+                    if type(rawName) == "string" then
+                        local clean = rawName:gsub("^%s+", ""):gsub("%s+$", "")
+                        if Storage.isValidUsername(clean) and not members[clean:lower()] then
+                            members[clean:lower()] = clean
+                            added = added + 1
+                        end
+                    end
+                end
+            end
+            groups[gid] = {
+                id = gid,
+                name = name,
+                members = members,
+                messages = {},
+                createdBy = session.username,
+                createdAt = Storage.nowEpoch(),
+            }
+            Storage.saveTable(config.paths.serverGroups, groups)
+            pushLog("Group created: " .. name .. " (" .. session.username .. ")")
+            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
+                message = "Created " .. name,
+                threadID = gid,
+                threads = buildThreadsFor(session),
+            }, { requestID = msg.requestID, success = true }))
+            -- Notify added online members
+            for mk in pairs(members) do
+                if mk ~= session.username:lower() then
+                    local ms = Sessions.findByUsername(sessions, mk)
+                    if ms and ms.connected then
+                        sendToSession(ms, Protocol.makeEnvelope("msg_threads", { threads = buildThreadsFor(ms) }, { success = true }))
+                    end
+                end
+            end
+            return
+        end
+
+        if mtype == "msg_group_add" then
+            local gid = payload.threadID
+            local g = gid and groups[gid]
+            local lower = session.username:lower()
+            if not g or not g.members or g.members[lower] == nil then
+                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
+                    message = "Group not found",
+                }, { requestID = msg.requestID, success = false }))
+                return
+            end
+            local newUser = type(payload.username) == "string" and payload.username:gsub("^%s+", ""):gsub("%s+$", "") or ""
+            if not Storage.isValidUsername(newUser) then
+                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
+                    message = "Invalid username",
+                }, { requestID = msg.requestID, success = false }))
+                return
+            end
+            g.members[newUser:lower()] = newUser
+            Storage.saveTable(config.paths.serverGroups, groups)
+            local ms = Sessions.findByUsername(sessions, newUser)
+            if ms and ms.connected then
+                sendToSession(ms, Protocol.makeEnvelope("msg_threads", { threads = buildThreadsFor(ms) }, { success = true }))
+            end
+            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
+                message = "Added " .. newUser,
+                threadID = gid,
+            }, { requestID = msg.requestID, success = true }))
+            return
+        end
+
+        if mtype == "msg_group_leave" then
+            local gid = payload.threadID
+            local g = gid and groups[gid]
+            local lower = session.username:lower()
+            if g and g.members and g.members[lower] ~= nil then
+                g.members[lower] = nil
+                local remaining = 0
+                for _ in pairs(g.members) do remaining = remaining + 1 end
+                if remaining == 0 then groups[gid] = nil end
+                Storage.saveTable(config.paths.serverGroups, groups)
+                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
+                    message = "Left group",
+                    threads = buildThreadsFor(session),
+                }, { requestID = msg.requestID, success = true }))
+            else
+                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
+                    message = "Group not found",
+                }, { requestID = msg.requestID, success = false }))
+            end
+            return
+        end
+
+        if mtype == "gps_update" then
+            local lower = session.username:lower()
+            local now = Storage.nowEpoch()
+            if payload.sharing == false then
+                locations[lower] = {
+                    username = session.username,
+                    sharing = false,
+                    updatedAt = now,
+                }
+                Storage.saveTable(config.paths.serverLocations, locations)
+                return
+            end
+            local x = tonumber(payload.x)
+            local y = tonumber(payload.y)
+            local z = tonumber(payload.z)
+            if not x or not y or not z then return end
+            if math.abs(x) > 30000000 or math.abs(y) > 30000000 or math.abs(z) > 30000000 then return end
+            -- Round to 1 decimal place
+            x = math.floor(x * 10 + 0.5) / 10
+            y = math.floor(y * 10 + 0.5) / 10
+            z = math.floor(z * 10 + 0.5) / 10
+            local prev = locations[lower]
+            locations[lower] = {
+                username = session.username,
+                x = x,
+                y = y,
+                z = z,
+                sharing = true,
+                updatedAt = now,
+            }
+            local moved = (not prev) or (not prev.x) or (math.abs(prev.x - x) + math.abs(prev.y - y) + math.abs(prev.z - z) >= 3)
+            if moved or not lastGpsSaveAt[lower] or (now - lastGpsSaveAt[lower]) >= 15000 then
+                lastGpsSaveAt[lower] = now
+                Storage.saveTable(config.paths.serverLocations, locations)
+            end
+            return
+        end
+
+        if mtype == "gps_list_request" then
+            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("gps_list", {
+                locations = buildGpsList(),
+            }, { requestID = msg.requestID, success = true }))
             return
         end
 
@@ -1034,6 +1444,9 @@ function Hub.run()
                 else
                     pushLog(tostring(lErr))
                 end
+                renderConsole()
+            elseif a == keys.g then
+                consoleView = (consoleView == "gps") and "lobbies" or "gps"
                 renderConsole()
             elseif a == keys.u then
                 local uOk, Updater = pcall(require, "pebble.os.updater")

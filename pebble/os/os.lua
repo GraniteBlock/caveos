@@ -1,7 +1,8 @@
 -- pebble/os/os.lua
--- PebbleOS: custom lightweight OS for CC:Tweaked Advanced Pocket Computers (26x20).
--- Features auto-boot, zero-config first-run wizard, xpcall app isolation, safe palette
--- restoration, Ender Modem indicator, App Store, Themes, Settings, Files, and Shell.
+-- PebbleOS Smartphone UI for CC:Tweaked Advanced Pocket Computers (26x20).
+-- Visual 3x2 colored app icon grid, swipeable pages, persistent dock bar,
+-- top status bar with clock/signal/GPS dot, lock/password setup, OTA updates,
+-- and xpcall app isolation with safe palette restoration.
 
 local config = require("pebble.shared.config")
 local Storage = require("pebble.shared.storage")
@@ -14,6 +15,7 @@ local ThemeEditor = require("pebble.os.theme_editor")
 local AppStore = require("pebble.os.app_store")
 local FilesApp = require("pebble.os.files_app")
 local Updater = require("pebble.os.updater")
+local GpsClient = require("pebble.os.gps_client")
 
 local PebbleOS = {}
 
@@ -39,7 +41,6 @@ local function runSandboxed(name, fn, theme)
     local ok, err = xpcall(fn, function(e)
         return tostring(e)
     end)
-    -- Always restore active theme palette if an app changed it.
     term.setCursorBlink(false)
     if not ok then
         Storage.log("ERROR", "App crashed [" .. tostring(name) .. "]: " .. tostring(err))
@@ -62,12 +63,180 @@ local function runSandboxed(name, fn, theme)
     end
 end
 
+-- Exact 3x2 icon tile layout for 26x20 Pocket Computer:
+-- 3 columns at x = 3, 11, 19 (each tile 6 wide x 3 tall + 1 label row below)
+-- 2 rows at y = 4, 10
+local TILE_XS = { 3, 11, 19 }
+local TILE_YS = { 4, 10 }
+local TILE_W = 6
+local TILE_H = 3
+local PER_PAGE = 6
+
+local function buildIconList()
+    local items = {
+        { id = "messages", label = "Msgs", hint = "Groups & DMs", bg = colors.green, fg = colors.white, g1 = " .--. ", g2 = " |==| ", g3 = " '--' " },
+        { id = "gps", label = "GPS", hint = "Radar & players", bg = colors.cyan, fg = colors.white, g1 = "  /\  ", g2 = " -++- ", g3 = "  \/  " },
+        { id = "chess", label = "Chess", hint = "Online 8x8", bg = colors.brown, fg = colors.white, g1 = "  _+  ", g2 = "  ##  ", g3 = " /__\ " },
+        { id = "connect4", label = "C4", hint = "Connect 4", bg = colors.blue, fg = colors.yellow, g1 = " o..o ", g2 = " .oo. ", g3 = " o..o " },
+        { id = "tictactoe", label = "TTT", hint = "Tic-Tac-Toe", bg = colors.purple, fg = colors.white, g1 = " X|O  ", g2 = " -+-  ", g3 = " O|X  " },
+        { id = "directory", label = "People", hint = "Online & ranks", bg = colors.orange, fg = colors.black, g1 = " [1]  ", g2 = " [2]  ", g3 = " [3]  " },
+        { id = "store", label = "Store", hint = "Get more apps", bg = colors.lime, fg = colors.black, g1 = " .--. ", g2 = " |++| ", g3 = " '--' " },
+        { id = "status", label = "Hub", hint = "Status & update", bg = colors.lightBlue, fg = colors.black, g1 = " ==== ", g2 = " =  = ", g3 = " ==== " },
+        { id = "themes", label = "Themes", hint = "Colors & style", bg = colors.magenta, fg = colors.white, g1 = " #### ", g2 = " #  # ", g3 = " #### " },
+        { id = "files", label = "Files", hint = "Browse storage", bg = colors.gray, fg = colors.white, g1 = " ___  ", g2 = "|   | ", g3 = "|___| " },
+        { id = "settings", label = "Set", hint = "Prefs & pass", bg = colors.lightGray, fg = colors.black, g1 = "  /\  ", g2 = " <**> ", g3 = "  \/  " },
+        { id = "shell", label = "Shell", hint = "CraftOS CLI", bg = colors.black, fg = colors.lime, g1 = "      ", g2 = " >_   ", g3 = "      " },
+    }
+    local installed = AppStore.loadInstalled()
+    local extraIds = {}
+    for id in pairs(installed) do extraIds[#extraIds + 1] = id end
+    table.sort(extraIds)
+    for _, id in ipairs(extraIds) do
+        local a = installed[id]
+        local letter = tostring(a.name or "A"):sub(1, 2):upper()
+        items[#items + 1] = {
+            id = "app:" .. id,
+            label = tostring(a.name):sub(1, 6),
+            hint = "v" .. tostring(a.version),
+            entry = a.entry,
+            bg = colors.teal or colors.cyan,
+            fg = colors.white,
+            g1 = "      ",
+            g2 = string.format("  %-2s  ", letter),
+            g3 = "      ",
+        }
+    end
+    return items
+end
+
+local function centerText(s, width)
+    s = tostring(s or "")
+    if #s >= width then return s:sub(1, width) end
+    local left = math.floor((width - #s) / 2)
+    return string.rep(" ", left) .. s .. string.rep(" ", width - #s - left)
+end
+
+local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, hasGps)
+    local w, h = term.getSize()
+    term.setBackgroundColor(theme.interface.background)
+    term.clear()
+
+    -- Top phone status bar (row 1)
+    term.setCursorPos(1, 1)
+    term.setBackgroundColor(theme.interface.panel)
+    term.setTextColor(theme.interface.text)
+    local clk = formatClock()
+    term.write(" " .. clk .. " ")
+    term.setTextColor(Transport.hasWireless() and colors.lime or colors.red)
+    term.write(Transport.hasWireless() and "SIG" or "OFF")
+    term.setTextColor(theme.interface.muted)
+    term.write(" ")
+    term.setTextColor(hasGps and colors.cyan or colors.lightGray)
+    term.write(hasGps and "GPS" or "---")
+    local nameTag = tostring(settings.username or ""):sub(1, math.max(1, w - 16))
+    local pad = math.max(1, w - 15 - #nameTag)
+    term.setTextColor(theme.interface.text)
+    term.write(string.rep(" ", pad) .. nameTag .. " ")
+
+    -- Subtle user welcome line on row 2
+    writePad(2, " PebbleOS " .. config.version:sub(1, 3), theme.interface.muted, theme.interface.background)
+
+    -- Draw 3x2 visual icon grid for current page
+    local startIdx = (page - 1) * PER_PAGE + 1
+    for slot = 0, PER_PAGE - 1 do
+        local idx = startIdx + slot
+        local app = icons[idx]
+        if not app then break end
+        local col = slot % 3
+        local row = math.floor(slot / 3)
+        local x = TILE_XS[col + 1]
+        local y = TILE_YS[row + 1]
+        local isSel = (idx == selIdx)
+
+        -- Selection outline frame on selected icon
+        if isSel then
+            term.setBackgroundColor(theme.interface.accent)
+            term.setTextColor(theme.interface.accent)
+            term.setCursorPos(x - 1, y - 1)
+            term.write(string.rep(" ", TILE_W + 2))
+            for ty = 0, TILE_H - 1 do
+                term.setCursorPos(x - 1, y + ty)
+                term.write(" ")
+                term.setCursorPos(x + TILE_W, y + ty)
+                term.write(" ")
+            end
+        end
+
+        local glyphs = { app.g1, app.g2, app.g3 }
+        for ty = 0, TILE_H - 1 do
+            term.setCursorPos(x, y + ty)
+            term.setBackgroundColor(app.bg)
+            term.setTextColor(app.fg)
+            term.write(glyphs[ty + 1] or string.rep(" ", TILE_W))
+        end
+
+        -- App label right under icon tile
+        term.setCursorPos(x - 1, y + TILE_H)
+        term.setBackgroundColor(isSel and theme.interface.accent or theme.interface.background)
+        term.setTextColor(isSel and colors.black or theme.interface.text)
+        term.write(centerText(app.label, TILE_W + 2))
+    end
+
+    -- Page indicator dots (row 16)
+    local dots = ""
+    for p = 1, totalPages do
+        dots = dots .. (p == page and "*" or "o") .. (p < totalPages and " " or "")
+    end
+    writePad(16, centerText(dots, w), theme.interface.accent, theme.interface.background)
+
+    -- Selected app subtitle (row 18)
+    local sel = icons[selIdx]
+    if sel then
+        writePad(18, centerText(sel.hint, w), theme.interface.muted, theme.interface.background)
+    end
+
+    -- Persistent Smartphone Dock Bar (rows 19-20)
+    term.setBackgroundColor(theme.interface.panel)
+    term.setCursorPos(1, 19)
+    term.write(string.rep(" ", w))
+    term.setCursorPos(1, 20)
+    local dock = {
+        { label = " MSGS ", fg = colors.lime },
+        { label = " GPS  ", fg = colors.cyan },
+        { label = " SET  ", fg = colors.white },
+        { label = " <PG> ", fg = theme.interface.accent },
+    }
+    term.setCursorPos(2, 19)
+    for i = 1, #dock do
+        term.setBackgroundColor(theme.interface.panel)
+        term.setTextColor(dock[i].fg)
+        term.write(dock[i].label)
+    end
+    writePad(20, "  Tap icon or Ent  Q=Off", theme.interface.muted, theme.interface.panel)
+end
+
+local function hitTestGrid(bx, by, page, totalIcons)
+    local startIdx = (page - 1) * PER_PAGE + 1
+    for slot = 0, PER_PAGE - 1 do
+        local idx = startIdx + slot
+        if idx > totalIcons then break end
+        local col = slot % 3
+        local row = math.floor(slot / 3)
+        local x = TILE_XS[col + 1]
+        local y = TILE_YS[row + 1]
+        if bx >= x - 1 and bx <= x + TILE_W and by >= y - 1 and by <= y + TILE_H then
+            return idx
+        end
+    end
+    return nil
+end
+
 function PebbleOS.run()
     local settings = Settings.load()
     local theme = Themes.load(settings.themeName)
     Themes.apply(term, theme, settings.paletteRemapping)
 
-    -- Zero-config first-run setup: ask for username + password once.
+    -- Zero-config first-run setup: ask for username + password once per device.
     if not settings.firstRunDone or settings.username == "" then
         SettingsUI.promptUsername(settings, theme, "Welcome to PebbleOS")
     end
@@ -75,10 +244,8 @@ function PebbleOS.run()
         SettingsUI.promptPassword(settings, theme, "Set Password", "Protects " .. settings.username)
     end
 
-    -- Attempt to open Ender/wireless modem automatically (non-fatal if absent).
     Transport.openWireless()
 
-    -- Check for OTA updates silently on boot (preserves /pebble_data/, never blocks offline).
     if settings.autoUpdate ~= false then
         pcall(Updater.autoCheckAndUpdate, "pocket", false)
         Themes.apply(term, theme, settings.paletteRemapping)
@@ -93,199 +260,159 @@ function PebbleOS.run()
         Themes.apply(term, theme, settings.paletteRemapping)
     end
 
-    local function runAppsDrawer()
-        local cursor = 1
-        local scroll = 0
-        while true do
-            local apps = {
-                { id = "chess", label = "Pebble Chess", hint = "Online 8x8 chess" },
-                { id = "connect4", label = "Connect 4", hint = "Online 7x6 game" },
-                { id = "tictactoe", label = "Tic-Tac-Toe", hint = "Online 3x3 game" },
-                { id = "chat", label = "Pebble Chat", hint = "Live server chat" },
-                { id = "mail", label = "Pebble Mail", hint = "Offline inbox" },
-                { id = "directory", label = "People Online", hint = "Players & ranks" },
-                { id = "status", label = "Server Status", hint = "Hub info & update" },
-            }
-            local installed = AppStore.loadInstalled()
-            local extraIds = {}
-            for id in pairs(installed) do extraIds[#extraIds + 1] = id end
-            table.sort(extraIds)
-            for _, id in ipairs(extraIds) do
-                local a = installed[id]
-                apps[#apps + 1] = {
-                    id = "app:" .. id,
-                    label = a.name,
-                    hint = "v" .. tostring(a.version),
-                    entry = a.entry,
-                }
-            end
-            apps[#apps + 1] = { id = "back", label = "Back", hint = "Home screen" }
-
-            if cursor > #apps then cursor = #apps end
-            local _, h = term.getSize()
-            local listTop = 3
-            local visible = math.max(1, h - 5)
-            if cursor <= scroll then scroll = cursor - 1 end
-            if cursor > scroll + visible then scroll = cursor - visible end
-
-            term.setBackgroundColor(theme.interface.background)
-            term.clear()
-            writePad(1, " Apps (" .. tostring(#apps - 1) .. ")", theme.interface.text, theme.interface.panel)
-            for i = 1, visible do
-                local idx = scroll + i
-                local a = apps[idx]
-                if not a then break end
-                local isSel = (idx == cursor)
-                writePad(listTop + i - 1, (isSel and " > " or "   ") .. a.label,
-                    isSel and theme.interface.text or theme.interface.muted,
-                    isSel and theme.interface.panel or theme.interface.background)
-            end
-            if apps[cursor] then
-                writePad(h - 1, " " .. apps[cursor].hint, theme.interface.muted, theme.interface.background)
-            end
-            writePad(h, " Ent/Tap Open  [Q] Back", theme.interface.text, theme.interface.panel)
-
-            local ev, a, b, c = os.pullEvent()
-            local pick = nil
-            if ev == "key" then
-                if a == keys.up or a == keys.w then cursor = cursor > 1 and cursor - 1 or #apps
-                elseif a == keys.down or a == keys.s then cursor = cursor < #apps and cursor + 1 or 1
-                elseif a == keys.enter then pick = apps[cursor]
-                elseif a == keys.q or a == keys.escape then return end
-            elseif ev == "mouse_click" then
-                local idx = scroll + (c - listTop) + 1
-                if c >= listTop and c < listTop + visible and apps[idx] then
-                    cursor = idx
-                    pick = apps[idx]
-                elseif c == h then
-                    return
+    local function launchApp(app)
+        if not app then return false end
+        if app.id == "messages" then
+            runModule("Messages", "pebble.apps.messages", function(m) m.run(settings, theme) end)
+        elseif app.id == "gps" then
+            runModule("GPS Radar", "pebble.apps.gps", function(m) m.run(settings, theme) end)
+        elseif app.id == "chess" then
+            runModule("Pebble Chess", "pebble.chess.screens", function(m) m.run(settings, theme) end)
+        elseif app.id == "connect4" then
+            runModule("Connect 4", "pebble.games.connect4_ui", function(m) m.run(settings, theme) end)
+        elseif app.id == "tictactoe" then
+            runModule("Tic-Tac-Toe", "pebble.games.tictactoe_ui", function(m) m.run(settings, theme) end)
+        elseif app.id == "directory" then
+            runModule("People Online", "pebble.apps.directory", function(m) m.run(settings, theme) end)
+        elseif app.id == "status" then
+            runModule("Server Status", "pebble.apps.server_status", function(m) m.run(settings, theme) end)
+        elseif app.id == "store" then
+            runSandboxed("App Store", function() AppStore.runUI(settings, theme) end, theme)
+        elseif app.id == "themes" then
+            runSandboxed("Theme Editor", function() theme = ThemeEditor.run(settings) or theme end, theme)
+        elseif app.id == "settings" then
+            runSandboxed("Settings", function() theme = SettingsUI.run(settings, theme) or theme end, theme)
+        elseif app.id == "files" then
+            runSandboxed("Files", function() FilesApp.run(theme) end, theme)
+        elseif app.id == "shell" then
+            return true
+        elseif app.entry then
+            runSandboxed(app.label, function()
+                if fs.exists(app.entry) then
+                    local ok, err = shell.run(app.entry)
+                    if not ok then error(err or "App exited with error") end
+                else
+                    error("Missing entry: " .. app.entry)
                 end
-            elseif ev == "terminate" then
-                return
-            end
-
-            if pick then
-                if pick.id == "back" then
-                    return
-                elseif pick.id == "chess" then
-                    runModule("Pebble Chess", "pebble.chess.screens", function(m) m.run(settings, theme) end)
-                elseif pick.id == "connect4" then
-                    runModule("Connect 4", "pebble.games.connect4_ui", function(m) m.run(settings, theme) end)
-                elseif pick.id == "tictactoe" then
-                    runModule("Tic-Tac-Toe", "pebble.games.tictactoe_ui", function(m) m.run(settings, theme) end)
-                elseif pick.id == "chat" then
-                    runModule("Pebble Chat", "pebble.apps.chat", function(m) m.run(settings, theme) end)
-                elseif pick.id == "mail" then
-                    runModule("Pebble Mail", "pebble.apps.mail", function(m) m.run(settings, theme) end)
-                elseif pick.id == "directory" then
-                    runModule("People Online", "pebble.apps.directory", function(m) m.run(settings, theme) end)
-                elseif pick.id == "status" then
-                    runModule("Server Status", "pebble.apps.server_status", function(m) m.run(settings, theme) end)
-                elseif pick.entry then
-                    runSandboxed(pick.label, function()
-                        if fs.exists(pick.entry) then
-                            local ok, err = shell.run(pick.entry)
-                            if not ok then error(err or "App exited with error") end
-                        else
-                            error("Missing entry: " .. pick.entry)
-                        end
-                    end, theme)
-                    Themes.apply(term, theme, settings.paletteRemapping)
-                end
-            end
+            end, theme)
+            Themes.apply(term, theme, settings.paletteRemapping)
         end
+        return false
     end
 
-    local cursor = 1
-    local clockTimer = os.startTimer(5)
+    local icons = buildIconList()
+    local page = 1
+    local selIdx = 1
+    local hasGps = (GpsClient.getLastFix() ~= nil)
+    local shouldExit = false
 
-    local entries = {
-        { id = "apps", label = "Apps", hint = "Games & online apps" },
-        { id = "store", label = "Get Apps", hint = "GitHub/Gist store" },
-        { id = "themes", label = "Themes", hint = "Edit colors" },
-        { id = "settings", label = "Settings", hint = "Prefs & updates" },
-        { id = "files", label = "Files", hint = "Browse disk" },
-        { id = "shell", label = "Shell", hint = "CraftOS" },
-    }
+    while not shouldExit do
+        icons = buildIconList()
+        local totalPages = math.max(1, math.ceil(#icons / PER_PAGE))
+        if page > totalPages then page = totalPages end
+        if selIdx > #icons then selIdx = #icons end
+        if selIdx < 1 then selIdx = 1 end
 
-    while true do
-        if cursor > #entries then cursor = #entries end
+        local chosenApp = nil
 
-        local w, h = term.getSize()
-        local modemLabel = Transport.hasWireless() and "M:OK" or "M:--"
-        local cid = "#" .. tostring(os.getComputerID and os.getComputerID() or 0)
-        local top = " " .. formatClock() .. "  " .. modemLabel .. string.rep(" ", math.max(1, w - 12 - #cid)) .. cid
-
-        term.setBackgroundColor(theme.interface.background)
-        term.clear()
-        writePad(1, top, theme.interface.text, theme.interface.panel)
-        writePad(2, " PebbleOS " .. config.version:sub(1, 3) .. " " .. settings.username, theme.interface.accent, theme.interface.background)
-
-        local listTop = 4
-        local maxRows = math.max(1, h - 5)
-        for i = 1, math.min(#entries, maxRows) do
-            local e = entries[i]
-            local isSel = (i == cursor)
-            local y = listTop + i - 1
-            writePad(y, (isSel and " > " or "   ") .. e.label,
-                isSel and theme.interface.text or theme.interface.muted,
-                isSel and theme.interface.panel or theme.interface.background)
-        end
-
-        local sel = entries[cursor]
-        if sel then
-            writePad(h - 1, " " .. sel.hint, theme.interface.muted, theme.interface.background)
-        end
-        writePad(h, " Tap/Enter Open  Q=Shell", theme.interface.text, theme.interface.panel)
-
-        local ev, a, b, c = os.pullEvent()
-        local chosen = nil
-        if ev == "timer" and a == clockTimer then
-            clockTimer = os.startTimer(10)
-        elseif ev == "key" then
-            if a == keys.up or a == keys.w then
-                cursor = cursor > 1 and cursor - 1 or #entries
-            elseif a == keys.down or a == keys.s then
-                cursor = cursor < #entries and cursor + 1 or 1
-            elseif a == keys.enter then
-                chosen = entries[cursor]
-            elseif a == keys.q then
-                break
+        -- Run UI + silent background GPS check side-by-side so clicks are never swallowed.
+        parallel.waitForAny(
+            function()
+                local clockTimer = os.startTimer(10)
+                while true do
+                    drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, hasGps)
+                    local ev, a, b, c = os.pullEvent()
+                    if ev == "timer" and a == clockTimer then
+                        clockTimer = os.startTimer(10)
+                    elseif ev == "pebble_gps_refreshed" then
+                        hasGps = (GpsClient.getLastFix() ~= nil)
+                    elseif ev == "key" then
+                        local startIdx = (page - 1) * PER_PAGE + 1
+                        if a == keys.right or a == keys.d then
+                            if selIdx < #icons then
+                                selIdx = selIdx + 1
+                                page = math.ceil(selIdx / PER_PAGE)
+                            else
+                                selIdx = 1; page = 1
+                            end
+                        elseif a == keys.left or a == keys.a then
+                            if selIdx > 1 then
+                                selIdx = selIdx - 1
+                                page = math.ceil(selIdx / PER_PAGE)
+                            else
+                                selIdx = #icons; page = totalPages
+                            end
+                        elseif a == keys.down or a == keys.s then
+                            local target = selIdx + 3
+                            if target <= math.min(#icons, startIdx + PER_PAGE - 1) then
+                                selIdx = target
+                            end
+                        elseif a == keys.up or a == keys.w then
+                            local target = selIdx - 3
+                            if target >= startIdx then
+                                selIdx = target
+                            end
+                        elseif a == keys.tab then
+                            page = (page % totalPages) + 1
+                            selIdx = (page - 1) * PER_PAGE + 1
+                        elseif a == keys.enter then
+                            chosenApp = icons[selIdx]
+                            return
+                        elseif a == keys.q then
+                            shouldExit = true
+                            return
+                        end
+                    elseif ev == "mouse_click" then
+                        if c == 19 then
+                            -- Dock bar taps
+                            if b >= 2 and b <= 7 then
+                                chosenApp = icons[1] -- Msgs
+                                return
+                            elseif b >= 8 and b <= 13 then
+                                chosenApp = icons[2] -- GPS
+                                return
+                            elseif b >= 14 and b <= 19 then
+                                chosenApp = icons[11] -- Set
+                                return
+                            elseif b >= 20 then
+                                page = (page % totalPages) + 1
+                                selIdx = (page - 1) * PER_PAGE + 1
+                            end
+                        elseif c == 16 and totalPages > 1 then
+                            page = (page % totalPages) + 1
+                            selIdx = (page - 1) * PER_PAGE + 1
+                        elseif c == 20 and b >= 19 then
+                            shouldExit = true
+                            return
+                        else
+                            local hit = hitTestGrid(b, c, page, #icons)
+                            if hit then
+                                selIdx = hit
+                                chosenApp = icons[hit]
+                                return
+                            end
+                        end
+                    elseif ev == "terminate" then
+                        shouldExit = true
+                        return
+                    end
+                end
+            end,
+            function()
+                -- Quiet background GPS locate loop while sitting on Home Screen.
+                while true do
+                    if settings.gpsShare ~= false and Transport.hasWireless() then
+                        pcall(GpsClient.locate, 1.0)
+                        os.queueEvent("pebble_gps_refreshed")
+                    end
+                    os.sleep(30)
+                end
             end
-        elseif ev == "mouse_click" then
-            local row = c - listTop + 1
-            if row >= 1 and row <= #entries then
-                cursor = row
-                chosen = entries[row]
-            elseif c == h then
-                break
-            end
-        elseif ev == "terminate" then
-            break
-        end
+        )
 
-        if chosen then
-            if chosen.id == "apps" then
-                runAppsDrawer()
-            elseif chosen.id == "store" then
-                runSandboxed("App Store", function()
-                    AppStore.runUI(settings, theme)
-                end, theme)
-            elseif chosen.id == "themes" then
-                runSandboxed("Theme Editor", function()
-                    theme = ThemeEditor.run(settings) or theme
-                end, theme)
-            elseif chosen.id == "settings" then
-                runSandboxed("Settings", function()
-                    theme = SettingsUI.run(settings, theme) or theme
-                end, theme)
-            elseif chosen.id == "files" then
-                runSandboxed("Files", function()
-                    FilesApp.run(theme)
-                end, theme)
-            elseif chosen.id == "shell" then
-                break
-            end
+        if chosenApp then
+            shouldExit = launchApp(chosenApp)
+            hasGps = (GpsClient.getLastFix() ~= nil)
         end
     end
 

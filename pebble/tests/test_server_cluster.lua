@@ -125,6 +125,14 @@ function ServerTests.run(assertFn)
     assertFn(Auth.verifyServer(tok1, srvSalt, srvHash) == true, "Server verifies correct salted password token")
     assertFn(Auth.verifyServer(tokBad, srvSalt, srvHash) == false, "Server rejects wrong password token")
     assertFn(Auth.verifyServer(tok1, "othersalt999999", srvHash) == false, "Different salt invalidates hash")
+
+    -- Unified Messages, Groups, and GPS protocol & config paths (v1.3.0)
+    local cfg = require("pebble.shared.config")
+    assertFn(cfg.paths.serverGroups ~= nil and cfg.paths.serverDms ~= nil, "Messages group/DM storage paths configured")
+    assertFn(cfg.paths.serverLocations ~= nil and cfg.paths.gpsHost ~= nil, "GPS storage paths configured")
+    assertFn(Protocol.TYPES["msg_threads_request"] == true and Protocol.SPECTATOR_ALLOWED["msg_send"] == true, "Messages protocol enabled")
+    assertFn(Protocol.TYPES["msg_create_group"] == true and Protocol.SPECTATOR_ALLOWED["msg_group_add"] == true, "Group chat protocol enabled")
+    assertFn(Protocol.TYPES["gps_update"] == true and Protocol.SPECTATOR_ALLOWED["gps_list_request"] == true, "GPS protocol enabled")
 end
 
 return ServerTests

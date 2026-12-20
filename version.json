@@ -1,24 +1,24 @@
 {
-  "version": "1.2.2",
+  "version": "1.3.0",
   "baseUrl": "https://raw.githubusercontent.com/GraniteBlock/pebbleos/main",
   "files": {
     "install.lua": {
-      "hash": "57727504",
+      "hash": "3f4d55fc",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 7743
+      "bytes": 8599
     },
     "pebble/shared/config.lua": {
-      "hash": "6bd1229a",
+      "hash": "0e3a2b49",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 3395
+      "bytes": 3597
     },
     "pebble/shared/storage.lua": {
       "hash": "4151d8d9",
@@ -48,13 +48,13 @@
       "bytes": 2137
     },
     "pebble/shared/protocol.lua": {
-      "hash": "6a515ba3",
+      "hash": "4310bbcb",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 5959
+      "bytes": 6570
     },
     "pebble/shared/transport.lua": {
       "hash": "4da72be4",
@@ -165,20 +165,20 @@
       "bytes": 2948
     },
     "pebble/server/console.lua": {
-      "hash": "7d59da24",
+      "hash": "06d67dcf",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 3153
+      "bytes": 4110
     },
     "pebble/server/hub.lua": {
-      "hash": "28d6c5c7",
+      "hash": "4224da2b",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 48633
+      "bytes": 67968
     },
     "pebble/server/worker.lua": {
       "hash": "2eb75c0a",
@@ -187,6 +187,14 @@
         "server"
       ],
       "bytes": 4657
+    },
+    "pebble/server/gps_host.lua": {
+      "hash": "6da190fb",
+      "targets": [
+        "full",
+        "server"
+      ],
+      "bytes": 2023
     },
     "pebble/os/themes.lua": {
       "hash": "03dabda7",
@@ -197,12 +205,20 @@
       "bytes": 7522
     },
     "pebble/os/settings.lua": {
-      "hash": "16e63e1b",
+      "hash": "0e745ea6",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 1435
+      "bytes": 1460
+    },
+    "pebble/os/gps_client.lua": {
+      "hash": "7191fa78",
+      "targets": [
+        "full",
+        "pocket"
+      ],
+      "bytes": 1593
     },
     "pebble/os/theme_editor.lua": {
       "hash": "79c16a51",
@@ -229,20 +245,20 @@
       "bytes": 2841
     },
     "pebble/os/settings_ui.lua": {
-      "hash": "642d94f2",
+      "hash": "22759424",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 11589
+      "bytes": 11901
     },
     "pebble/os/os.lua": {
-      "hash": "2c09ff89",
+      "hash": "4f66ff63",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 12854
+      "bytes": 18477
     },
     "pebble/chess/client_net.lua": {
       "hash": "7aae8ad5",
@@ -309,21 +325,37 @@
       ],
       "bytes": 14125
     },
-    "pebble/apps/chat.lua": {
-      "hash": "19a3347d",
+    "pebble/apps/messages.lua": {
+      "hash": "738388ba",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 4918
+      "bytes": 22761
+    },
+    "pebble/apps/gps.lua": {
+      "hash": "3ccf4986",
+      "targets": [
+        "full",
+        "pocket"
+      ],
+      "bytes": 11663
+    },
+    "pebble/apps/chat.lua": {
+      "hash": "0d930816",
+      "targets": [
+        "full",
+        "pocket"
+      ],
+      "bytes": 168
     },
     "pebble/apps/mail.lua": {
-      "hash": "099d0c7e",
+      "hash": "2de80793",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 6212
+      "bytes": 168
     },
     "pebble/apps/directory.lua": {
       "hash": "51470e90",
@@ -342,13 +374,13 @@
       "bytes": 2555
     },
     "startup.lua": {
-      "hash": "48588594",
+      "hash": "35d73a68",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 2304
+      "bytes": 2428
     },
     "apps.json": {
       "hash": "74cc30f6",
@@ -375,12 +407,12 @@
       "bytes": 5389
     },
     "pebble/tests/test_server_cluster.lua": {
-      "hash": "35809a3f",
+      "hash": "2b311808",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 6977
+      "bytes": 7747
     },
     "pebble/tests/test_app_store.lua": {
       "hash": "549ba30d",

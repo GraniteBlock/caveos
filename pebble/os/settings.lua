@@ -20,6 +20,7 @@ function Settings.defaults()
         registryUrl = config.appStore.defaultRegistryUrl,
         lastServerName = config.network.serverHostname,
         autoUpdate = config.updater.enabledOnBoot,
+        gpsShare = true,
         firstRunDone = false,
     }
 end

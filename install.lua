@@ -20,6 +20,7 @@ local POCKET_FILES = {
     "pebble/core/notation.lua",
     "pebble/os/themes.lua",
     "pebble/os/settings.lua",
+    "pebble/os/gps_client.lua",
     "pebble/os/theme_editor.lua",
     "pebble/os/app_store.lua",
     "pebble/os/files_app.lua",
@@ -31,6 +32,8 @@ local POCKET_FILES = {
     "pebble/os/updater.lua",
     "pebble/games/connect4_ui.lua",
     "pebble/games/tictactoe_ui.lua",
+    "pebble/apps/messages.lua",
+    "pebble/apps/gps.lua",
     "pebble/apps/chat.lua",
     "pebble/apps/mail.lua",
     "pebble/apps/directory.lua",
@@ -62,6 +65,7 @@ local SERVER_FILES = {
     "pebble/server/console.lua",
     "pebble/server/hub.lua",
     "pebble/server/worker.lua",
+    "pebble/server/gps_host.lua",
     "pebble/os/updater.lua",
     "pebble/server/games/connect4.lua",
     "pebble/server/games/tictactoe.lua",
@@ -110,21 +114,23 @@ local function pickRole()
     term.clear()
     term.setCursorPos(1, 1)
     term.setTextColor(colors.lime)
-    print("PebbleOS Installer v1.2.2")
+    print("PebbleOS Installer v1.3.0")
     term.setTextColor(colors.white)
     print("")
     print("Choose this computer's role:")
     print("  1. PebbleOS (Pocket Player)" .. (recommended == 1 and "  [rec]" or ""))
     print("  2. Home Server Hub (only 1)" .. (recommended == 2 and "  [rec]" or ""))
     print("  3. Wired Worker Node")
+    print("  4. GPS Tower Host (need 4)")
     print("  Q. Cancel")
     print("")
-    write("Select [1-3]: ")
+    write("Select [1-4]: ")
     while true do
         local _, k = os.pullEvent("key")
         if k == keys.one or k == keys.numPad1 then return "pocket" end
         if k == keys.two or k == keys.numPad2 then return "hub" end
         if k == keys.three or k == keys.numPad3 then return "worker" end
+        if k == keys.four or k == keys.numPad4 then return "gps" end
         if k == keys.q or k == keys.escape then return nil end
     end
 end
@@ -222,7 +228,23 @@ if role == "pocket" and fs.exists("/pebble_data/settings.tbl") then
         end
     end
 end
-writeAtomic("/pebble_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.2.2" }))
+if role == "gps" then
+    local function readCoord(axis)
+        while true do
+            write("Tower " .. axis .. " coord: ")
+            local v = tonumber(read())
+            if v then return v end
+            print("Enter a valid number.")
+        end
+    end
+    print("")
+    print("Enter this GPS tower's exact coordinates:")
+    local gx = readCoord("X")
+    local gy = readCoord("Y")
+    local gz = readCoord("Z")
+    writeAtomic("/pebble_data/gps_host.tbl", textutils.serialize({ x = gx, y = gy, z = gz }))
+end
+writeAtomic("/pebble_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.3.0" }))
 
 term.setTextColor(colors.lime)
 print("")
@@ -234,6 +256,8 @@ elseif role == "hub" then
     print("Tip: Attach an Ender Modem (+ optional wired modem).")
 elseif role == "worker" then
     print("Tip: Connect a Wired Modem + Network Cable to the Hub.")
+elseif role == "gps" then
+    print("Tip: Build 4 towers (3 flat, 1 higher) & chunk-load them.")
 end
 print("")
 write("Reboot now? [Y/n]: ")

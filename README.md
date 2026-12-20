@@ -1,11 +1,12 @@
-# PebbleOS, Home Server & Online Suite v1.2.2 (CC:Tweaked)
+# PebbleOS, Home Server & Online Suite v1.3.0 (CC:Tweaked)
 
 A complete, modular **CC:Tweaked Lua** suite for Minecraft:
 
-- **PebbleOS v1.2.2** — custom OS for **26×20 Advanced Pocket Computers** with **Ender Modems**, auto-boot, **password-protected accounts** (salted hashes on disk, login once per device unless reinstalled), **automatic OTA updates on launch** (reads `version.json` and overwrites only changed files while keeping `/pebble_data/`), themes, an **Apps** drawer, and a built-in **App Store** for **GitHub, Gists, or Pastebin**.
-- **Pebble Home Server Hub** — **single** dedicated **Advanced Computer with an Ender Modem** (enforces only one Hub on the Rednet network) running **3 default universal lobbies** (`Lobby 1`, `Lobby 2`, `Lobby 3`, expandable up to 12 with **L**) where **Chess, Connect 4, Tic-Tac-Toe, and future plugins** can all be played in any lobby, plus global Chat, offline Mail inbox, and People Online / leaderboard services.
+- **PebbleOS v1.3.0** — smartphone-style OS for **26x20 Advanced Pocket Computers** with a **3x2 colored app icon grid**, swipeable pages, persistent bottom dock (`MSGS | GPS | SET | <PG>`), status bar (clock, signal, GPS indicator), **password-protected accounts** (login once per device unless reinstalled), **automatic OTA updates on launch**, themes, and a built-in **App Store**.
+- **Unified Messages (WhatsApp-style)** — combines **Everyone** (shared group chat), **custom Group Chats** (create, add members, leave), and persistent offline **1-on-1 DMs** with left/right chat bubbles.
+- **GPS Radar & 4-Tower Host Setup** — top-down zoomable radar & distance list on phones, **[G] GPS** operator view on the Hub, privacy sharing toggle in Settings, and **Role 4** auto-booting GPS Tower Hosts.
+- **Pebble Home Server Hub** — **single** dedicated **Advanced Computer with an Ender Modem** (enforces only one Hub on the Rednet network) running **3 default universal lobbies** (`Lobby 1`, `Lobby 2`, `Lobby 3`, expandable up to 12 with **L**) where **Chess, Connect 4, Tic-Tac-Toe, and future plugins** can all be played in any lobby.
 - **Optional Wired Worker Cluster** — wire extra computers together with **Wired Modems + Network Cables** to offload lobbies with automatic failover back to the Hub.
-- **Online Games & Apps (under Apps)** — **Pebble Chess** (exact `3×2` square board, live letter/Unicode toggle, spectators, `perft` verified), **Connect 4**, **Tic-Tac-Toe**, **Pebble Chat**, **Pebble Mail**, **People Online**, and **Server Status** (with one-tap Update OS). Strictly online-only (**zero AI, zero avatars**).
 
 ---
 
@@ -20,8 +21,9 @@ A complete, modular **CC:Tweaked Lua** suite for Minecraft:
 3. Enter your raw base URL when prompted (or paste it into `DEFAULT_BASE_URL` inside `install.lua`).
 4. Pick the computer's role:
    - `1` — **PebbleOS (Pocket Player)**
-   - `2` — **Home Server Hub (Ender Modem)**
+   - `2` — **Home Server Hub (Ender Modem, only 1)**
    - `3` — **Wired Worker Node**
+   - `4` — **GPS Tower Host (need 4)**
 5. Press **Y** to reboot. Every role installs `/startup.lua` so it **loads automatically on every startup or chunk reload**.
 
 ### Option B — Offline floppy disk install
@@ -56,7 +58,16 @@ When any computer boots, a brief **1.2 second** screen shows `Press Esc for Craf
    - Tracks sessions, heartbeats (7s / 25s timeout), challenges (30s expiry), and reconnects (60s window).
    - Enforces read-only spectator permissions and saves stats & match archives atomically with `.bak` backups.
 
-**Operator keys on Hub:** `L` Add Lobby · `U` Check Updates · `R` Refresh · `Q` Stop Server.
+**Operator keys on Hub:** `L` Add Lobby · `G` Toggle GPS View · `U` Check Updates · `R` Refresh · `Q` Stop Server.
+
+### Setting Up 4 GPS Tower Hosts (Optional for GPS Radar)
+Build 4 chunk-loaded computers with **Ender Modems** in the same dimension, spread in 3D so all 4 are **not** on the same flat height:
+- Tower 1: `(0, 120, 0)`
+- Tower 2: `(10, 120, 0)`
+- Tower 3: `(5, 120, 9)`
+- Tower 4: `(5, 130, 3)` *(raised higher!)*
+
+On each tower, run `install.lua` -> choose `4. GPS Tower Host`, enter its exact `X / Y / Z`, and reboot.
 
 ---
 
@@ -77,7 +88,7 @@ Want a multi-computer server rack?
 1. Craft an **Advanced Pocket Computer** with an **Ender Modem** (wireless crafting).
 2. Run `install.lua` → choose `1. PebbleOS (Pocket Player)`.
 3. Reboot. On first launch, choose a username (3–16 chars: letters, numbers, underscores).
-4. Open **Apps** to launch **Pebble Chess**, **Connect 4**, **Tic-Tac-Toe**, **Pebble Chat**, **Pebble Mail**, **People Online**, or **Server Status**.
+4. Tap icons on the home screen (or dock) to open **Messages** (Everyone, Groups, DMs), **GPS**, **Chess**, **Connect 4**, **Tic-Tac-Toe**, **People**, **Store**, **Hub**, **Themes**, **Files**, and **Settings**.
 5. Inside any lobby, press **Q** / **Esc** or tap **[Q]Leave** on the bottom bar to leave cleanly anytime.
 
 > **Online-only:** If an Ender Modem is missing or the Home Server is offline, Pebble Chess shows a clear notice with **[R] Retry**—there is no local pass-and-play mode.
