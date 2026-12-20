@@ -148,17 +148,7 @@ function Wordle.isValidGuess(str)
         return false, "Letters A-Z only"
     end
     if Wordle.WORD_SET[w] then return true, w end
-    -- Accept real 5-letter English words outside curated pool while rejecting obvious gibberish
-    if not w:match("[AEIOUY]") then
-        return false, "Word needs a vowel"
-    end
-    if not w:match("[BCDFGHJKLMNPQRSTVWXZ]") then
-        return false, "Not a valid word"
-    end
-    if w:match("(.)%1%1") then
-        return false, "Too many repeats"
-    end
-    return true, w
+    return false, "Not in word list"
 end
 
 -- Exact 2-pass Wordle evaluation: "G" = green, "Y" = yellow, "X" = gray.

@@ -11,6 +11,7 @@ local pendingOpen = nil
 local inputBusy = false
 local seenOrder = {}
 local seenMap = {}
+local unreadCount = 0
 
 local function markSeen(id)
     if type(id) ~= "string" or id == "" then return false end
@@ -22,6 +23,25 @@ local function markSeen(id)
         if old then seenMap[old] = nil end
     end
     return false
+end
+
+function Notify.getUnreadCount()
+    return unreadCount or 0
+end
+
+function Notify.clearUnread()
+    unreadCount = 0
+    if os.queueEvent then
+        os.queueEvent("pebble_notify")
+    end
+end
+
+function Notify.decrementUnread(amt)
+    local a = amt or 1
+    unreadCount = math.max(0, (unreadCount or 0) - a)
+    if os.queueEvent then
+        os.queueEvent("pebble_notify")
+    end
 end
 
 function Notify.setActiveThread(tid)
@@ -86,6 +106,7 @@ function Notify.pushFromEnvelope(msg, myUsername)
     end
 
     local now = Storage.nowEpoch()
+    unreadCount = unreadCount + 1
     current = {
         id = p.id,
         sender = sender,
@@ -149,6 +170,7 @@ function Notify.handleClick(x, y, w)
         sender = n.sender,
     }
     Notify.dismiss()
+    Notify.clearUnread()
     return "open", info
 end
 

@@ -1,9 +1,9 @@
-# PebbleOS, Home Server & Online Suite v1.3.9 (CC:Tweaked)
+# PebbleOS, Home Server & Online Suite v1.3.14 (CC:Tweaked)
 
 A complete, modular **CC:Tweaked Lua** suite for Minecraft:
 
-- **PebbleOS v1.3.9** — smartphone-style OS for **26x20 Advanced Pocket Computers** with a **3x2 colored app icon grid**, swipeable pages, persistent bottom dock (`MSGS | GPS | SET | <PG>`), status bar (clock, signal, GPS indicator), **live message pop-up notifications** across Home Screen and apps, **password-protected accounts** (login once per device unless reinstalled), **automatic OTA updates on launch**, themes, and a built-in **App Store**.
-- **Daily Wordle & Infinite Wordle** — play today's shared server **Daily Wordle** (one per UTC day + daily solvers leaderboard) or endless **Infinite Wordle** with live win streaks, tappable colored QWERTY keyboard, and one-tap **Share** to Everyone chat.
+- **PebbleOS v1.3.14** — smartphone-style OS for **26x20 Advanced Pocket Computers** with a **3x2 colored app icon grid**, swipeable pages, persistent bottom dock (`MSGS | GPS | SET | <PG>`), status bar (clock, signal, GPS indicator), **live message pop-up notifications** across Home Screen and apps, **password-protected accounts** (login once per device unless reinstalled), **automatic OTA updates on launch**, themes, and a built-in **App Store**.
+- **New Games Suite** — featuring multiplayer **Battleship**, classic **Checkers**, **Daily & Infinite Wordle**, **Chess**, **Connect 4**, **Tic-Tac-Toe**, and single-player **Minesweeper**.
 - **Unified Messages (WhatsApp-style)** — combines **Everyone** (shared group chat), **custom Group Chats** (create, add members, leave), and persistent offline **1-on-1 DMs** with left/right chat bubbles.
 - **Always-On GPS Radar & 4-Tower Host Setup** — continuous background location tracking on every phone, top-down zoomable radar & distance list, **[G] GPS** operator view on the Hub, and **Role 4** auto-booting GPS Tower Hosts.
 - **Pebble Home Server Hub** — **single** dedicated **Advanced Computer with an Ender Modem** (enforces only one Hub on the Rednet network) running **3 default universal lobbies** (`Lobby 1`, `Lobby 2`, `Lobby 3`, expandable up to 12 with **L**) where **Chess, Connect 4, Tic-Tac-Toe, and future plugins** can all be played in any lobby.

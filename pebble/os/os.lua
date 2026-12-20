@@ -184,6 +184,60 @@ local function buildIconList()
             },
         },
         {
+            id = "battleship",
+            label = "Ship",
+            hint = "Battleship",
+            bg = colors.blue,
+            fg = colors.white,
+            art = {
+                ".....##.....",
+                "....####....",
+                "...######...",
+                "..########..",
+                ".##########.",
+                "............",
+                "...######...",
+                "............",
+                "............",
+            },
+        },
+        {
+            id = "checkers",
+            label = "Check",
+            hint = "Checkers",
+            bg = colors.brown,
+            fg = colors.white,
+            art = {
+                ".##..##..##.",
+                "..##..##..##",
+                ".##..##..##.",
+                "..##..##..##",
+                ".##..##..##.",
+                "..##..##..##",
+                ".##..##..##.",
+                "..##..##..##",
+                "............",
+            },
+        },
+        {
+            id = "minesweeper",
+            label = "Mines",
+            hint = "Minesweeper",
+            bg = colors.gray,
+            fg = colors.red,
+            art = {
+                "...#..#.....",
+                "....##......",
+                "..######....",
+                "....##......",
+                "...#..#.....",
+                "............",
+                ".##########.",
+                ".##########.",
+                "............",
+            },
+        },
+        {
             id = "directory",
             label = "People",
             hint = "Online & ranks",
@@ -382,6 +436,8 @@ local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, 
     term.setBackgroundColor(theme.interface.background)
     term.clear()
 
+    local unread = Notify.getUnreadCount()
+
     -- Top phone status bar (row 1)
     term.setCursorPos(1, 1)
     term.setBackgroundColor(theme.interface.panel)
@@ -394,8 +450,18 @@ local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, 
     term.write(" ")
     term.setTextColor(hasGps and colors.lightBlue or colors.lightGray)
     term.write(hasGps and "GPS" or "---")
-    local nameTag = tostring(settings.username or ""):sub(1, math.max(1, w - 16))
-    local pad = math.max(1, w - 15 - #nameTag)
+
+    local badgeTxt = ""
+    if unread > 0 then
+        badgeTxt = unread > 9 and " [!]" or (" [" .. unread .. "]")
+        term.setBackgroundColor(colors.red)
+        term.setTextColor(colors.white)
+        term.write(badgeTxt)
+        term.setBackgroundColor(theme.interface.panel)
+    end
+    local usedLeft = 14 + #badgeTxt
+    local nameTag = tostring(settings.username or ""):sub(1, math.max(0, w - usedLeft - 2))
+    local pad = math.max(1, w - usedLeft - #nameTag)
     term.setTextColor(theme.interface.text)
     term.write(string.rep(" ", pad) .. nameTag .. " ")
 
@@ -426,6 +492,15 @@ local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, 
             term.write("<")
         end
 
+        -- Red notification badge on top-right corner of Messages app tile
+        if app.id == "messages" and unread > 0 then
+            local bStr = unread > 9 and "9+" or tostring(unread)
+            term.setCursorPos(x + TILE_W - #bStr, y)
+            term.setBackgroundColor(colors.red)
+            term.setTextColor(colors.white)
+            term.write(bStr)
+        end
+
         -- App label right under icon tile
         term.setCursorPos(x - 1, y + TILE_H)
         term.setBackgroundColor(isSel and theme.interface.accent or theme.interface.background)
@@ -450,15 +525,23 @@ local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, 
     term.setBackgroundColor(theme.interface.panel)
     term.setCursorPos(1, 19)
     term.write(string.rep(" ", w))
+    local msgsLabel = " MSGS "
+    local msgsFg = colors.lime
+    local msgsBg = theme.interface.panel
+    if unread > 0 then
+        msgsLabel = unread > 9 and "MSG[+]" or ("MSG[" .. unread .. "]")
+        msgsFg = colors.white
+        msgsBg = colors.red
+    end
     local dock = {
-        { label = " MSGS ", fg = colors.lime },
+        { label = msgsLabel, fg = msgsFg, bg = msgsBg },
         { label = " GPS  ", fg = colors.lightBlue },
         { label = " SET  ", fg = colors.white },
         { label = " <PG> ", fg = theme.interface.accent },
     }
     term.setCursorPos(2, 19)
     for i = 1, #dock do
-        term.setBackgroundColor(theme.interface.panel)
+        term.setBackgroundColor(dock[i].bg or theme.interface.panel)
         term.setTextColor(dock[i].fg)
         term.write(dock[i].label)
     end
@@ -528,6 +611,12 @@ function PebbleOS.run()
             runModule("Tic-Tac-Toe", "pebble.games.tictactoe_ui", function(m) m.run(settings, theme) end)
         elseif app.id == "wordle" then
             runModule("Wordle", "pebble.games.wordle_ui", function(m) m.run(settings, theme) end)
+        elseif app.id == "battleship" then
+            runModule("Battleship", "pebble.games.battleship_ui", function(m) m.run(settings, theme) end)
+        elseif app.id == "checkers" then
+            runModule("Checkers", "pebble.games.checkers_ui", function(m) m.run(settings, theme) end)
+        elseif app.id == "minesweeper" then
+            runModule("Minesweeper", "pebble.games.minesweeper_ui", function(m) m.run(settings, theme) end)
         elseif app.id == "directory" then
             runModule("People Online", "pebble.apps.directory", function(m) m.run(settings, theme) end)
         elseif app.id == "status" then

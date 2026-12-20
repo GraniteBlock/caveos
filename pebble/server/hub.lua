@@ -316,11 +316,13 @@ function Hub.run()
                 }
             end
         end
-        -- Direct message threads involving this user
+        -- Direct message threads involving this user & all registered accounts
+        local seenDmPeers = {}
         for key, conv in pairs(dms) do
             local a, b = key:match("^([a-z0-9_]+):([a-z0-9_]+)$")
             if a and b and (lower == a or lower == b) and type(conv) == "table" then
                 local peerKey = (lower == a) and b or a
+                seenDmPeers[peerKey] = true
                 local peerName = (conv.users and conv.users[peerKey]) or peerKey
                 local msgs = conv.messages or {}
                 local lastM = msgs[#msgs]
@@ -332,6 +334,22 @@ function Hub.run()
                     memberCount = 2,
                     lastText = lastM and tostring(lastM.text) or "Start chatting",
                     lastAt = lastM and (lastM.at or 0) or 0,
+                }
+            end
+        end
+        for lAcc, acct in pairs(accounts) do
+            if lAcc ~= lower and type(acct) == "table" and acct.username and not seenDmPeers[lAcc] then
+                local peerName = acct.username
+                local a, b = (lower < lAcc) and {lower, lAcc} or {lAcc, lower}
+                local key = a .. ":" .. b
+                out[#out + 1] = {
+                    id = "dm:" .. key,
+                    kind = "dm",
+                    name = peerName,
+                    peer = peerName,
+                    memberCount = 2,
+                    lastText = "Tap to chat",
+                    lastAt = 0,
                 }
             end
         end

@@ -6,7 +6,7 @@ local config = {}
 
 config.osName = "PebbleOS"
 config.appName = "Pebble Chess"
-config.version = "1.3.9"
+config.version = "1.3.14"
 config.protocolVersion = 1
 
 config.network = {

@@ -167,6 +167,7 @@ local function openThread(net, thread, theme, hbRef)
     local status = ""
     local scrollOffset = 0
     Notify.setActiveThread(thread.id)
+    Notify.clearUnread()
     if not thread.isNewDm then
         ClientNet.send(net, "msg_history_request", { threadID = thread.id })
     end
@@ -377,6 +378,7 @@ local function openThread(net, thread, theme, hbRef)
 end
 
 function MessagesApp.run(settings, theme)
+    Notify.clearUnread()
     local net = ClientNet.new()
     local mOk, mErr = ClientNet.ensureModem()
     if not mOk then

@@ -36,7 +36,7 @@ function Registry.register(plugin)
 end
 
 function Registry.loadDefaults()
-    for _, modName in ipairs({ "chess", "connect4", "tictactoe" }) do
+    for _, modName in ipairs({ "chess", "connect4", "tictactoe", "battleship", "checkers" }) do
         local ok, plugin = pcall(require, "pebble.server.games." .. modName)
         if ok and plugin then
             local regOk, err = Registry.register(plugin)
