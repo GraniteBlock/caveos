@@ -1,0 +1,103 @@
+-- pebble/shared/config.lua
+-- Central configuration for PebbleOS, Home Server Hub, Wired Cluster, and Pebble Chess.
+-- Strictly online-only multiplayer over Pebble Servers. No AI. No avatars.
+
+local config = {}
+
+config.osName = "PebbleOS"
+config.appName = "Pebble Chess"
+config.version = "1.0.0"
+config.protocolVersion = 1
+
+config.network = {
+    hubProtocol = "pebble_hub",
+    legacyProtocol = "pebble_chess",
+    serverHostname = "pebble_home_server",
+    serverDisplayName = "Pebble Home Server",
+    serverAnnounceInterval = 8,
+
+    -- Internal wired-modem cluster channel (strictly wired, never wireless)
+    clusterChannel = 48210,
+    clusterHeartbeatInterval = 4,
+    clusterWorkerTimeout = 14,
+
+    -- Client session & challenge timing (seconds)
+    heartbeatInterval = 7,
+    connectionTimeout = 25,
+    challengeTimeout = 30,
+    reconnectTimeout = 60,
+    requestCacheSize = 64,
+    maxMessageBytes = 16384,
+}
+
+config.server = {
+    defaultLobbies = 3,
+    minLobbies = 3,
+    maxLobbies = 12,
+    defaultGameId = "chess",
+    maxPlayersPerLobby = 16,
+    allowPlayerCreatedLobbies = true,
+    allowSpectators = true,
+    allowDrawOffers = true,
+    allowRematches = true,
+    clusterEnabled = true,
+    autoLoadPlugins = true,
+}
+
+config.display = {
+    pieceStyle = "letters", -- "letters" (default, crisp everywhere) or "unicode"
+    showCoordinates = true,
+    showMoveHistory = true,
+    boardOrientation = "white",
+    paletteRemapping = true,
+    compactMode = false,
+}
+
+config.game = {
+    defaultPromotion = "Q",
+    allowSpectators = true,
+    allowDrawOffers = true,
+    allowRematches = true,
+}
+
+config.profiles = {
+    minimumUsernameLength = 3,
+    maximumUsernameLength = 16,
+    reservedNames = {
+        SERVER = true,
+        ADMIN = true,
+        SYSTEM = true,
+        HOST = true,
+        LOBBY = true,
+        HUB = true,
+    },
+}
+
+config.appStore = {
+    -- Point this to your own GitHub raw or Gist raw apps.json URL.
+    defaultRegistryUrl = "https://raw.githubusercontent.com/GraniteBlock/pebbleos/main/apps.json",
+    allowPastebin = true,
+    allowGist = true,
+    allowGithub = true,
+    maxFileBytes = 131072,
+    maxFilesPerApp = 40,
+}
+
+config.paths = {
+    dataRoot = "/pebble_data",
+    settings = "/pebble_data/settings.tbl",
+    profile = "/pebble_data/profile.tbl",
+    themesDir = "/pebble_data/themes",
+    playersDir = "/pebble_data/players",
+    matchesDir = "/pebble_data/matches",
+    appsRegistry = "/pebble_data/installed_apps.tbl",
+    appsDir = "/pebble_apps",
+    roleFile = "/pebble_data/role.tbl",
+    logFile = "/pebble_data/logs/latest.log",
+    serverState = "/pebble_data/server/state.tbl",
+    serverPlayers = "/pebble_data/server/players.tbl",
+    serverMatchesDir = "/pebble_data/server/matches",
+    serverPluginsDir = "/pebble/server/games",
+}
+
+return config

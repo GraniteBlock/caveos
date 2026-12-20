@@ -1,0 +1,130 @@
+# PebbleOS, Home Server & Pebble Chess (CC:Tweaked)
+
+A complete, modular **CC:Tweaked Lua** suite for Minecraft:
+
+- **PebbleOS** — custom OS for **26×20 Advanced Pocket Computers** with **Ender Modems**, auto-boot, zero-config first-run setup, themes, and a built-in **App Store** that pulls apps from **GitHub, Gists, or Pastebin**.
+- **Pebble Home Server Hub** — dedicated **Advanced Computer with an Ender Modem** running **at least 3 concurrent game lobbies** at once, with an expandable plugin system for future games.
+- **Optional Wired Worker Cluster** — wire extra computers together with **Wired Modems + Network Cables** to offload lobbies across multiple machines with automatic failover back to the Hub.
+- **Pebble Chess** — strictly **online-only** multiplayer chess running through Pebble Servers (**zero AI, zero avatars**), exact `3×2` pixel-square board on pocket screens, live letter/Unicode piece toggle, spectators, challenges, theme editor, and `perft` verification.
+
+---
+
+## 1. Easy Installation (Pick Either Method)
+
+### Option A — One-command HTTP install (easiest)
+1. Upload the extracted bundle contents to a GitHub repository (or Gist host).
+2. On any Minecraft computer or pocket computer, run:
+   ```
+   wget run https://raw.githubusercontent.com/GraniteBlock/pebbleos/main/install.lua
+   ```
+3. Enter your raw base URL when prompted (or paste it into `DEFAULT_BASE_URL` inside `install.lua`).
+4. Pick the computer's role:
+   - `1` — **PebbleOS (Pocket Player)**
+   - `2` — **Home Server Hub (Ender Modem)**
+   - `3` — **Wired Worker Node**
+5. Press **Y** to reboot. Every role installs `/startup.lua` so it **loads automatically on every startup or chunk reload**.
+
+### Option B — Offline floppy disk install
+1. Put a Floppy Disk in a Disk Drive next to your computer and extract this ZIP into the disk folder.
+2. Run:
+   ```
+   /disk/install.lua
+   ```
+3. No HTTP API required!
+
+### Updating later
+Re-run `install.lua` anytime. Your saved data in `/pebble_data/` (username, themes, stats, match history, installed apps) is preserved automatically. Any previous `/startup.lua` is backed up to `/startup.lua.bak`.
+
+### Safe Boot Recovery
+When any computer boots, a brief **1.2 second** screen shows `Press Esc for CraftOS shell`. Press **Esc** to exit safely to CraftOS shell anytime.
+
+---
+
+## 2. Setting Up the Home Server Hub
+
+1. Place an **Advanced Computer** in your base (chunk-load it if players play far away).
+2. Attach an **Ender Modem** to any side (preferably `back` or `top`).
+3. Optional: attach an **Advanced Monitor** to mirror the live server dashboard.
+4. Run `install.lua` → choose `2. Home Server Hub`.
+5. Reboot. The Hub automatically:
+   - Calls `rednet.host("pebble_hub", "pebble_home_server")` and broadcasts announcements every 8s.
+   - Opens **3 concurrent lobbies** by default (`Lobby 1`, `Lobby 2`, `Lobby 3`; press **L** or click **New Lobby** in-game for up to 12).
+   - Tracks sessions, heartbeats (7s / 25s timeout), challenges (30s expiry), and reconnects (60s window).
+   - Enforces read-only spectator permissions and saves stats & match archives atomically with `.bak` backups.
+
+**Operator keys on Hub:** `L` Add Lobby · `R` Refresh · `Q` Stop Server.
+
+---
+
+## 3. Optional: Wiring Multiple Server Computers Together
+
+Want a multi-computer server rack?
+1. Attach a **Wired Modem** to the Hub computer and connect **Network Cables** to extra Advanced Computers (each with its own **Wired Modem**—right-click every modem so its ring turns **red**).
+2. On each extra computer, run `install.lua` → choose `3. Wired Worker Node`.
+3. Reboot. Workers communicate solely over the **private wired channel (`48210`)**, never colliding with the Ender Modem.
+4. The Hub auto-discovers workers, balances lobbies across them, and **automatically fails over back to the Hub** if a worker loses power or gets broken.
+
+*(No wired computers? Everything still runs seamlessly on the single Hub computer.)*
+
+---
+
+## 4. Setting Up Advanced Pocket Computers (Players)
+
+1. Craft an **Advanced Pocket Computer** with an **Ender Modem** (wireless crafting).
+2. Run `install.lua` → choose `1. PebbleOS (Pocket Player)`.
+3. Reboot. On first launch, choose a username (3–16 chars: letters, numbers, underscores).
+4. Tap **Pebble Chess** → PebbleOS auto-discovers the Home Server (zero IDs to type!).
+5. Pick a lobby (`Lobby 1`, `Lobby 2`, `Lobby 3`, or create a new one), challenge an online player, or select an active match to spectate.
+
+> **Online-only:** If an Ender Modem is missing or the Home Server is offline, Pebble Chess shows a clear notice with **[R] Retry**—there is no local pass-and-play mode.
+
+### Player Controls (Touch & Keyboard Fallback)
+- **Board**: Tap a piece to see legal moves (`.` empty, `x` capture), tap destination to move.
+- **Keyboard**: `WASD` / `Arrows` move cursor · `Enter` select · `Esc` cancel.
+- **Match actions**: `H` Move history · `O` Flip board · `U` Toggle **Letters / Unicode** pieces · `R` Resign (confirm) · `D` Offer draw (confirm) · `Y`/`N` Accept/decline draw or challenge · `Q` Leave.
+- **Promotion**: Choose `Q`, `R`, `B`, or `N` (`Esc` cancels safely without spending your turn).
+
+---
+
+## 5. Adding Apps to PebbleOS (GitHub / Gist / Pastebin)
+
+1. Edit `apps.json` (included in this bundle) and host it on GitHub or a Gist.
+2. In PebbleOS, open **Get Apps → Set Registry URL** and paste the raw `apps.json` URL.
+3. Players can then browse, confirm, install, update, and remove apps right from their Pocket Computer.
+4. You can also install a single script directly via **Get Apps → Install URL/Code** using:
+   - a Pastebin code (e.g. `AbCd1234`)
+   - `github:user/repo/branch/path.lua`
+   - `gist:user/gist_id/raw/file.lua`
+   - any raw `https://` URL
+
+> Note: CC:Tweaked requires `http.enabled = true` in your server config for GitHub/Gist/Pastebin downloads.
+
+---
+
+## 6. Expanding the Home Server with New Games
+
+1. Copy `/pebble/server/games/_template.lua` to e.g. `/pebble/server/games/connect4.lua`.
+2. Implement `createRoom`, `onAction`, `getPublicSnapshot`, and `getLobbySummary`.
+3. Restart the Home Server Hub (and any wired Workers). The plugin registry **auto-loads it**—no Hub or cluster edits needed!
+
+---
+
+## 7. Running the Test Suite (Including Perft)
+
+In the CC:Tweaked shell (or standalone Lua 5.2+):
+```
+pebble/tests/test_runner.lua
+```
+Runs:
+- Chess rules, Fool's Mate, stalemate, castling, rook-capture rights, en passant & pins, promotion, insufficient material, 50-move rule, threefold repetition, SAN, draw agreement, resignation.
+- **Perft node counts**: Startpos (d1=20, d2=400, d3=8902), Kiwipete (d1=48, d2=2039), Position 3 (d1=14, d2=191), Position 4 (d1=6, d2=264).
+- Multi-lobby (3+ concurrent), sessions, spoofing guard, bounded `requestID` dedup, challenges, spectator read-only guard, and wired cluster failover.
+- App Store URL normalization & path-traversal security checks.
+
+---
+
+## 8. Notes & CC:Tweaked Limitations
+
+- **Piece font**: Default CC:Tweaked font does **not** include Unicode chess glyphs (`♔♕♖♗♘♙`). Pebble Chess defaults to crisp **high-contrast letters** (`K Q R B N P`) and lets you toggle Unicode anytime in Settings or with `U`.
+- **Security model**: Usernames are not authenticated passwords; this is designed for private/LAN Minecraft servers. Rednet sender IDs bind sessions, and received messages are strictly validated (never passed to `load()`).
+- **Palette remapping**: *Classic*, *Ocean*, and *Forest* use `setPaletteColor` for richer colors and automatically restore original CraftOS colors when closing PebbleOS. You can disable palette remapping inside **Settings → Palette**.

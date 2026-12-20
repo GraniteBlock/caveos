@@ -1,0 +1,20 @@
+{
+  "registryVersion": 1,
+  "name": "PebbleOS Official Registry",
+  "description": "Host this file on GitHub or a Gist and enter its raw URL in PebbleOS > Get Apps > Set Registry URL.",
+  "apps": [
+    {
+      "id": "example_hello",
+      "name": "Hello Pocket",
+      "version": "1.0.0",
+      "description": "Minimal example app showing the PebbleOS manifest format.",
+      "entry": "main.lua",
+      "files": [
+        {
+          "path": "main.lua",
+          "url": "https://raw.githubusercontent.com/GraniteBlock/pebbleos/main/apps/hello/main.lua"
+        }
+      ]
+    }
+  ]
+}
