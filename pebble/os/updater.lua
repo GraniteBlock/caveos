@@ -18,13 +18,37 @@ function Updater.hashString(str)
     return string.format("%08x", math.floor(h))
 end
 
+local function parseSemver(ver)
+    local a, b, c = tostring(ver or ""):match("^(%d+)%.(%d+)%.(%d+)")
+    if not a then return nil end
+    return { tonumber(a), tonumber(b), tonumber(c) }
+end
+
+local function compareSemver(a, b)
+    local va, vb = parseSemver(a), parseSemver(b)
+    if not va or not vb then return 0 end
+    for i = 1, 3 do
+        if va[i] ~= vb[i] then
+            return (va[i] > vb[i]) and 1 or -1
+        end
+    end
+    return 0
+end
+
 local function fetchUrl(url, timeoutSec)
     if not http or not http.get then
         return nil, "HTTP API disabled"
     end
     -- Use async http.request + timer when available so offline phones never stall.
     if http.request then
-        local ok = pcall(http.request, url)
+        local noCacheHeaders = {
+            ["Cache-Control"] = "no-cache, no-store",
+            ["Pragma"] = "no-cache",
+        }
+        local ok = pcall(http.request, url, nil, noCacheHeaders)
+        if not ok then
+            ok = pcall(http.request, url)
+        end
         if not ok then return nil, "HTTP request failed" end
         local timer = os.startTimer(timeoutSec or config.updater.timeoutSec or 3)
         while true do
@@ -53,11 +77,21 @@ function Updater.parseManifest(raw, role)
         return nil, jErr or "Invalid version.json"
     end
 
+    local remoteVer = tostring(manifest.version or config.version)
     local isServer = (role == "hub" or role == "worker")
     local targetBucket = isServer and "server" or "pocket"
     local baseUrl = (type(manifest.baseUrl) == "string" and manifest.baseUrl ~= "")
         and manifest.baseUrl:gsub("/+$", "")
         or config.updater.defaultBaseUrl
+
+    if compareSemver(remoteVer, config.version) < 0 then
+        return {
+            version = remoteVer,
+            changed = {},
+            baseUrl = baseUrl,
+            staleRemote = true,
+        }
+    end
 
     local changed = {}
     for relPath, entry in pairs(manifest.files) do
@@ -86,7 +120,7 @@ function Updater.parseManifest(raw, role)
     table.sort(changed, function(a, b) return a.path < b.path end)
 
     return {
-        version = tostring(manifest.version or config.version),
+        version = remoteVer,
         changed = changed,
         baseUrl = baseUrl,
     }
@@ -116,15 +150,21 @@ function Updater.applyUpdate(info, onProgress)
     for i = 1, #info.changed do
         local item = info.changed[i]
         if onProgress then onProgress(i, #info.changed, item.path) end
-        -- Bust CDN cache on every file fetch so newly pushed releases never pull stale files.
+        -- Bust CDN cache on every file fetch, and retry once on transient hash mismatch.
         local sep = item.url:find("?", 1, true) and "&" or "?"
-        local dlUrl = item.url .. sep .. "t=" .. stamp .. "_" .. tostring(i)
-        local body, err = fetchUrl(dlUrl, 10)
-        if not body then
-            return false, "Failed " .. item.path .. ": " .. tostring(err)
+        local body, err, actualHash
+        for attempt = 1, 2 do
+            local suffix = tostring(i) .. (attempt > 1 and ("_r" .. tostring(attempt)) or "")
+            local dlUrl = item.url .. sep .. "t=" .. stamp .. "_" .. suffix
+            body, err = fetchUrl(dlUrl, 10)
+            if not body then
+                return false, "Failed " .. item.path .. ": " .. tostring(err)
+            end
+            actualHash = Updater.hashString(body)
+            if actualHash == item.hash then break end
+            if attempt == 1 and os.sleep then os.sleep(0.5) end
         end
         -- Verify checksum matches manifest before touching disk.
-        local actualHash = Updater.hashString(body)
         if actualHash ~= item.hash then
             local shortName = item.path:match("[^/]+$") or item.path
             Storage.log("WARN", string.format("Checksum mismatch on %s: got %s expected %s (%d bytes)", item.path, actualHash, item.hash, #body))

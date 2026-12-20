@@ -53,6 +53,8 @@ function StatusApp.run(settings, theme)
             writePad(6, " " .. tostring(errText), theme.interface.muted, theme.interface.background)
         end
         writePad(h, " [U] Update OS  [Q] Back", theme.interface.text, theme.interface.panel)
+        local okN, Notify = pcall(require, "pebble.os.notify")
+        if okN and Notify then Notify.drawBanner(term, theme) end
 
         local ev, a, b, c = os.pullEvent()
         if ev == "char" then
@@ -64,8 +66,13 @@ function StatusApp.run(settings, theme)
             end
         elseif ev == "key" then
             if a == keys.escape then return end
-        elseif ev == "mouse_click" and c == h then
-            if b <= 15 then Updater.autoCheckAndUpdate("pocket", true) else return end
+        elseif ev == "mouse_click" then
+            local w = term.getSize()
+            if okN and Notify and Notify.handleClick(b, c, w) then
+                -- Banner dismissed
+            elseif c == h then
+                if b <= 15 then Updater.autoCheckAndUpdate("pocket", true) else return end
+            end
         end
     end
 end

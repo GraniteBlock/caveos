@@ -207,19 +207,34 @@ function Hub.run()
         Transport.broadcast(env)
     end
 
+    local phonePresence = {}
+
+    local function recordPhonePresence(username, computerID, nowMs)
+        if type(username) ~= "string" or username == "" or not computerID then return end
+        phonePresence[username:lower()] = {
+            username = username,
+            computerID = computerID,
+            lastSeen = nowMs or Storage.nowEpoch(),
+        }
+    end
+
     local function buildGpsList()
         local out = {}
+        local now = Storage.nowEpoch()
         for lower, loc in pairs(locations) do
             if type(loc) == "table" and type(loc.x) == "number" and type(loc.y) == "number" and type(loc.z) == "number" then
                 local s = Sessions.findByUsername(sessions, loc.username or lower)
+                local pp = phonePresence[lower]
+                local ppAlive = (pp ~= nil and (now - (pp.lastSeen or 0)) <= 90000)
+                local isOnline = ((s ~= nil and s.connected) or ppAlive) and true or false
                 out[#out + 1] = {
                     username = loc.username or lower,
                     x = loc.x,
                     y = loc.y,
                     z = loc.z,
                     updatedAt = loc.updatedAt or 0,
-                    online = (s ~= nil and s.connected) and true or false,
-                    status = (s and s.connected) and s.status or "OFFLINE",
+                    online = isOnline,
+                    status = (s and s.connected) and s.status or (ppAlive and "ONLINE" or "OFFLINE"),
                 }
             end
         end
@@ -469,6 +484,7 @@ function Hub.run()
                 }, { requestID = msg.requestID, success = false }))
                 return
             end
+            recordPhonePresence(session.username, senderID, nowMs)
 
             local resumeSnap = nil
             local resumeLobby = nil
@@ -561,6 +577,7 @@ function Hub.run()
             z = math.floor(z * 10 + 0.5) / 10
             local lower = targetUsername:lower()
             local now = Storage.nowEpoch()
+            recordPhonePresence(targetUsername, senderID, now)
             local prev = locations[lower]
             locations[lower] = {
                 username = targetUsername,
@@ -575,6 +592,37 @@ function Hub.run()
                 lastGpsSaveAt[lower] = now
                 Storage.saveTable(config.paths.serverLocations, locations)
             end
+            return
+        end
+
+        if mtype == "notify_ping" then
+            local authSession = msg.sessionID and Sessions.authenticate(sessions, senderID, msg.sessionID) or nil
+            local targetUsername = authSession and authSession.username or payload.username
+            local now = Storage.nowEpoch()
+            if not authSession then
+                local validU = Storage.isValidUsername(targetUsername)
+                local tok = payload.authToken
+                if not validU or type(tok) ~= "string" or #tok < 16 then return end
+                local lowerCheck = targetUsername:lower()
+                local acct = accounts[lowerCheck]
+                if not acct then
+                    local hash, salt = Auth.hashForServer(tok)
+                    accounts[lowerCheck] = {
+                        username = targetUsername,
+                        salt = salt,
+                        hash = hash,
+                        createdAt = now,
+                        updatedAt = now,
+                    }
+                    Storage.saveTable(config.paths.serverAccounts, accounts)
+                    pushLog("Registered account: " .. targetUsername)
+                elseif not Auth.verifyServer(tok, acct.salt, acct.hash) then
+                    return
+                end
+            else
+                Sessions.touch(authSession, now)
+            end
+            recordPhonePresence(targetUsername, senderID, now)
             return
         end
 
@@ -842,16 +890,47 @@ function Hub.run()
                 at = now,
             }
 
+            local notifyPayload = {
+                id = entry.id,
+                threadID = entry.threadID,
+                sender = entry.sender,
+                text = entry.text,
+                at = entry.at,
+                threadKind = (tid == "global" and "global") or (groups[tid] and "group") or "dm",
+                threadName = (tid == "global" and "Everyone") or (groups[tid] and (groups[tid].name or "Group")) or session.username,
+            }
+            local pushEnv = Protocol.makeEnvelope("msg_received", notifyPayload, { success = true })
+            local sentComputers = {}
+
+            local function deliverNotifyToUser(userLower)
+                local ms = Sessions.findByUsername(sessions, userLower)
+                if ms and ms.connected and ms.computerID then
+                    sendToSession(ms, pushEnv)
+                    sentComputers[ms.computerID] = true
+                end
+                local pp = phonePresence[userLower]
+                if pp and pp.computerID and (now - (pp.lastSeen or 0)) <= 90000 and not sentComputers[pp.computerID] then
+                    Transport.send(pp.computerID, pushEnv)
+                    sentComputers[pp.computerID] = true
+                end
+            end
+
             if tid == "global" then
                 chatHistory[#chatHistory + 1] = entry
                 if #chatHistory > 60 then table.remove(chatHistory, 1) end
                 Storage.saveTable(config.paths.serverChat, chatHistory)
-                local pushEnv = Protocol.makeEnvelope("msg_received", entry, { success = true })
                 local legacyEnv = Protocol.makeEnvelope("chat_message", entry, { success = true })
                 for _, s in pairs(sessions.byId) do
                     if s.connected then
                         sendToSession(s, pushEnv)
                         sendToSession(s, legacyEnv)
+                        if s.computerID then sentComputers[s.computerID] = true end
+                    end
+                end
+                for _, pp in pairs(phonePresence) do
+                    if pp.computerID and (now - (pp.lastSeen or 0)) <= 90000 and not sentComputers[pp.computerID] then
+                        Transport.send(pp.computerID, pushEnv)
+                        sentComputers[pp.computerID] = true
                     end
                 end
             elseif groups[tid] then
@@ -860,10 +939,8 @@ function Hub.run()
                 g.messages[#g.messages + 1] = entry
                 if #g.messages > 60 then table.remove(g.messages, 1) end
                 Storage.saveTable(config.paths.serverGroups, groups)
-                local pushEnv = Protocol.makeEnvelope("msg_received", entry, { success = true })
                 for memberKey in pairs(g.members) do
-                    local ms = Sessions.findByUsername(sessions, memberKey)
-                    if ms and ms.connected then sendToSession(ms, pushEnv) end
+                    deliverNotifyToUser(memberKey)
                 end
             else
                 local a, b = tid:match("^dm:([a-z0-9_]+):([a-z0-9_]+)$")
@@ -877,11 +954,8 @@ function Hub.run()
                 dms[key].messages[#dms[key].messages + 1] = entry
                 if #dms[key].messages > 60 then table.remove(dms[key].messages, 1) end
                 Storage.saveTable(config.paths.serverDms, dms)
-                local pushEnv = Protocol.makeEnvelope("msg_received", entry, { success = true })
-                local sA = Sessions.findByUsername(sessions, a)
-                local sB = Sessions.findByUsername(sessions, b)
-                if sA and sA.connected then sendToSession(sA, pushEnv) end
-                if sB and sB.connected and (not sA or sB.sessionID ~= sA.sessionID) then sendToSession(sB, pushEnv) end
+                deliverNotifyToUser(a)
+                if b ~= a then deliverNotifyToUser(b) end
             end
 
             sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("action_result", {
@@ -1484,7 +1558,13 @@ function Hub.run()
                     local sep = url:find("?", 1, true) and "&" or "?"
                     local stamp = string.format("%.0f", math.floor(Storage.nowEpoch()))
                     local reqUrl = url .. sep .. "t=" .. stamp
-                    if pcall(http.request, reqUrl) then
+                    local noCacheHeaders = {
+                        ["Cache-Control"] = "no-cache, no-store",
+                        ["Pragma"] = "no-cache",
+                    }
+                    local ok = pcall(http.request, reqUrl, nil, noCacheHeaders)
+                    if not ok then ok = pcall(http.request, reqUrl) end
+                    if ok then
                         pendingManifestUrl = reqUrl
                     end
                 end

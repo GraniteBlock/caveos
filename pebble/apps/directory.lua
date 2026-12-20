@@ -60,6 +60,8 @@ function Directory.run(settings, theme)
             end
         end
         writePad(h, " [T]Tab [R]Ref [Q]Back", theme.interface.text, theme.interface.panel)
+        local okN, Notify = pcall(require, "pebble.os.notify")
+        if okN and Notify then Notify.drawBanner(term, theme) end
 
         local ev, a, b, c = os.pullEvent()
         if ev == "timer" and a == hbTimer then
@@ -69,6 +71,8 @@ function Directory.run(settings, theme)
             if a == net.serverID and type(b) == "table" and b.type == "directory_snapshot" and b.payload then
                 online = b.payload.online or {}
                 leaders = b.payload.leaders or {}
+            else
+                ClientNet.handleIncoming(net, a, b)
             end
         elseif ev == "char" then
             local ch = tostring(a):lower()
@@ -83,10 +87,15 @@ function Directory.run(settings, theme)
                 ClientNet.disconnect(net)
                 return
             end
-        elseif ev == "mouse_click" and c == h then
-            if b <= 8 then tab = tab == "online" and "leaders" or "online"
-            elseif b <= 15 then ClientNet.send(net, "directory_request", {})
-            else ClientNet.disconnect(net); return end
+        elseif ev == "mouse_click" then
+            local w = term.getSize()
+            if okN and Notify and Notify.handleClick(b, c, w) then
+                -- Banner dismissed
+            elseif c == h then
+                if b <= 8 then tab = tab == "online" and "leaders" or "online"
+                elseif b <= 15 then ClientNet.send(net, "directory_request", {})
+                else ClientNet.disconnect(net); return end
+            end
         end
     end
 end

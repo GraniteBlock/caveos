@@ -27,6 +27,25 @@ function AppStoreTests.run(assertFn)
         files = { { path = "../evil.lua", url = "https://pastebin.com/raw/12345678" } },
     })
     assertFn(okBad == false, "Manifest with unsafe paths rejected")
+
+    local Notify = require("pebble.os.notify")
+    Notify.dismiss()
+    Notify.setActiveThread(nil)
+    local p1 = Notify.pushFromEnvelope({ type = "msg_received", payload = { id = "m1", threadID = "global", threadKind = "global", sender = "Alice", text = "hi" } }, "Alice")
+    assertFn(p1 == false, "Own messages do not trigger pop-up notification")
+    local p2, cur = Notify.pushFromEnvelope({ type = "msg_received", payload = { id = "m2", threadID = "dm:alice:bob", threadKind = "dm", sender = "Bob", text = "chess?" } }, "Alice")
+    assertFn(p2 == true and cur ~= nil and cur.title == "DM: Bob", "Incoming DM triggers pop-up notification")
+    local pDup = Notify.pushFromEnvelope({ type = "msg_received", payload = { id = "m2", threadID = "dm:alice:bob", threadKind = "dm", sender = "Bob", text = "chess?" } }, "Alice")
+    assertFn(pDup == false, "Duplicate message ID ignored by notification manager")
+    Notify.setActiveThread("dm:alice:bob")
+    local pSame = Notify.pushFromEnvelope({ type = "msg_received", payload = { id = "m3", threadID = "dm:alice:bob", threadKind = "dm", sender = "Bob", text = "still there" } }, "Alice")
+    assertFn(pSame == false, "Messages in currently open thread do not trigger banner")
+    Notify.setActiveThread(nil)
+    Notify.dismiss()
+
+    local Updater = require("pebble.os.updater")
+    local stale = Updater.parseManifest('{"version":"1.3.3","files":{"install.lua":{"hash":"00000000"}}}', "hub")
+    assertFn(stale ~= nil and stale.staleRemote == true and #stale.changed == 0, "Stale older remote version.json ignored safely")
 end
 
 return AppStoreTests

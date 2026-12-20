@@ -49,6 +49,7 @@ function FilesApp.run(theme)
                 isSel and theme.interface.panel or theme.interface.background)
         end
         writePad(h, " Enter=Open  Q=Back", theme.interface.text, theme.interface.panel)
+        require("pebble.os.notify").drawBanner(term, theme)
 
         local ev, a = os.pullEvent()
         if ev == "char" then

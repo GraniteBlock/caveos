@@ -174,6 +174,10 @@ function ClientNet.handleIncoming(net, senderID, msg)
     elseif t == "move_result" or t == "action_result" then
         if p.message then net.statusMessage = p.message end
         return t, msg
+    elseif t == "msg_received" then
+        local okN, Notify = pcall(require, "pebble.os.notify")
+        if okN and Notify then Notify.pushFromEnvelope(msg, net.username) end
+        return "msg_received", p
     elseif t == "profile_snapshot" then
         net.profile = p
         return "profile_snapshot", p

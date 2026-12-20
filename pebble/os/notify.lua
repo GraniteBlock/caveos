@@ -1,0 +1,155 @@
+-- pebble/os/notify.lua
+-- System-wide message pop-up notification manager & 2-row pocket banner renderer.
+
+local Storage = require("pebble.shared.storage")
+
+local Notify = {}
+
+local current = nil
+local activeThreadID = nil
+local pendingOpen = nil
+local inputBusy = false
+local seenOrder = {}
+local seenMap = {}
+
+local function markSeen(id)
+    if type(id) ~= "string" or id == "" then return false end
+    if seenMap[id] then return true end
+    seenMap[id] = true
+    seenOrder[#seenOrder + 1] = id
+    while #seenOrder > 40 do
+        local old = table.remove(seenOrder, 1)
+        if old then seenMap[old] = nil end
+    end
+    return false
+end
+
+function Notify.setActiveThread(tid)
+    activeThreadID = tid
+end
+
+function Notify.getActiveThread()
+    return activeThreadID
+end
+
+function Notify.setInputBusy(flag)
+    inputBusy = (flag == true)
+end
+
+function Notify.setPendingOpenThread(info)
+    pendingOpen = info
+end
+
+function Notify.consumePendingOpenThread()
+    local p = pendingOpen
+    pendingOpen = nil
+    return p
+end
+
+function Notify.getActive()
+    if not current then return nil end
+    if Storage.nowEpoch() >= (current.expiresAt or 0) then
+        current = nil
+        return nil
+    end
+    return current
+end
+
+function Notify.dismiss()
+    current = nil
+end
+
+function Notify.pushFromEnvelope(msg, myUsername)
+    if type(msg) ~= "table" or msg.type ~= "msg_received" then return false end
+    local p = msg.payload
+    if type(p) ~= "table" then return false end
+    if markSeen(p.id) then return false end
+
+    local sender = tostring(p.sender or "?")
+    if myUsername and myUsername ~= "" and sender:lower() == tostring(myUsername):lower() then
+        return false
+    end
+    if activeThreadID and p.threadID == activeThreadID then
+        return false
+    end
+
+    local kind = tostring(p.threadKind or "global")
+    local tName = tostring(p.threadName or "Chat")
+    local title
+    if kind == "dm" or tostring(p.threadID or ""):sub(1, 3) == "dm:" then
+        kind = "dm"
+        title = "DM: " .. sender
+    elseif kind == "group" then
+        title = tName:sub(1, 9) .. ": " .. sender
+    else
+        title = "All: " .. sender
+    end
+
+    local now = Storage.nowEpoch()
+    current = {
+        id = p.id,
+        sender = sender,
+        threadID = p.threadID or "global",
+        threadKind = kind,
+        threadName = tName,
+        title = title,
+        body = tostring(p.text or ""),
+        at = p.at or now,
+        expiresAt = now + 5000,
+    }
+    if os.queueEvent then
+        os.queueEvent("pebble_notify", current.id)
+    end
+    return true, current
+end
+
+function Notify.drawBanner(target, theme)
+    if inputBusy then return false end
+    local t = target or term
+    if t ~= term then return false end
+    local n = Notify.getActive()
+    if not n then return false end
+
+    local w = t.getSize()
+    local titleSpace = math.max(4, w - 7)
+    local topLeft = " * " .. tostring(n.title):sub(1, titleSpace)
+    local pad1 = math.max(0, w - #topLeft - 4)
+    local line1 = topLeft .. string.rep(" ", pad1) .. "[X] "
+
+    t.setCursorPos(1, 1)
+    t.setBackgroundColor(colors.lime)
+    t.setTextColor(colors.black)
+    t.write(line1:sub(1, w))
+
+    local body = " " .. tostring(n.body):sub(1, math.max(1, w - 2))
+    if #body < w then
+        body = body .. string.rep(" ", w - #body)
+    else
+        body = body:sub(1, w)
+    end
+    t.setCursorPos(1, 2)
+    t.setBackgroundColor(colors.gray)
+    t.setTextColor(colors.white)
+    t.write(body)
+    return true
+end
+
+function Notify.handleClick(x, y, w)
+    local n = Notify.getActive()
+    if not n or not y or y > 2 then return nil end
+    local sw = w or (term and term.getSize and term.getSize()) or 26
+    if x and x >= sw - 3 then
+        Notify.dismiss()
+        return "dismissed"
+    end
+    local info = {
+        threadID = n.threadID,
+        threadKind = n.threadKind,
+        threadName = n.threadName,
+        sender = n.sender,
+    }
+    Notify.dismiss()
+    return "open", info
+end
+
+return Notify

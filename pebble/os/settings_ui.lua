@@ -123,8 +123,9 @@ function SettingsUI.run(settings, theme)
             writePad(h - 1, " " .. status, theme.interface.accent, theme.interface.background)
         end
         writePad(h, " Enter=Toggle  Q=Back", theme.interface.text, theme.interface.panel)
+        require("pebble.os.notify").drawBanner(term, theme)
 
-        local ev, a, _, c = os.pullEvent()
+        local ev, a, b, c = os.pullEvent()
         local pick = nil
         if ev == "char" then
             local ch = tostring(a):lower()
@@ -137,12 +138,15 @@ function SettingsUI.run(settings, theme)
             elseif a == keys.enter then pick = items[cursor].id
             elseif a == keys.escape then return theme end
         elseif ev == "mouse_click" then
-            local row = c - 2
-            if row >= 1 and row <= #items then
-                cursor = row
-                pick = items[row].id
-            elseif c == h then
-                return theme
+            local w = term.getSize()
+            if not require("pebble.os.notify").handleClick(b, c, w) then
+                local row = c - 2
+                if row >= 1 and row <= #items then
+                    cursor = row
+                    pick = items[row].id
+                elseif c == h then
+                    return theme
+                end
             end
         end
 

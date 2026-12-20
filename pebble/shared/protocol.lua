@@ -79,6 +79,7 @@ Protocol.TYPES = {
     gps_update = true,
     gps_list_request = true,
     gps_list = true,
+    notify_ping = true,
     directory_request = true,
     directory_snapshot = true,
 
@@ -110,6 +111,7 @@ Protocol.SPECTATOR_ALLOWED = {
     msg_group_leave = true,
     gps_update = true,
     gps_list_request = true,
+    notify_ping = true,
     directory_request = true,
 }
 

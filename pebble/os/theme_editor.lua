@@ -79,6 +79,7 @@ local function pickColor(current, label, theme)
             end
         end
         writePad(h, " Enter=OK  Esc=Cancel", theme.interface.muted, theme.interface.panel)
+        require("pebble.os.notify").drawBanner(term, theme)
 
         local ev, a, b, c = os.pullEvent()
         if ev == "char" then
@@ -182,6 +183,7 @@ function ThemeEditor.run(settings)
         writePad(h - 2, " " .. statusMsg, draft.interface.accent, draft.interface.background)
         writePad(h - 1, " [A] SaveAs [R] Reset [D] Default", draft.interface.muted, draft.interface.background)
         writePad(h, " [Enter] Edit  [Q/Esc] Back", draft.interface.text, draft.interface.panel)
+        require("pebble.os.notify").drawBanner(term, draft)
 
         local ev, a, b, c = os.pullEvent()
         if ev == "char" then
@@ -253,7 +255,10 @@ function ThemeEditor.run(settings)
                 return active
             end
         elseif ev == "mouse_click" then
-            if c == 3 and b >= 15 then
+            local nAct = require("pebble.os.notify").handleClick(b, c, w)
+            if nAct then
+                -- Banner dismissed
+            elseif c == 3 and b >= 15 then
                 names = Themes.list()
                 local nextIdx = 1
                 for i, n in ipairs(names) do

@@ -21,6 +21,7 @@ local POCKET_FILES = {
     "pebble/os/themes.lua",
     "pebble/os/settings.lua",
     "pebble/os/gps_client.lua",
+    "pebble/os/notify.lua",
     "pebble/os/theme_editor.lua",
     "pebble/os/app_store.lua",
     "pebble/os/files_app.lua",
@@ -114,7 +115,7 @@ local function pickRole()
     term.clear()
     term.setCursorPos(1, 1)
     term.setTextColor(colors.lime)
-    print("PebbleOS Installer v1.3.6")
+    print("PebbleOS Installer v1.3.7")
     term.setTextColor(colors.white)
     print("")
     print("Choose this computer's role:")
@@ -251,7 +252,7 @@ if role == "gps" then
     local gz = readCoord("Z")
     writeAtomic("/pebble_data/gps_host.tbl", textutils.serialize({ x = gx, y = gy, z = gz }))
 end
-writeAtomic("/pebble_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.3.6" }))
+writeAtomic("/pebble_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.3.7" }))
 
 term.setTextColor(colors.lime)
 print("")

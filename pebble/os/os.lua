@@ -16,6 +16,7 @@ local AppStore = require("pebble.os.app_store")
 local FilesApp = require("pebble.os.files_app")
 local Updater = require("pebble.os.updater")
 local GpsClient = require("pebble.os.gps_client")
+local Notify = require("pebble.os.notify")
 
 local PebbleOS = {}
 
@@ -444,6 +445,7 @@ local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, 
         term.write(dock[i].label)
     end
     writePad(20, "  Tap icon or Ent  Q=Off", theme.interface.muted, theme.interface.panel)
+    Notify.drawBanner(term, theme)
 end
 
 local function hitTestGrid(bx, by, page, totalIcons)
@@ -476,7 +478,8 @@ function PebbleOS.run()
     end
 
     Transport.openWireless()
-    -- Boot GPS immediately on phone startup before entering OS/apps.
+    -- Boot GPS & message notification presence immediately on phone startup.
+    pcall(GpsClient.pingPresence, settings)
     pcall(GpsClient.pushBackgroundFix, settings, 1.0)
 
     if settings.autoUpdate ~= false then
@@ -556,6 +559,8 @@ function PebbleOS.run()
                     clockTimer = os.startTimer(10)
                 elseif ev == "pebble_gps_refreshed" then
                     hasGps = (GpsClient.getLastFix() ~= nil)
+                elseif ev == "pebble_notify" or ev == "pebble_notify_expire" then
+                    -- Redraws Home Screen with active/cleared notification banner
                 elseif ev == "char" then
                     local startIdx = (page - 1) * PER_PAGE + 1
                     local ch = tostring(a):lower()
@@ -621,7 +626,15 @@ function PebbleOS.run()
                         break
                     end
                 elseif ev == "mouse_click" then
-                    if c == 19 then
+                    local sw = term.getSize()
+                    local nAct, nInfo = Notify.handleClick(b, c, sw)
+                    if nAct == "open" and nInfo then
+                        Notify.setPendingOpenThread(nInfo)
+                        chosenApp = icons[1] -- Msgs
+                        break
+                    elseif nAct == "dismissed" then
+                        -- Banner dismissed cleanly
+                    elseif c == 19 then
                         -- Dock bar taps
                         if b >= 2 and b <= 7 then
                             chosenApp = icons[1] -- Msgs
@@ -663,16 +676,37 @@ function PebbleOS.run()
         end
     end
 
-    -- Keep always-on GPS tracking alive across the entire phone session (Home Screen and all apps).
+    -- Keep always-on GPS tracking & live message push notifications active across Home Screen and all apps.
     parallel.waitForAny(
         osMainLoop,
         function()
             while not shouldExit do
                 if Transport.hasWireless() then
+                    pcall(GpsClient.pingPresence, settings)
                     pcall(GpsClient.pushBackgroundFix, settings, 1.0)
                     os.queueEvent("pebble_gps_refreshed")
                 end
                 os.sleep(10)
+            end
+        end,
+        function()
+            local expireTimer = nil
+            while not shouldExit do
+                local nev, na, nb, nc = os.pullEvent()
+                if nev == "rednet_message" then
+                    if (nc == config.network.hubProtocol or nc == config.network.legacyProtocol)
+                        and type(nb) == "table" and nb.type == "msg_received" then
+                        local pushed = Notify.pushFromEnvelope(nb, settings.username)
+                        if pushed then
+                            expireTimer = os.startTimer(5.2)
+                        end
+                    end
+                elseif nev == "timer" and expireTimer and na == expireTimer then
+                    expireTimer = nil
+                    if not Notify.getActive() then
+                        os.queueEvent("pebble_notify_expire")
+                    end
+                end
             end
         end
     )

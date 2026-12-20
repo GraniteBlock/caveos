@@ -267,6 +267,7 @@ function AppStore.runUI(settings, theme)
             end
             writePad(h - 1, " " .. tostring(apps[idx].description or ""):sub(1, w - 2), theme.interface.muted, theme.interface.background)
             writePad(h, " Enter=Install  Q=Back", theme.interface.text, theme.interface.panel)
+            require("pebble.os.notify").drawBanner(term, theme)
 
             local ev, a = os.pullEvent()
             local openInstall = false
@@ -332,6 +333,7 @@ function AppStore.runUI(settings, theme)
                 end
             end
             writePad(h, " [X] Remove  [Q] Back", theme.interface.text, theme.interface.panel)
+            require("pebble.os.notify").drawBanner(term, theme)
 
             local ev, a = os.pullEvent()
             if ev == "char" then
@@ -368,6 +370,7 @@ function AppStore.runUI(settings, theme)
         writePad(h - 2, " GitHub / Gist / Pastebin", theme.interface.muted, theme.interface.background)
         writePad(h - 1, " " .. status:sub(1, w - 2), theme.interface.accent, theme.interface.background)
         writePad(h, " Tap/Enter Select  Q=Back", theme.interface.text, theme.interface.panel)
+        require("pebble.os.notify").drawBanner(term, theme)
 
         local ev, a, b, c = os.pullEvent()
         local chosen = nil
@@ -382,12 +385,15 @@ function AppStore.runUI(settings, theme)
             elseif a == keys.enter then chosen = menu[cursor].id
             elseif a == keys.escape then return end
         elseif ev == "mouse_click" then
-            local row = c - 3
-            if row >= 1 and row <= #menu then
-                cursor = row
-                chosen = menu[row].id
-            elseif c == h then
-                return
+            local nAct = require("pebble.os.notify").handleClick(b, c, w)
+            if not nAct then
+                local row = c - 3
+                if row >= 1 and row <= #menu then
+                    cursor = row
+                    chosen = menu[row].id
+                elseif c == h then
+                    return
+                end
             end
         end
 

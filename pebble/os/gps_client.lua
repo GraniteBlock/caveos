@@ -91,4 +91,26 @@ function GpsClient.pushBackgroundFix(settings, timeoutSec)
     return fix
 end
 
+function GpsClient.pingPresence(settings)
+    if not settings or not settings.username or settings.username == "" then return false end
+    if not settings.authToken or #settings.authToken < 16 then return false end
+    if not Transport.hasWireless() then
+        local ok = Transport.openWireless()
+        if not ok then return false end
+    end
+    local now = os.epoch and os.epoch("utc") or 0
+    if not cachedHubID or (now - lastLookupAt) >= 60000 then
+        local found = Transport.lookupServer(config.network.serverHostname)
+        if found then cachedHubID = found end
+        lastLookupAt = now
+    end
+    if not cachedHubID then return false end
+    local env = Protocol.makeEnvelope("notify_ping", {
+        username = settings.username,
+        authToken = settings.authToken,
+    })
+    Transport.send(cachedHubID, env)
+    return true
+end
+
 return GpsClient

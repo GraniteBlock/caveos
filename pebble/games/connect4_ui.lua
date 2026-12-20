@@ -77,6 +77,8 @@ local function playMatch(net, theme, spectating)
         end
         writePad(h - 1, " " .. statusLine, theme.interface.accent, theme.interface.background)
         writePad(h, spectating and " [Q] Leave" or " <>/Tap Drop [R]Res [Q]Lv", theme.interface.text, theme.interface.panel)
+        local okN, Notify = pcall(require, "pebble.os.notify")
+        if okN and Notify then Notify.drawBanner(term, theme) end
 
         local ev, a, b, c = os.pullEvent()
         if ev == "timer" and a == hbTimer then
@@ -108,7 +110,10 @@ local function playMatch(net, theme, spectating)
                 return
             end
         elseif ev == "mouse_click" then
-            if c == h then
+            local w = term.getSize()
+            if okN and Notify and Notify.handleClick(b, c, w) then
+                -- Banner dismissed
+            elseif c == h then
                 if spectating then ClientNet.send(net, "spectate_request", { leave = true }, { matchID = m.id }) end
                 return
             elseif c >= 3 and c <= 15 and b >= 3 and b <= 23 and not spectating and not isOver(m.status) then
@@ -211,6 +216,8 @@ function Connect4UI.run(settings, theme)
             end
             writePad(h - 1, " [N] New Lobby  [R] Refresh", theme.interface.muted, theme.interface.background)
             writePad(h, " Ent=Join   [Q] Back", theme.interface.text, theme.interface.panel)
+            local okN, Notify = pcall(require, "pebble.os.notify")
+            if okN and Notify then Notify.drawBanner(term, theme) end
             local ev, a, b, c = os.pullEvent()
             if ev == "timer" and a == hb then
                 ClientNet.send(net, "heartbeat", {})
@@ -231,7 +238,9 @@ function Connect4UI.run(settings, theme)
                 elseif a == keys.enter and lobbies[cursor] then return lobbies[cursor].id
                 elseif a == keys.escape then return nil end
             elseif ev == "mouse_click" then
-                if c == h then
+                if okN and Notify and Notify.handleClick(b, c, w) then
+                    -- Banner dismissed
+                elseif c == h then
                     if b <= 9 and lobbies[cursor] then return lobbies[cursor].id else return nil end
                 elseif c == h - 1 then
                     if b <= 15 then ClientNet.send(net, "lobby_create_request", { gameID = "any" })
@@ -290,6 +299,8 @@ function Connect4UI.run(settings, theme)
             writePad(h - 1, " " .. net.statusMessage, theme.interface.muted, theme.interface.background)
         end
         writePad(h, " Ent=Play   [Q] Leave", theme.interface.text, theme.interface.panel)
+        local okN, Notify = pcall(require, "pebble.os.notify")
+        if okN and Notify then Notify.drawBanner(term, theme) end
 
         local function sendActionForRow(r)
             if not r then return end
@@ -315,7 +326,7 @@ function Connect4UI.run(settings, theme)
         end
 
         local ev, a, b, c = os.pullEvent()
-        if ev == "timer" and a == hb then
+        if ev == "timer" and a == hbTimer then
             ClientNet.send(net, "heartbeat", {})
             hbTimer = os.startTimer(config.network.heartbeatInterval)
         elseif ev == "rednet_message" then
@@ -357,7 +368,10 @@ function Connect4UI.run(settings, theme)
                 return
             end
         elseif ev == "mouse_click" then
-            if c == h then
+            local w = term.getSize()
+            if okN and Notify and Notify.handleClick(b, c, w) then
+                -- Banner dismissed
+            elseif c == h then
                 if b <= 10 and rows[cursor] then
                     sendActionForRow(rows[cursor])
                 else

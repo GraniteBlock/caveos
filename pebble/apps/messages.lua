@@ -7,6 +7,7 @@ local config = require("pebble.shared.config")
 local ClientNet = require("pebble.chess.client_net")
 local GpsClient = require("pebble.os.gps_client")
 local Storage = require("pebble.shared.storage")
+local Notify = require("pebble.os.notify")
 
 local MessagesApp = {}
 
@@ -95,6 +96,7 @@ local function showGroupInfo(net, thread, theme, hbRef)
         end
         writePad(h - 1, " [A] Add   [L] Leave Grp", theme.interface.text, theme.interface.background)
         writePad(h, " [Q] Back to Chat", theme.interface.text, theme.interface.panel)
+        Notify.drawBanner(term, theme)
 
         local ev, a, b, c = os.pullEvent()
         if ev == "timer" and a == hbRef.id then
@@ -139,7 +141,10 @@ local function showGroupInfo(net, thread, theme, hbRef)
                 return "back"
             end
         elseif ev == "mouse_click" then
-            if c == h then
+            local w = term.getSize()
+            if Notify.handleClick(b, c, w) then
+                -- Banner dismissed
+            elseif c == h then
                 return "back"
             elseif c == h - 1 then
                 if b <= 11 then
@@ -161,6 +166,7 @@ local function openThread(net, thread, theme, hbRef)
     local messages = {}
     local status = ""
     local scrollOffset = 0
+    Notify.setActiveThread(thread.id)
     if not thread.isNewDm then
         ClientNet.send(net, "msg_history_request", { threadID = thread.id })
     end
@@ -185,166 +191,188 @@ local function openThread(net, thread, theme, hbRef)
         scrollOffset = 0
     end
 
-    while true do
-        local w, h = term.getSize()
-        term.setBackgroundColor(theme.interface.background)
-        term.clear()
+    local function runThreadLoop()
+        while true do
+            local w, h = term.getSize()
+            term.setBackgroundColor(theme.interface.background)
+            term.clear()
 
-        -- Thread header bar
-        local titleRight = (thread.kind == "group") and "[I]" or ""
-        local maxTitle = w - 2 - #titleRight
-        local title = " " .. tostring(thread.name or "Chat"):sub(1, maxTitle)
-        writePad(1, title, theme.interface.text, theme.interface.panel)
-        if titleRight ~= "" then
-            term.setCursorPos(w - #titleRight, 1)
-            term.setBackgroundColor(theme.interface.panel)
-            term.setTextColor(theme.interface.accent)
-            term.write(titleRight)
-        end
-
-        -- Build WhatsApp-style bubble rows (left = others, right = you)
-        local maxBubbleText = math.max(10, w - 7) -- leaves side margin + 1px bubble padding
-        local renderRows = {}
-        local isMulti = (thread.kind == "global" or thread.kind == "group")
-
-        for _, m in ipairs(messages) do
-            local isMine = (tostring(m.sender):lower() == tostring(net.username):lower())
-            local wrapped = wrapWords(m.text, maxBubbleText)
-            local bubbleInner = 0
-            for _, ln in ipairs(wrapped) do
-                if #ln > bubbleInner then bubbleInner = #ln end
+            -- Thread header bar
+            local titleRight = (thread.kind == "group") and "[I]" or ""
+            local maxTitle = w - 2 - #titleRight
+            local title = " " .. tostring(thread.name or "Chat"):sub(1, maxTitle)
+            writePad(1, title, theme.interface.text, theme.interface.panel)
+            if titleRight ~= "" then
+                term.setCursorPos(w - #titleRight, 1)
+                term.setBackgroundColor(theme.interface.panel)
+                term.setTextColor(theme.interface.accent)
+                term.write(titleRight)
             end
-            if isMulti and not isMine then
-                local sLabel = tostring(m.sender):sub(1, maxBubbleText)
-                if #sLabel > bubbleInner then bubbleInner = #sLabel end
-                renderRows[#renderRows + 1] = {
-                    kind = "sender",
-                    text = sLabel,
-                    innerW = bubbleInner,
-                    mine = false,
-                }
-            end
-            for _, ln in ipairs(wrapped) do
-                renderRows[#renderRows + 1] = {
-                    kind = "line",
-                    text = ln,
-                    innerW = bubbleInner,
-                    mine = isMine,
-                }
-            end
-            renderRows[#renderRows + 1] = { kind = "gap" }
-        end
 
-        local bodyTop = 2
-        local bodyBottom = (status ~= "") and (h - 2) or (h - 1)
-        local vis = math.max(1, bodyBottom - bodyTop + 1)
-        local maxScroll = math.max(0, #renderRows - vis)
-        if scrollOffset > maxScroll then scrollOffset = maxScroll end
-        if scrollOffset < 0 then scrollOffset = 0 end
+            -- Build WhatsApp-style bubble rows (left = others, right = you)
+            local maxBubbleText = math.max(10, w - 7) -- leaves side margin + 1px bubble padding
+            local renderRows = {}
+            local isMulti = (thread.kind == "global" or thread.kind == "group")
 
-        if #renderRows == 0 then
-            writePad(4, " No messages yet.", theme.interface.muted, theme.interface.background)
-            writePad(5, " Press Enter to say hi!", theme.interface.muted, theme.interface.background)
-        else
-            local endIdx = #renderRows - scrollOffset
-            local startIdx = math.max(1, endIdx - vis + 1)
-            local y = bodyTop
-            for i = startIdx, endIdx do
-                local r = renderRows[i]
-                if r.kind == "gap" then
-                    y = y + 1
-                else
-                    local bw = r.innerW + 2
-                    local bx = r.mine and math.max(2, w - bw) or 2
-                    local bg = r.mine and colors.green or colors.gray
-                    local fg = colors.white
-                    if r.kind == "sender" then fg = colors.lime end
-                    term.setCursorPos(bx, y)
-                    term.setBackgroundColor(bg)
-                    term.setTextColor(fg)
-                    local padded = " " .. r.text .. string.rep(" ", math.max(0, r.innerW - #r.text)) .. " "
-                    term.write(padded)
-                    y = y + 1
+            for _, m in ipairs(messages) do
+                local isMine = (tostring(m.sender):lower() == tostring(net.username):lower())
+                local wrapped = wrapWords(m.text, maxBubbleText)
+                local bubbleInner = 0
+                for _, ln in ipairs(wrapped) do
+                    if #ln > bubbleInner then bubbleInner = #ln end
+                end
+                if isMulti and not isMine then
+                    local sLabel = tostring(m.sender):sub(1, maxBubbleText)
+                    if #sLabel > bubbleInner then bubbleInner = #sLabel end
+                    renderRows[#renderRows + 1] = {
+                        kind = "sender",
+                        text = sLabel,
+                        innerW = bubbleInner,
+                        mine = false,
+                    }
+                end
+                for _, ln in ipairs(wrapped) do
+                    renderRows[#renderRows + 1] = {
+                        kind = "line",
+                        text = ln,
+                        innerW = bubbleInner,
+                        mine = isMine,
+                    }
+                end
+                renderRows[#renderRows + 1] = { kind = "gap" }
+            end
+
+            local bodyTop = 2
+            local bodyBottom = (status ~= "") and (h - 2) or (h - 1)
+            local vis = math.max(1, bodyBottom - bodyTop + 1)
+            local maxScroll = math.max(0, #renderRows - vis)
+            if scrollOffset > maxScroll then scrollOffset = maxScroll end
+            if scrollOffset < 0 then scrollOffset = 0 end
+
+            if #renderRows == 0 then
+                writePad(4, " No messages yet.", theme.interface.muted, theme.interface.background)
+                writePad(5, " Press Enter to say hi!", theme.interface.muted, theme.interface.background)
+            else
+                local endIdx = #renderRows - scrollOffset
+                local startIdx = math.max(1, endIdx - vis + 1)
+                local y = bodyTop
+                for i = startIdx, endIdx do
+                    local r = renderRows[i]
+                    if r.kind == "gap" then
+                        y = y + 1
+                    else
+                        local bw = r.innerW + 2
+                        local bx = r.mine and math.max(2, w - bw) or 2
+                        local bg = r.mine and colors.green or colors.gray
+                        local fg = colors.white
+                        if r.kind == "sender" then fg = colors.lime end
+                        term.setCursorPos(bx, y)
+                        term.setBackgroundColor(bg)
+                        term.setTextColor(fg)
+                        local padded = " " .. r.text .. string.rep(" ", math.max(0, r.innerW - #r.text)) .. " "
+                        term.write(padded)
+                        y = y + 1
+                    end
                 end
             end
-        end
 
-        if status ~= "" then
-            writePad(h - 1, " " .. status, theme.interface.accent, theme.interface.background)
-        end
-        writePad(h, " [Enter] Message    [Q] ", theme.interface.text, theme.interface.panel)
+            if status ~= "" then
+                writePad(h - 1, " " .. status, theme.interface.accent, theme.interface.background)
+            end
+            writePad(h, " [Enter] Message    [Q] ", theme.interface.text, theme.interface.panel)
+            Notify.drawBanner(term, theme)
 
-        local ev, a, b, c = os.pullEvent()
-        if ev == "timer" and a == hbRef.id then
-            ClientNet.send(net, "heartbeat", {})
-            hbRef.id = os.startTimer(config.network.heartbeatInterval)
-        elseif ev == "rednet_message" then
-            if a == net.serverID and type(b) == "table" then
-                if b.type == "msg_history" and b.payload then
-                    if b.payload.thread and (b.payload.thread.id == thread.id or thread.isNewDm) then
-                        thread.id = b.payload.thread.id
-                        thread.name = b.payload.thread.name or thread.name
-                        thread.kind = b.payload.thread.kind or thread.kind
-                        thread.members = b.payload.thread.members or thread.members
-                        thread.memberCount = b.payload.thread.memberCount or thread.memberCount
-                        thread.isNewDm = false
-                        messages = b.payload.messages or {}
-                        scrollOffset = 0
+            local ev, a, b, c = os.pullEvent()
+            if ev == "timer" and a == hbRef.id then
+                ClientNet.send(net, "heartbeat", {})
+                hbRef.id = os.startTimer(config.network.heartbeatInterval)
+            elseif ev == "rednet_message" then
+                if a == net.serverID and type(b) == "table" then
+                    if b.type == "msg_history" and b.payload then
+                        if b.payload.thread and (b.payload.thread.id == thread.id or thread.isNewDm) then
+                            thread.id = b.payload.thread.id
+                            thread.name = b.payload.thread.name or thread.name
+                            thread.kind = b.payload.thread.kind or thread.kind
+                            thread.members = b.payload.thread.members or thread.members
+                            thread.memberCount = b.payload.thread.memberCount or thread.memberCount
+                            thread.isNewDm = false
+                            Notify.setActiveThread(thread.id)
+                            messages = b.payload.messages or {}
+                            scrollOffset = 0
+                        end
+                    elseif b.type == "msg_received" and b.payload then
+                        if b.payload.threadID == thread.id then
+                            messages[#messages + 1] = b.payload
+                            if #messages > 60 then table.remove(messages, 1) end
+                            status = ""
+                        else
+                            Notify.pushFromEnvelope(b, net.username)
+                        end
+                    elseif b.type == "action_result" and b.payload then
+                        if b.payload.threadID then
+                            thread.id = b.payload.threadID
+                            thread.isNewDm = false
+                            Notify.setActiveThread(thread.id)
+                        end
+                        if b.success == false and b.payload.message then
+                            status = tostring(b.payload.message)
+                        end
+                    elseif b.type == "error" and b.payload then
+                        status = tostring(b.payload.message or "Error")
+                    else
+                        ClientNet.handleIncoming(net, a, b)
                     end
-                elseif b.type == "msg_received" and b.payload then
-                    if b.payload.threadID == thread.id then
-                        messages[#messages + 1] = b.payload
-                        if #messages > 60 then table.remove(messages, 1) end
-                        status = ""
-                    end
-                elseif b.type == "action_result" and b.payload then
-                    if b.payload.threadID then
-                        thread.id = b.payload.threadID
-                        thread.isNewDm = false
-                    end
-                    if b.success == false and b.payload.message then
-                        status = tostring(b.payload.message)
-                    end
-                elseif b.type == "error" and b.payload then
-                    status = tostring(b.payload.message or "Error")
-                else
-                    ClientNet.handleIncoming(net, a, b)
                 end
-            end
-        elseif ev == "char" then
-            local ch = tostring(a):lower()
-            if ch == "t" then
-                composeAndSend()
-            elseif ch == "i" and thread.kind == "group" then
-                local res = showGroupInfo(net, thread, theme, hbRef)
-                if res == "left" then return end
-            elseif ch == "q" then
-                return
-            end
-        elseif ev == "key" then
-            if a == keys.enter then
-                composeAndSend()
-            elseif a == keys.up or a == keys.pageUp then
-                scrollOffset = math.min(maxScroll, scrollOffset + 3)
-            elseif a == keys.down or a == keys.pageDown then
-                scrollOffset = math.max(0, scrollOffset - 3)
-            elseif a == keys.escape then
-                return
-            end
-        elseif ev == "mouse_scroll" then
-            scrollOffset = math.max(0, math.min(maxScroll, scrollOffset - a * 2))
-        elseif ev == "mouse_click" then
-            if c == 1 and thread.kind == "group" and b >= w - 4 then
-                local res = showGroupInfo(net, thread, theme, hbRef)
-                if res == "left" then return end
-            elseif c == h then
-                if b >= w - 4 then
-                    return
-                else
+            elseif ev == "char" then
+                local ch = tostring(a):lower()
+                if ch == "t" then
                     composeAndSend()
+                elseif ch == "i" and thread.kind == "group" then
+                    local res = showGroupInfo(net, thread, theme, hbRef)
+                    if res == "left" then return end
+                elseif ch == "q" then
+                    return
+                end
+            elseif ev == "key" then
+                if a == keys.enter then
+                    composeAndSend()
+                elseif a == keys.up or a == keys.pageUp then
+                    scrollOffset = math.min(maxScroll, scrollOffset + 3)
+                elseif a == keys.down or a == keys.pageDown then
+                    scrollOffset = math.max(0, scrollOffset - 3)
+                elseif a == keys.escape then
+                    return
+                end
+            elseif ev == "mouse_scroll" then
+                scrollOffset = math.max(0, math.min(maxScroll, scrollOffset - a * 2))
+            elseif ev == "mouse_click" then
+                local nAct, nInfo = Notify.handleClick(b, c, w)
+                if nAct == "open" and nInfo and nInfo.threadID and nInfo.threadID ~= thread.id then
+                    return nInfo
+                elseif nAct then
+                    -- Banner dismissed
+                elseif c == 1 and thread.kind == "group" and b >= w - 4 then
+                    local res = showGroupInfo(net, thread, theme, hbRef)
+                    if res == "left" then return end
+                elseif c == h then
+                    if b >= w - 4 then
+                        return
+                    else
+                        composeAndSend()
+                    end
                 end
             end
         end
+    end
+
+    local switchTo = runThreadLoop()
+    Notify.setActiveThread(nil)
+    if switchTo and switchTo.threadID then
+        openThread(net, {
+            id = switchTo.threadID,
+            kind = switchTo.threadKind or "global",
+            name = switchTo.threadName or switchTo.sender or "Chat",
+        }, theme, hbRef)
     end
 end
 
@@ -378,6 +406,14 @@ function MessagesApp.run(settings, theme)
     local scroll = 0
     local status = ""
     local hbRef = { id = os.startTimer(config.network.heartbeatInterval) }
+    local jump = Notify.consumePendingOpenThread()
+    if jump and jump.threadID then
+        openThread(net, {
+            id = jump.threadID,
+            kind = jump.threadKind or "global",
+            name = jump.threadName or jump.sender or "Chat",
+        }, theme, hbRef)
+    end
     ClientNet.send(net, "msg_threads_request", {})
 
     local function startNewDm()
@@ -464,6 +500,7 @@ function MessagesApp.run(settings, theme)
             writePad(h - 1, " " .. status, theme.interface.accent, theme.interface.background)
         end
         writePad(h, " [N]DM [G]Grp   [Q]Home", theme.interface.text, theme.interface.panel)
+        Notify.drawBanner(term, theme)
 
         local ev, a, b, c = os.pullEvent()
         if ev == "timer" and a == hbRef.id then
@@ -490,6 +527,7 @@ function MessagesApp.run(settings, theme)
                         end
                     end
                 elseif b.type == "msg_received" then
+                    Notify.pushFromEnvelope(b, net.username)
                     ClientNet.send(net, "msg_threads_request", {})
                 else
                     ClientNet.handleIncoming(net, a, b)
@@ -526,7 +564,17 @@ function MessagesApp.run(settings, theme)
                 return
             end
         elseif ev == "mouse_click" then
-            if c == h then
+            local nAct, nInfo = Notify.handleClick(b, c, w)
+            if nAct == "open" and nInfo and nInfo.threadID then
+                openThread(net, {
+                    id = nInfo.threadID,
+                    kind = nInfo.threadKind or "global",
+                    name = nInfo.threadName or nInfo.sender or "Chat",
+                }, theme, hbRef)
+                ClientNet.send(net, "msg_threads_request", {})
+            elseif nAct then
+                -- Banner dismissed
+            elseif c == h then
                 if b <= 7 then startNewDm()
                 elseif b <= 15 then startNewGroup()
                 else ClientNet.disconnect(net); return end

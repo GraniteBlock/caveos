@@ -198,6 +198,8 @@ function GpsApp.run(settings, theme)
         else
             drawList(w, h)
         end
+        local okN, Notify = pcall(require, "pebble.os.notify")
+        if okN and Notify then Notify.drawBanner(term, theme) end
 
         local ev, a, b, c = os.pullEvent()
         if ev == "timer" and a == hbTimer then
@@ -247,7 +249,9 @@ function GpsApp.run(settings, theme)
                 elseif a > 0 then scroll = scroll + 1 end
             end
         elseif ev == "mouse_click" then
-            if c == 20 then
+            if okN and Notify and Notify.handleClick(b, c, w) then
+                -- Banner dismissed
+            elseif c == 20 then
                 if b <= 10 then view = (view == "radar") and "list" or "radar"
                 else ClientNet.disconnect(net); return end
             elseif c == 19 then

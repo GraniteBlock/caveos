@@ -143,6 +143,7 @@ function ServerTests.run(assertFn)
     assertFn(Protocol.TYPES["msg_threads_request"] == true and Protocol.SPECTATOR_ALLOWED["msg_send"] == true, "Messages protocol enabled")
     assertFn(Protocol.TYPES["msg_create_group"] == true and Protocol.SPECTATOR_ALLOWED["msg_group_add"] == true, "Group chat protocol enabled")
     assertFn(Protocol.TYPES["gps_update"] == true and Protocol.SPECTATOR_ALLOWED["gps_list_request"] == true, "GPS protocol enabled")
+    assertFn(Protocol.TYPES["notify_ping"] == true and Protocol.SPECTATOR_ALLOWED["notify_ping"] == true, "Notify presence protocol enabled")
 end
 
 return ServerTests

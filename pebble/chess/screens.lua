@@ -14,6 +14,21 @@ local Themes = require("pebble.os.themes")
 
 local Screens = {}
 
+local function drawNotify(target, theme)
+    local okN, Notify = pcall(require, "pebble.os.notify")
+    if okN and Notify then Notify.drawBanner(target, theme) end
+end
+
+local function handleNotifyClick(target, x, y)
+    if target ~= term then return false end
+    local okN, Notify = pcall(require, "pebble.os.notify")
+    if okN and Notify then
+        local w = target.getSize()
+        return Notify.handleClick(x, y, w) ~= nil
+    end
+    return false
+end
+
 local function writePad(target, y, text, fg, bg)
     local w = target.getSize()
     target.setCursorPos(1, y)
@@ -167,6 +182,7 @@ local function showResultScreen(target, matchSnap, net, theme)
         writePad(target, 9, " [M] Rematch", theme.interface.text, theme.interface.background)
         writePad(target, 11, " [Q] Back to Lobby", theme.interface.text, theme.interface.background)
         writePad(target, h, " " .. tostring(net.statusMessage or ""), theme.interface.muted, theme.interface.panel)
+        drawNotify(target, theme)
 
         local ev, a, b, c = os.pullEvent()
         if ev == "rednet_message" then
@@ -185,7 +201,9 @@ local function showResultScreen(target, matchSnap, net, theme)
                 return "lobby"
             end
         elseif ev == "mouse_click" or ev == "monitor_touch" then
-            if c == 9 then
+            if ev == "mouse_click" and handleNotifyClick(target, b, c) then
+                -- Banner dismissed
+            elseif c == 9 then
                 ClientNet.send(net, "rematch_request", {}, { matchID = matchSnap.id })
                 net.statusMessage = "Rematch requested..."
             elseif c == 11 or c == h then
@@ -315,6 +333,7 @@ local function runMatchScreen(target, net, settings, theme, spectating)
                 return
             end
         end
+        drawNotify(target, theme)
 
         local ev, a, b, c = os.pullEvent()
         if ev == "timer" and a == hbTimer then
@@ -334,7 +353,9 @@ local function runMatchScreen(target, net, settings, theme, spectating)
 
         elseif ev == "mouse_click" or ev == "monitor_touch" then
             local x, y = b, c
-            if y == layout.screenH then
+            if ev == "mouse_click" and handleNotifyClick(target, x, y) then
+                -- Banner dismissed safely
+            elseif y == layout.screenH then
                 -- Action bar hit areas
                 if x >= layout.screenW - 5 then
                     if spectating then
@@ -494,6 +515,7 @@ local function runLobbyScreen(target, net, settings, theme)
         end
 
         writePad(target, h, " Ent=Act [P]Prof [Q]Leave", theme.interface.text, theme.interface.panel)
+        drawNotify(target, theme)
 
         local ev, a, b, c = os.pullEvent()
         if ev == "timer" and a == hbTimer then
@@ -580,7 +602,9 @@ local function runLobbyScreen(target, net, settings, theme)
                 return
             end
         elseif ev == "mouse_click" or ev == "monitor_touch" then
-            if c == h then
+            if ev == "mouse_click" and handleNotifyClick(target, b, c) then
+                -- Banner dismissed
+            elseif c == h then
                 if b <= 8 and rows[cursor] then
                     -- Tapped "Ent=Act" area on bottom bar
                     local r = rows[cursor]
@@ -749,6 +773,7 @@ function Screens.run(settings, theme, displayTarget)
         end
         writePad(target, h - 1, " [N] New Lobby  [R] Refresh", theme.interface.muted, theme.interface.background)
         writePad(target, h, " Ent=Join [P]Prof [Q]Exit", theme.interface.text, theme.interface.panel)
+        drawNotify(target, theme)
 
         local ev, a, b, c = os.pullEvent()
         if ev == "timer" and a == hbTimer then
@@ -780,7 +805,9 @@ function Screens.run(settings, theme, displayTarget)
                 return
             end
         elseif ev == "mouse_click" or ev == "monitor_touch" then
-            if c == h then
+            if ev == "mouse_click" and handleNotifyClick(target, b, c) then
+                -- Banner dismissed
+            elseif c == h then
                 if b <= 9 and lobbies[cursor] then
                     joinChosenLobby(lobbies[cursor])
                 elseif b >= 10 and b <= 18 then
