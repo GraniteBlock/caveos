@@ -20,10 +20,63 @@ local Hub = {}
 
 function Hub.run()
     math.randomseed(Storage.nowEpoch() % 2147483647)
+    local myID = os.getComputerID and os.getComputerID() or 0
 
     local wirelessOk, wirelessInfo = Transport.openWireless()
     local wiredOk, wiredInfo = Transport.openWired()
+
+    -- Enforce single Home Server Hub across the entire Rednet network.
+    local function findOtherHub()
+        if not wirelessOk then return nil end
+        local all = Transport.lookupAllServers(config.network.serverHostname)
+        for i = 1, #all do
+            if all[i] ~= myID then return all[i] end
+        end
+        return nil
+    end
+
     if wirelessOk then
+        local existingHub = findOtherHub()
+        if not existingHub then
+            -- Brief listen window catches a Hub that is announcing right as we boot.
+            local checkTimer = os.startTimer(1.5)
+            while true do
+                local ev, a, b, c = os.pullEvent()
+                if ev == "rednet_message"
+                    and (c == config.network.hubProtocol or c == config.network.legacyProtocol)
+                    and type(b) == "table" and b.type == "server_announcement"
+                    and a ~= myID then
+                    existingHub = a
+                    break
+                elseif ev == "timer" and a == checkTimer then
+                    break
+                end
+            end
+        end
+
+        if existingHub then
+            Transport.closeAll()
+            term.setBackgroundColor(colors.black)
+            term.clear()
+            term.setCursorPos(2, 2)
+            term.setTextColor(colors.red)
+            print("Only ONE Home Server allowed!")
+            term.setCursorPos(2, 4)
+            term.setTextColor(colors.white)
+            print("Active Hub found: ID #" .. tostring(existingHub))
+            term.setCursorPos(2, 6)
+            term.setTextColor(colors.lightGray)
+            print("Stop that computer first or")
+            term.setCursorPos(2, 7)
+            print("turn this one into a Worker.")
+            term.setCursorPos(2, 9)
+            term.setTextColor(colors.yellow)
+            print("Press any key to exit.")
+            Storage.log("WARN", "Blocked duplicate Home Server start; Hub #" .. tostring(existingHub) .. " already active")
+            os.pullEvent("key")
+            return
+        end
+
         Transport.hostServer(config.network.serverHostname)
     end
 
@@ -47,13 +100,13 @@ function Hub.run()
         Storage.log("INFO", msg)
     end
 
-    -- Restore configured lobbies, then guarantee at least 3 default lobbies.
+    -- Restore configured lobbies as universal ("any") lobbies, then guarantee at least 3 default lobbies.
     local savedState = ServerPersistence.loadHubState()
     if savedState and type(savedState.lobbies) == "table" then
         for i = 1, #savedState.lobbies do
             local entry = savedState.lobbies[i]
-            if entry.gameID and Registry.get(entry.gameID) then
-                Lobby.create(lobbies, { id = entry.id, name = entry.name, gameID = entry.gameID })
+            if entry and entry.id then
+                Lobby.create(lobbies, { id = entry.id, name = entry.name, gameID = "any" })
             end
         end
     end
@@ -275,7 +328,7 @@ function Hub.run()
             if reconnected and session.activeMatchID then
                 local l, m = findMatchInLobbies(session.activeMatchID)
                 if l and m and m.status ~= "checkmate" and m.status ~= "stalemate" and m.status ~= "draw" and m.status ~= "resigned" and m.status ~= "abandoned" then
-                    local plugin = Registry.get(l.gameID)
+                    local plugin = Registry.get(m.gameID or l.gameID)
                     if plugin and plugin.onReconnect then
                         plugin.onReconnect(m, session.sessionID, senderID, Storage.nowEpoch())
                     end
@@ -541,13 +594,13 @@ function Hub.run()
                 sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "disabled", "Lobby creation is disabled"))
                 return
             end
-            local gameID = payload.gameID or config.server.defaultGameId
-            if not Registry.get(gameID) then
+            local gameID = payload.gameID or "any"
+            if gameID ~= "any" and not Registry.get(gameID) then
                 sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "unknown_game", "Game not installed on server"))
                 return
             end
             local newLobby, lErr = Lobby.create(lobbies, {
-                gameID = gameID,
+                gameID = "any",
                 name = type(payload.name) == "string" and payload.name:sub(1, 16) or nil,
             })
             if not newLobby then
@@ -584,7 +637,7 @@ function Hub.run()
             if session.spectatingMatchID then
                 local sl, sm = findMatchInLobbies(session.spectatingMatchID)
                 if sl and sm then
-                    local spPlugin = Registry.get(sl.gameID)
+                    local spPlugin = Registry.get(sm.gameID or sl.gameID)
                     if spPlugin then
                         spPlugin.onAction(sm, session, "spectate_leave", {})
                         broadcastMatch(sm, spPlugin, "spectator_update", session.username .. " stopped spectating")
@@ -611,7 +664,7 @@ function Hub.run()
             if session.activeMatchID then
                 local l, m = findMatchInLobbies(session.activeMatchID)
                 if l and m then
-                    local plugin = Registry.get(l.gameID)
+                    local plugin = Registry.get(m.gameID or l.gameID)
                     if plugin and plugin.onDisconnect then
                         plugin.onDisconnect(m, session.sessionID, Storage.nowEpoch())
                         broadcastMatch(m, plugin, "position_update", session.username .. " disconnected")
@@ -621,7 +674,7 @@ function Hub.run()
             if session.spectatingMatchID then
                 local l, m = findMatchInLobbies(session.spectatingMatchID)
                 if l and m then
-                    local plugin = Registry.get(l.gameID)
+                    local plugin = Registry.get(m.gameID or l.gameID)
                     if plugin then
                         plugin.onAction(m, session, "spectate_leave", {})
                         broadcastMatch(m, plugin, "spectator_update", session.username .. " left")
@@ -652,7 +705,12 @@ function Hub.run()
                 sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "wrong_lobby", "Player is in another lobby"))
                 return
             end
-            local ch, chErr = Challenges.create(challenges, lobby.id, lobby.gameID, session, target)
+            local requestedGame = payload.gameID or ((lobby.gameID ~= "any") and lobby.gameID or "chess")
+            if not Registry.get(requestedGame) then
+                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "unknown_game", "Game not installed on server"))
+                return
+            end
+            local ch, chErr = Challenges.create(challenges, lobby.id, requestedGame, session, target)
             if not ch then
                 sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "challenge_error", chErr))
                 return
@@ -661,17 +719,18 @@ function Hub.run()
                 id = ch.id,
                 challenger = ch.challengerUsername,
                 target = ch.targetUsername,
+                gameID = ch.gameID,
                 status = ch.status,
                 expiresAt = ch.expiresAt,
-            }, { requestID = msg.requestID, lobbyID = lobby.id, gameID = lobby.gameID, success = true })
+            }, { requestID = msg.requestID, lobbyID = lobby.id, gameID = ch.gameID, success = true })
             sendReply(senderID, session, msg.requestID, update)
             sendToSession(target, Protocol.makeEnvelope("challenge_received", {
                 id = ch.id,
                 challenger = ch.challengerUsername,
-                gameID = lobby.gameID,
+                gameID = ch.gameID,
                 lobbyID = lobby.id,
                 expiresAt = ch.expiresAt,
-            }, { lobbyID = lobby.id, gameID = lobby.gameID }))
+            }, { lobbyID = lobby.id, gameID = ch.gameID }))
             broadcastLobby(lobby)
             return
         end
@@ -690,6 +749,7 @@ function Hub.run()
                 id = ch.id,
                 challenger = ch.challengerUsername,
                 target = ch.targetUsername,
+                gameID = ch.gameID,
                 status = ch.status,
                 message = cErr,
             }, { requestID = msg.requestID, lobbyID = ch.lobbyID, gameID = ch.gameID, success = cErr == nil })
@@ -697,7 +757,7 @@ function Hub.run()
             if challenger then sendToSession(challenger, updateEnv) end
 
             if ch.status == "accepted" and lobby and challenger and target then
-                local plugin = Registry.get(lobby.gameID)
+                local plugin = Registry.get(ch.gameID or lobby.gameID)
                 if plugin then
                     -- Alternate colors randomly/fairly on new challenge acceptance.
                     local whiteP, blackP = challenger, target
@@ -743,7 +803,7 @@ function Hub.run()
                 sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "not_found", "Match not found"))
                 return
             end
-            local plugin = Registry.get(lobby.gameID)
+            local plugin = Registry.get(match.gameID or lobby.gameID)
             if not plugin or not plugin.supportsSpectators then
                 sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "unsupported", "Spectating unavailable"))
                 return
@@ -767,7 +827,7 @@ function Hub.run()
             local snap = plugin.getPublicSnapshot(match)
             sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("spectator_update", snap, {
                 requestID = msg.requestID,
-                gameID = lobby.gameID,
+                gameID = match.gameID or lobby.gameID,
                 lobbyID = lobby.id,
                 matchID = match.id,
                 success = true,
@@ -786,7 +846,7 @@ function Hub.run()
                 sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "not_found", "Active match not found"))
                 return
             end
-            local plugin = Registry.get(lobby.gameID)
+            local plugin = Registry.get(match.gameID or lobby.gameID)
             if not plugin then
                 sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "plugin_missing", "Game plugin unavailable"))
                 return
@@ -857,6 +917,14 @@ function Hub.run()
         if event == "rednet_message" then
             local senderID, message, protocol = a, b, c
             if protocol == config.network.hubProtocol or protocol == config.network.legacyProtocol then
+                if type(message) == "table" and message.type == "server_announcement" and senderID ~= myID then
+                    -- Simultaneous-boot tie-breaker: lower computer ID remains the sole Hub.
+                    if myID > senderID then
+                        pushLog("Duplicate Hub #" .. tostring(senderID) .. " won - stopping")
+                        Storage.log("WARN", "Yielding to lower-ID Home Server #" .. tostring(senderID))
+                        break
+                    end
+                end
                 local ok, err = pcall(handleMessage, senderID, message)
                 if not ok then
                     Storage.log("ERROR", "Message handler error: " .. tostring(err))
@@ -894,7 +962,7 @@ function Hub.run()
                     if ds.activeMatchID then
                         local l, m = findMatchInLobbies(ds.activeMatchID)
                         if l and m then
-                            local plugin = Registry.get(l.gameID)
+                            local plugin = Registry.get(m.gameID or l.gameID)
                             if plugin and plugin.onDisconnect then
                                 plugin.onDisconnect(m, ds.sessionID, now)
                                 broadcastMatch(m, plugin, "position_update", ds.username .. " connection lost")
@@ -924,16 +992,18 @@ function Hub.run()
                 -- Tick active matches for reconnect abandonment timeouts.
                 for i = 1, #lobbies.order do
                     local l = lobbies.byId[lobbies.order[i]]
-                    local plugin = l and Registry.get(l.gameID)
-                    if l and plugin and plugin.onTick then
+                    if l then
                         for _, m in pairs(l.matches) do
-                            local tickRes = plugin.onTick(m, now, config.network.reconnectTimeout * 1000)
-                            if tickRes and tickRes.changed then
-                                if tickRes.ended then
-                                    ServerPersistence.recordCompletedMatch(playerStats, m, plugin.getPublicSnapshot(m))
+                            local plugin = Registry.get(m.gameID or l.gameID)
+                            if plugin and plugin.onTick then
+                                local tickRes = plugin.onTick(m, now, config.network.reconnectTimeout * 1000)
+                                if tickRes and tickRes.changed then
+                                    if tickRes.ended then
+                                        ServerPersistence.recordCompletedMatch(playerStats, m, plugin.getPublicSnapshot(m))
+                                    end
+                                    broadcastMatch(m, plugin, "position_update", tickRes.message)
+                                    broadcastLobby(l)
                                 end
-                                broadcastMatch(m, plugin, "position_update", tickRes.message)
-                                broadcastLobby(l)
                             end
                         end
                     end
@@ -956,7 +1026,7 @@ function Hub.run()
                 pushLog("Shutting down Home Server Hub")
                 break
             elseif a == keys.l then
-                local nl, lErr = Lobby.create(lobbies, { gameID = config.server.defaultGameId })
+                local nl, lErr = Lobby.create(lobbies, { gameID = "any" })
                 if nl then
                     Cluster.assignLobby(cluster, nl)
                     ServerPersistence.saveHubState(lobbies)

@@ -6,7 +6,7 @@ local config = {}
 
 config.osName = "PebbleOS"
 config.appName = "Pebble Chess"
-config.version = "1.2.0"
+config.version = "1.2.2"
 config.protocolVersion = 1
 
 config.network = {
@@ -34,7 +34,7 @@ config.server = {
     defaultLobbies = 3,
     minLobbies = 3,
     maxLobbies = 12,
-    defaultGameId = "chess",
+    defaultGameId = "any",
     maxPlayersPerLobby = 16,
     allowPlayerCreatedLobbies = true,
     allowSpectators = true,

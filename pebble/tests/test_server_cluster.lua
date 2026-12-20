@@ -25,6 +25,7 @@ function ServerTests.run(assertFn)
     local lm = Lobby.newManager()
     Lobby.ensureDefaultLobbies(lm, Registry)
     assertFn(#lm.order >= 3, "At least 3 default concurrent lobbies created")
+    assertFn(Lobby.get(lm, "lobby_1").gameID == "any", "Default lobbies are universal (any game)")
 
     -- Sessions + case-insensitive uniqueness + bounded dedup
     local ss = Sessions.new()
@@ -71,11 +72,11 @@ function ServerTests.run(assertFn)
     Lobby.leave(lm, "lobby_1", s2)
     assertFn(s2.lobbyID == nil, "Leaving lobby clears session lobbyID")
 
-    -- Connect 4 plugin rules (gravity drop + 4-in-a-row win)
+    -- Connect 4 plugin rules (gravity drop + 4-in-a-row win) inside universal lobby_1
     local c4 = Registry.get("connect4")
     assertFn(c4 ~= nil, "Connect 4 plugin registered")
     if c4 then
-        local room = c4.createRoom({ lobbyID = "lobby_2", whitePlayer = s1, blackPlayer = s2 })
+        local room = c4.createRoom({ lobbyID = "lobby_1", whitePlayer = s1, blackPlayer = s2 })
         c4.onAction(room, s1, "move", { col = 1 })
         c4.onAction(room, s2, "move", { col = 2 })
         c4.onAction(room, s1, "move", { col = 1 })
@@ -86,11 +87,11 @@ function ServerTests.run(assertFn)
         assertFn(win.ok and win.ended and room.winner == "white", "Connect 4 vertical 4-in-a-row wins")
     end
 
-    -- Tic-Tac-Toe plugin rules
+    -- Tic-Tac-Toe plugin rules inside the same universal lobby_1
     local ttt = Registry.get("tictactoe")
     assertFn(ttt ~= nil, "Tic-Tac-Toe plugin registered")
     if ttt then
-        local room = ttt.createRoom({ lobbyID = "lobby_3", whitePlayer = s1, blackPlayer = s2 })
+        local room = ttt.createRoom({ lobbyID = "lobby_1", whitePlayer = s1, blackPlayer = s2 })
         ttt.onAction(room, s1, "move", { cell = 1 })
         ttt.onAction(room, s2, "move", { cell = 4 })
         ttt.onAction(room, s1, "move", { cell = 2 })
@@ -98,6 +99,11 @@ function ServerTests.run(assertFn)
         local win = ttt.onAction(room, s1, "move", { cell = 3 })
         assertFn(win.ok and win.ended and room.winner == "white", "Tic-Tac-Toe row win detected")
     end
+
+    -- Universal lobby challenge supports multiple games in lobby_1
+    local c4Ch = Challenges.create(cs, "lobby_1", "connect4", s1, s2)
+    assertFn(c4Ch ~= nil and c4Ch.gameID == "connect4", "Universal lobby accepts connect4 challenge")
+    Challenges.respond(cs, c4Ch.id, s2.sessionID, false, ss, Sessions)
 
     -- Updater checksum sanity
     local upOk, Updater = pcall(require, "pebble.os.updater")

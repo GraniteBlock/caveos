@@ -132,7 +132,8 @@ function ClientNet.handleIncoming(net, senderID, msg)
         return "lobby_snapshot", p
     elseif t == "challenge_received" then
         net.pendingChallenge = p
-        net.statusMessage = p.challenger .. " challenged you"
+        local gTag = p.gameID and (" (" .. tostring(p.gameID) .. ")") or ""
+        net.statusMessage = tostring(p.challenger) .. " challenged you" .. gTag
         return "challenge_received", p
     elseif t == "challenge_update" then
         if net.pendingChallenge and net.pendingChallenge.id == p.id and p.status ~= "pending" then

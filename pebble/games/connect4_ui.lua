@@ -131,26 +131,51 @@ function Connect4UI.run(settings, theme)
         os.pullEvent("key"); return
     end
 
-    -- Auto-join first Connect 4 lobby, or create one if none exist.
-    local targetLobby = nil
-    for _, l in ipairs(net.lobbies or {}) do
-        if l.gameID == "connect4" then targetLobby = l.id break end
-    end
-    if not targetLobby then
-        ClientNet.send(net, "lobby_create_request", { gameID = "connect4", name = "Connect 4" })
-        local wt = os.startTimer(3)
+    -- Let player pick any universal lobby (Lobby 1, 2, 3, ... or create a new one with [N]).
+    local function pickLobby()
+        local cursor = 1
+        local hb = os.startTimer(config.network.heartbeatInterval)
+        ClientNet.send(net, "lobby_list_request", {})
         while true do
-            local ev, a, b = os.pullEvent()
-            if ev == "rednet_message" then
-                if ClientNet.handleIncoming(net, a, b) == "lobby_list" then
-                    for _, l in ipairs(net.lobbies or {}) do
-                        if l.gameID == "connect4" then targetLobby = l.id break end
-                    end
-                    break
+            local lobbies = net.lobbies or {}
+            if cursor > #lobbies then cursor = math.max(1, #lobbies) end
+            local _, h = term.getSize()
+            term.setBackgroundColor(theme.interface.background); term.clear()
+            writePad(1, " Connect 4 - Lobbies", theme.interface.text, theme.interface.panel)
+            writePad(2, " Choose a Lobby (" .. #lobbies .. ")", theme.interface.accent, theme.interface.background)
+            if #lobbies == 0 then
+                writePad(4, " [N] Create Lobby", theme.interface.muted, theme.interface.background)
+            else
+                for i = 1, math.min(#lobbies, h - 5) do
+                    local l = lobbies[i]
+                    local sel = (i == cursor)
+                    local line = string.format("%s %-10s %dp %dm", sel and ">" or " ", tostring(l.name):sub(1, 10), l.players or 0, l.activeMatches or 0)
+                    writePad(3 + i, line, sel and theme.interface.text or theme.interface.muted, sel and theme.interface.panel or theme.interface.background)
                 end
-            elseif ev == "timer" and a == wt then break end
+            end
+            writePad(h - 1, " [N] New Lobby  [R] Refresh", theme.interface.muted, theme.interface.background)
+            writePad(h, " Ent=Join   [Q] Back", theme.interface.text, theme.interface.panel)
+            local ev, a, b, c = os.pullEvent()
+            if ev == "timer" and a == hb then
+                ClientNet.send(net, "heartbeat", {})
+                hb = os.startTimer(config.network.heartbeatInterval)
+            elseif ev == "rednet_message" then
+                ClientNet.handleIncoming(net, a, b)
+            elseif ev == "key" then
+                if a == keys.up or a == keys.w then cursor = cursor > 1 and cursor - 1 or math.max(1, #lobbies)
+                elseif a == keys.down or a == keys.s then cursor = cursor < #lobbies and cursor + 1 or 1
+                elseif a == keys.r then ClientNet.send(net, "lobby_list_request", {})
+                elseif a == keys.n then ClientNet.send(net, "lobby_create_request", { gameID = "any" })
+                elseif a == keys.enter and lobbies[cursor] then return lobbies[cursor].id
+                elseif a == keys.q or a == keys.escape then return nil end
+            elseif ev == "mouse_click" then
+                if c == h then return nil
+                elseif c >= 4 and c <= 3 + #lobbies then return lobbies[c - 3].id end
+            end
         end
     end
+
+    local targetLobby = pickLobby()
     if not targetLobby then ClientNet.disconnect(net); return end
 
     ClientNet.send(net, "lobby_join_request", { lobbyID = targetLobby })
@@ -158,15 +183,17 @@ function Connect4UI.run(settings, theme)
     local hbTimer = os.startTimer(config.network.heartbeatInterval)
 
     while true do
-        local snap = net.lastSnapshot or { name = "Connect 4", players = {}, matches = {} }
+        local snap = net.lastSnapshot or { name = "Lobby", players = {}, matches = {} }
         local rows = {}
         for _, p in ipairs(snap.players or {}) do rows[#rows + 1] = { kind = "player", data = p } end
-        for _, m in ipairs(snap.matches or {}) do rows[#rows + 1] = { kind = "match", data = m } end
+        for _, m in ipairs(snap.matches or {}) do
+            if m.gameID == "connect4" then rows[#rows + 1] = { kind = "match", data = m } end
+        end
         if cursor > #rows then cursor = math.max(1, #rows) end
 
         local _, h = term.getSize()
         term.setBackgroundColor(theme.interface.background); term.clear()
-        writePad(1, " Connect 4 Lobby", theme.interface.text, theme.interface.panel)
+        writePad(1, " " .. tostring(snap.name or "Lobby"):sub(1, 12) .. " - Connect 4", theme.interface.text, theme.interface.panel)
         writePad(2, " Online: " .. #(snap.players or {}), theme.interface.accent, theme.interface.background)
         for i = 1, math.min(#rows, h - 6) do
             local r = rows[i]
@@ -177,8 +204,14 @@ function Connect4UI.run(settings, theme)
             writePad(3 + i, lbl, sel and theme.interface.text or theme.interface.muted, sel and theme.interface.panel or theme.interface.background)
         end
         if net.pendingChallenge then
-            writePad(h - 3, " " .. net.pendingChallenge.challenger .. " challenged you", theme.interface.warning, theme.interface.background)
-            writePad(h - 2, " [Y] Accept   [N] Decline", theme.interface.accent, theme.interface.panel)
+            local chGame = tostring(net.pendingChallenge.gameID or "chess")
+            if chGame == "connect4" then
+                writePad(h - 3, " " .. tostring(net.pendingChallenge.challenger) .. " (Connect 4)", theme.interface.warning, theme.interface.background)
+                writePad(h - 2, " [Y] Accept   [N] Decline", theme.interface.accent, theme.interface.panel)
+            else
+                writePad(h - 3, " " .. tostring(net.pendingChallenge.challenger) .. " (" .. chGame .. ")", theme.interface.warning, theme.interface.background)
+                writePad(h - 2, " Use " .. chGame .. " app  [N]Dec", theme.interface.accent, theme.interface.panel)
+            end
         elseif net.statusMessage ~= "" then
             writePad(h - 1, " " .. net.statusMessage, theme.interface.muted, theme.interface.background)
         end
@@ -190,21 +223,30 @@ function Connect4UI.run(settings, theme)
             hbTimer = os.startTimer(config.network.heartbeatInterval)
         elseif ev == "rednet_message" then
             if ClientNet.handleIncoming(net, a, b) == "match_start" then
-                playMatch(net, theme, false)
-                ClientNet.send(net, "lobby_join_request", { lobbyID = targetLobby })
+                if net.lastMatch and net.lastMatch.gameID == "connect4" then
+                    playMatch(net, theme, false)
+                    ClientNet.send(net, "lobby_join_request", { lobbyID = targetLobby })
+                else
+                    net.statusMessage = "Open " .. tostring(net.lastMatch and net.lastMatch.gameID or "game") .. " app"
+                end
             end
         elseif ev == "key" then
             if a == keys.up or a == keys.w then cursor = cursor > 1 and cursor - 1 or math.max(1, #rows)
             elseif a == keys.down or a == keys.s then cursor = cursor < #rows and cursor + 1 or 1
             elseif a == keys.y and net.pendingChallenge then
-                ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = true })
+                local chGame = tostring(net.pendingChallenge.gameID or "chess")
+                if chGame == "connect4" then
+                    ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = true })
+                else
+                    net.statusMessage = "Open " .. chGame .. " app to accept"
+                end
             elseif a == keys.n and net.pendingChallenge then
                 ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = false })
                 net.pendingChallenge = nil
             elseif a == keys.enter and rows[cursor] then
                 local r = rows[cursor]
                 if r.kind == "player" and r.data.username ~= net.username then
-                    ClientNet.send(net, "challenge_request", { target = r.data.username })
+                    ClientNet.send(net, "challenge_request", { target = r.data.username, gameID = "connect4" })
                 elseif r.kind == "match" then
                     ClientNet.send(net, "spectate_request", { matchID = r.data.id })
                     local wt = os.startTimer(3)

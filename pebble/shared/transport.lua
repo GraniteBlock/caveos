@@ -117,12 +117,28 @@ function Transport.unhostServer(hostname)
     end
 end
 
--- Uses proper rednet.lookup against rednet.host, with announcement fallback handled by client.
+-- Returns every computer ID currently hosting this server hostname.
+function Transport.lookupAllServers(hostname)
+    if not Transport.hasWireless() then return {} end
+    local ok, ids = pcall(function()
+        return { rednet.lookup(Transport.PROTOCOL, hostname or Transport.HOSTNAME) }
+    end)
+    if not ok or type(ids) ~= "table" then return {} end
+    local out = {}
+    for i = 1, #ids do
+        if type(ids[i]) == "number" then
+            out[#out + 1] = ids[i]
+        end
+    end
+    table.sort(out)
+    return out
+end
+
+-- Uses proper rednet.lookup against rednet.host, picking the lowest computer ID consistently.
 function Transport.lookupServer(hostname)
-    if not Transport.hasWireless() then return nil end
-    local ok, id = pcall(rednet.lookup, Transport.PROTOCOL, hostname or Transport.HOSTNAME)
-    if ok and type(id) == "number" then
-        return id
+    local all = Transport.lookupAllServers(hostname)
+    if #all > 0 then
+        return all[1]
     end
     return nil
 end

@@ -1,9 +1,9 @@
-# PebbleOS, Home Server & Online Suite v1.2.0 (CC:Tweaked)
+# PebbleOS, Home Server & Online Suite v1.2.2 (CC:Tweaked)
 
 A complete, modular **CC:Tweaked Lua** suite for Minecraft:
 
-- **PebbleOS v1.2.0** — custom OS for **26×20 Advanced Pocket Computers** with **Ender Modems**, auto-boot, **password-protected accounts** (salted hashes on disk, never plaintext), **automatic OTA updates on launch** (reads `version.json` and overwrites only changed files while keeping `/pebble_data/`), themes, an **Apps** drawer, and a built-in **App Store** for **GitHub, Gists, or Pastebin**.
-- **Pebble Home Server Hub** — dedicated **Advanced Computer with an Ender Modem** running **3 default lobbies** (`Chess 1`, `Connect 4`, `TicTacToe`, expandable up to 12), plus global Chat, offline Mail inbox, and People Online / leaderboard services.
+- **PebbleOS v1.2.2** — custom OS for **26×20 Advanced Pocket Computers** with **Ender Modems**, auto-boot, **password-protected accounts** (salted hashes on disk, login once per device unless reinstalled), **automatic OTA updates on launch** (reads `version.json` and overwrites only changed files while keeping `/pebble_data/`), themes, an **Apps** drawer, and a built-in **App Store** for **GitHub, Gists, or Pastebin**.
+- **Pebble Home Server Hub** — **single** dedicated **Advanced Computer with an Ender Modem** (enforces only one Hub on the Rednet network) running **3 default universal lobbies** (`Lobby 1`, `Lobby 2`, `Lobby 3`, expandable up to 12 with **L**) where **Chess, Connect 4, Tic-Tac-Toe, and future plugins** can all be played in any lobby, plus global Chat, offline Mail inbox, and People Online / leaderboard services.
 - **Optional Wired Worker Cluster** — wire extra computers together with **Wired Modems + Network Cables** to offload lobbies with automatic failover back to the Hub.
 - **Online Games & Apps (under Apps)** — **Pebble Chess** (exact `3×2` square board, live letter/Unicode toggle, spectators, `perft` verified), **Connect 4**, **Tic-Tac-Toe**, **Pebble Chat**, **Pebble Mail**, **People Online**, and **Server Status** (with one-tap Update OS). Strictly online-only (**zero AI, zero avatars**).
 
@@ -52,7 +52,7 @@ When any computer boots, a brief **1.2 second** screen shows `Press Esc for Craf
 4. Run `install.lua` → choose `2. Home Server Hub`.
 5. Reboot. The Hub automatically:
    - Calls `rednet.host("pebble_hub", "pebble_home_server")` and broadcasts announcements every 8s.
-   - Opens **3 concurrent lobbies** by default (`Lobby 1`, `Lobby 2`, `Lobby 3`; press **L** or click **New Lobby** in-game for up to 12).
+   - Opens **3 universal lobbies** by default (`Lobby 1`, `Lobby 2`, `Lobby 3`; press **L** or click **New Lobby** in-game for up to 12). Any game can run in any lobby.
    - Tracks sessions, heartbeats (7s / 25s timeout), challenges (30s expiry), and reconnects (60s window).
    - Enforces read-only spectator permissions and saves stats & match archives atomically with `.bak` backups.
 
@@ -130,5 +130,5 @@ Runs:
 ## 8. Notes & CC:Tweaked Limitations
 
 - **Piece font**: Default CC:Tweaked font does **not** include Unicode chess glyphs (`♔♕♖♗♘♙`). Pebble Chess defaults to crisp **high-contrast letters** (`K Q R B N P`) and lets you toggle Unicode anytime in Settings or with `U`.
-- **Security model**: Usernames are not authenticated passwords; this is designed for private/LAN Minecraft servers. Rednet sender IDs bind sessions, and received messages are strictly validated (never passed to `load()`).
+- **Security model**: Usernames are protected by salted iterative hashes stored on the Hub (`/pebble_data/server/accounts.tbl`), and only the derived token is sent over Rednet (login stays saved on each device until PebbleOS is reinstalled). Rednet sender IDs bind sessions, and received messages are strictly validated (never passed to `load()`). Only one Home Server Hub is allowed on the Rednet network.
 - **Palette remapping**: *Classic*, *Ocean*, and *Forest* use `setPaletteColor` for richer colors and automatically restore original CraftOS colors when closing PebbleOS. You can disable palette remapping inside **Settings → Palette**.

@@ -385,7 +385,9 @@ local function runLobbyScreen(target, net, settings, theme)
         end
         for i = 1, #(snap.matches or {}) do
             local m = snap.matches[i]
-            rows[#rows + 1] = { kind = "match", data = m }
+            if not m.gameID or m.gameID == "chess" then
+                rows[#rows + 1] = { kind = "match", data = m }
+            end
         end
         if cursor > #rows then cursor = math.max(1, #rows) end
 
@@ -415,8 +417,14 @@ local function runLobbyScreen(target, net, settings, theme)
         end
 
         if net.pendingChallenge then
-            writePad(target, h - 3, " " .. tostring(net.pendingChallenge.challenger) .. " wants to play", theme.interface.warning, theme.interface.background)
-            writePad(target, h - 2, " [Y] Accept   [N] Decline", theme.interface.accent, theme.interface.panel)
+            local chGame = tostring(net.pendingChallenge.gameID or "chess")
+            if chGame == "chess" then
+                writePad(target, h - 3, " " .. tostring(net.pendingChallenge.challenger) .. " (Chess)", theme.interface.warning, theme.interface.background)
+                writePad(target, h - 2, " [Y] Accept   [N] Decline", theme.interface.accent, theme.interface.panel)
+            else
+                writePad(target, h - 3, " " .. tostring(net.pendingChallenge.challenger) .. " (" .. chGame .. ")", theme.interface.warning, theme.interface.background)
+                writePad(target, h - 2, " Use " .. chGame .. " app  [N]Dec", theme.interface.accent, theme.interface.panel)
+            end
         elseif net.statusMessage ~= "" then
             writePad(target, h - 1, " " .. net.statusMessage, theme.interface.muted, theme.interface.background)
         end
@@ -430,8 +438,12 @@ local function runLobbyScreen(target, net, settings, theme)
         elseif ev == "rednet_message" then
             local kind = ClientNet.handleIncoming(net, a, b)
             if kind == "match_start" then
-                runMatchScreen(target, net, settings, theme, false)
-                ClientNet.send(net, "lobby_join_request", { lobbyID = net.lobbyID })
+                if net.lastMatch and (not net.lastMatch.gameID or net.lastMatch.gameID == "chess") then
+                    runMatchScreen(target, net, settings, theme, false)
+                    ClientNet.send(net, "lobby_join_request", { lobbyID = net.lobbyID })
+                else
+                    net.statusMessage = "Open " .. tostring(net.lastMatch and net.lastMatch.gameID or "game") .. " app"
+                end
             end
         elseif ev == "key" then
             if a == keys.up or a == keys.w then
@@ -439,7 +451,12 @@ local function runLobbyScreen(target, net, settings, theme)
             elseif a == keys.down or a == keys.s then
                 cursor = cursor < #rows and cursor + 1 or 1
             elseif a == keys.y and net.pendingChallenge then
-                ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = true })
+                local chGame = tostring(net.pendingChallenge.gameID or "chess")
+                if chGame == "chess" then
+                    ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = true })
+                else
+                    net.statusMessage = "Open " .. chGame .. " app to accept"
+                end
             elseif a == keys.n and net.pendingChallenge then
                 ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = false })
                 net.pendingChallenge = nil
@@ -452,7 +469,7 @@ local function runLobbyScreen(target, net, settings, theme)
                     if r.data.username == net.username then
                         net.statusMessage = "Cannot challenge yourself"
                     elseif r.data.status == "AVAILABLE" then
-                        ClientNet.send(net, "challenge_request", { target = r.data.username })
+                        ClientNet.send(net, "challenge_request", { target = r.data.username, gameID = "chess" })
                         net.statusMessage = "Challenged " .. r.data.username
                     else
                         net.statusMessage = r.data.username .. " is busy"
@@ -490,7 +507,7 @@ local function runLobbyScreen(target, net, settings, theme)
                     -- Tapped "Ent=Act" area on bottom bar
                     local r = rows[cursor]
                     if r.kind == "player" and r.data.username ~= net.username and r.data.status == "AVAILABLE" then
-                        ClientNet.send(net, "challenge_request", { target = r.data.username })
+                        ClientNet.send(net, "challenge_request", { target = r.data.username, gameID = "chess" })
                         net.statusMessage = "Challenged " .. r.data.username
                     elseif r.kind == "match" then
                         ClientNet.send(net, "spectate_request", { matchID = r.data.id })
@@ -522,11 +539,14 @@ local function runLobbyScreen(target, net, settings, theme)
                     return
                 end
             elseif net.pendingChallenge and c == h - 2 then
+                local chGame = tostring(net.pendingChallenge.gameID or "chess")
                 if b >= 14 then
                     ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = false })
                     net.pendingChallenge = nil
-                else
+                elseif chGame == "chess" then
                     ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = true })
+                else
+                    net.statusMessage = "Open " .. chGame .. " app to accept"
                 end
             elseif c >= 4 and c <= maxY then
                 local idx = c - 3
@@ -621,7 +641,7 @@ function Screens.run(settings, theme, displayTarget)
             elseif a == keys.down or a == keys.s then cursor = cursor < #lobbies and cursor + 1 or 1
             elseif a == keys.r then ClientNet.send(net, "lobby_list_request", {})
             elseif a == keys.n then
-                ClientNet.send(net, "lobby_create_request", { gameID = "chess" })
+                ClientNet.send(net, "lobby_create_request", { gameID = "any" })
             elseif a == keys.p then
                 ClientNet.send(net, "profile_request", {})
                 showProfile(target, net, theme)

@@ -110,12 +110,12 @@ local function pickRole()
     term.clear()
     term.setCursorPos(1, 1)
     term.setTextColor(colors.lime)
-    print("PebbleOS Installer v1.2.0")
+    print("PebbleOS Installer v1.2.2")
     term.setTextColor(colors.white)
     print("")
     print("Choose this computer's role:")
     print("  1. PebbleOS (Pocket Player)" .. (recommended == 1 and "  [rec]" or ""))
-    print("  2. Home Server Hub (Ender)" .. (recommended == 2 and "  [rec]" or ""))
+    print("  2. Home Server Hub (only 1)" .. (recommended == 2 and "  [rec]" or ""))
     print("  3. Wired Worker Node")
     print("  Q. Cancel")
     print("")
@@ -222,7 +222,7 @@ if role == "pocket" and fs.exists("/pebble_data/settings.tbl") then
         end
     end
 end
-writeAtomic("/pebble_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.2.0" }))
+writeAtomic("/pebble_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.2.2" }))
 
 term.setTextColor(colors.lime)
 print("")

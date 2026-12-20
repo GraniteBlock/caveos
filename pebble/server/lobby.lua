@@ -39,23 +39,8 @@ end
 
 function Lobby.ensureDefaultLobbies(manager, registry)
     local target = math.max(config.server.minLobbies, config.server.defaultLobbies)
-    local defaults = {
-        { gameID = "chess", name = "Chess 1" },
-        { gameID = "connect4", name = "Connect 4" },
-        { gameID = "tictactoe", name = "TicTacToe" },
-    }
-    local idx = 1
     while #manager.order < target do
-        local spec = defaults[idx]
-        idx = idx + 1
-        local gameID = (spec and spec.gameID) or config.server.defaultGameId
-        local name = spec and spec.name or nil
-        if not registry.get(gameID) then
-            local ids = registry.getIds()
-            gameID = ids[1] or "chess"
-            name = nil
-        end
-        Lobby.create(manager, { gameID = gameID, name = name })
+        Lobby.create(manager, { gameID = "any" })
     end
 end
 
@@ -103,7 +88,7 @@ function Lobby.listSummaries(manager, registry, sessionsStore, Sessions)
     for i = 1, #manager.order do
         local lobby = manager.byId[manager.order[i]]
         if lobby then
-            local plugin = registry.get(lobby.gameID)
+            local plugin = (lobby.gameID ~= "any") and registry.get(lobby.gameID) or nil
             local activeMatches = 0
             local spectators = 0
             for _, m in pairs(lobby.matches) do
@@ -123,7 +108,7 @@ function Lobby.listSummaries(manager, registry, sessionsStore, Sessions)
                 id = lobby.id,
                 name = lobby.name,
                 gameID = lobby.gameID,
-                gameName = plugin and plugin.name or lobby.gameID,
+                gameName = (lobby.gameID == "any") and "Any Game" or (plugin and plugin.name or lobby.gameID),
                 players = onlineCount,
                 activeMatches = activeMatches,
                 spectators = spectators,
@@ -135,7 +120,6 @@ function Lobby.listSummaries(manager, registry, sessionsStore, Sessions)
 end
 
 function Lobby.buildSnapshot(lobby, registry, sessionsStore, Sessions, challengesStore, Challenges)
-    local plugin = registry.get(lobby.gameID)
     local players = {}
     for sid in pairs(lobby.members) do
         local s = Sessions.get(sessionsStore, sid)
@@ -150,17 +134,19 @@ function Lobby.buildSnapshot(lobby, registry, sessionsStore, Sessions, challenge
     table.sort(players, function(a, b) return a.username:lower() < b.username:lower() end)
 
     local matches = {}
-    if plugin then
-        for _, m in pairs(lobby.matches) do
-            matches[#matches + 1] = plugin.getLobbySummary(m)
+    for _, m in pairs(lobby.matches) do
+        local mPlugin = registry.get(m.gameID or lobby.gameID)
+        if mPlugin then
+            matches[#matches + 1] = mPlugin.getLobbySummary(m)
         end
     end
 
+    local lobbyPlugin = (lobby.gameID ~= "any") and registry.get(lobby.gameID) or nil
     return {
         lobbyID = lobby.id,
         name = lobby.name,
         gameID = lobby.gameID,
-        gameName = plugin and plugin.name or lobby.gameID,
+        gameName = (lobby.gameID == "any") and "Any Game" or (lobbyPlugin and lobbyPlugin.name or lobby.gameID),
         worker = lobby.workerID and ("worker#" .. tostring(lobby.workerID)) or "hub",
         players = players,
         matches = matches,
