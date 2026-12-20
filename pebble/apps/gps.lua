@@ -3,6 +3,7 @@
 -- Requires 4 chunk-loaded GPS host towers in the same dimension to compute coordinates.
 
 local config = require("pebble.shared.config")
+local Storage = require("pebble.shared.storage")
 local ClientNet = require("pebble.chess.client_net")
 local GpsClient = require("pebble.os.gps_client")
 local Settings = require("pebble.os.settings")
@@ -34,7 +35,7 @@ function GpsApp.run(settings, theme)
         writePad(1, " No Ender Modem", theme.interface.text, theme.interface.error)
         writePad(4, " Attach an Ender Modem", theme.interface.text, theme.interface.background)
         writePad(20, " Press any key...", theme.interface.text, theme.interface.panel)
-        os.pullEvent("key"); return
+        Storage.waitAnyKey(); return
     end
 
     term.setBackgroundColor(theme.interface.background); term.clear()
@@ -46,7 +47,7 @@ function GpsApp.run(settings, theme)
         writePad(1, " Server Offline", theme.interface.text, theme.interface.error)
         writePad(4, " " .. tostring(err), theme.interface.muted, theme.interface.background)
         writePad(20, " Press any key...", theme.interface.text, theme.interface.panel)
-        os.pullEvent("key"); return
+        Storage.waitAnyKey(); return
     end
 
     writePad(4, " Getting GPS fix...", theme.interface.accent, theme.interface.background)
@@ -146,7 +147,7 @@ function GpsApp.run(settings, theme)
             writePad(17, " No 4 GPS towers found", theme.interface.warning, theme.interface.background)
         end
         writePad(18, " " .. (status ~= "" and status or closestText), theme.interface.muted, theme.interface.background)
-        writePad(19, " [+/-]Zm       [R] Refresh", theme.interface.text, theme.interface.background)
+        writePad(19, " [+]In  [-]Out   [R]Sync", theme.interface.text, theme.interface.background)
         writePad(20, " [M]List        [Q]Home", theme.interface.text, theme.interface.panel)
     end
 
@@ -216,16 +217,34 @@ function GpsApp.run(settings, theme)
             else
                 ClientNet.handleIncoming(net, a, b)
             end
-        elseif ev == "key" then
-            if a == keys.m then view = (view == "radar") and "list" or "radar"
-            elseif a == keys.r then doRefresh()
-            elseif a == keys.equals or a == keys.numPadAdd then zoomIdx = math.max(1, zoomIdx - 1)
-            elseif a == keys.minus or a == keys.numPadSubtract then zoomIdx = math.min(#ZOOMS, zoomIdx + 1)
-            elseif a == keys.up or a == keys.w then scroll = math.max(0, scroll - 1)
-            elseif a == keys.down then scroll = scroll + 1
-            elseif a == keys.q or a == keys.escape then
+        elseif ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "+" or ch == "=" or ch == "i" then zoomIdx = math.max(1, zoomIdx - 1)
+            elseif ch == "-" or ch == "o" then zoomIdx = math.min(#ZOOMS, zoomIdx + 1)
+            elseif ch == "m" then view = (view == "radar") and "list" or "radar"
+            elseif ch == "r" then doRefresh()
+            elseif ch == "w" then scroll = math.max(0, scroll - 1)
+            elseif ch == "s" then scroll = scroll + 1
+            elseif ch == "q" then
                 ClientNet.disconnect(net)
                 return
+            end
+        elseif ev == "key" then
+            if a == keys.pageUp then zoomIdx = math.max(1, zoomIdx - 1)
+            elseif a == keys.pageDown then zoomIdx = math.min(#ZOOMS, zoomIdx + 1)
+            elseif a == keys.up then scroll = math.max(0, scroll - 1)
+            elseif a == keys.down then scroll = scroll + 1
+            elseif a == keys.escape then
+                ClientNet.disconnect(net)
+                return
+            end
+        elseif ev == "mouse_scroll" then
+            if view == "radar" then
+                if a < 0 then zoomIdx = math.max(1, zoomIdx - 1)
+                elseif a > 0 then zoomIdx = math.min(#ZOOMS, zoomIdx + 1) end
+            else
+                if a < 0 then scroll = math.max(0, scroll - 1)
+                elseif a > 0 then scroll = scroll + 1 end
             end
         elseif ev == "mouse_click" then
             if c == 20 then
@@ -233,8 +252,8 @@ function GpsApp.run(settings, theme)
                 else ClientNet.disconnect(net); return end
             elseif c == 19 then
                 if view == "radar" then
-                    if b <= 5 then zoomIdx = math.max(1, zoomIdx - 1)
-                    elseif b <= 12 then zoomIdx = math.min(#ZOOMS, zoomIdx + 1)
+                    if b <= 7 then zoomIdx = math.max(1, zoomIdx - 1)
+                    elseif b <= 15 then zoomIdx = math.min(#ZOOMS, zoomIdx + 1)
                     else doRefresh() end
                 else
                     doRefresh()

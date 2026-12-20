@@ -114,7 +114,7 @@ local function pickRole()
     term.clear()
     term.setCursorPos(1, 1)
     term.setTextColor(colors.lime)
-    print("PebbleOS Installer v1.3.3")
+    print("PebbleOS Installer v1.3.6")
     term.setTextColor(colors.white)
     print("")
     print("Choose this computer's role:")
@@ -126,12 +126,17 @@ local function pickRole()
     print("")
     write("Select [1-4]: ")
     while true do
-        local _, k = os.pullEvent("key")
-        if k == keys.one or k == keys.numPad1 then return "pocket" end
-        if k == keys.two or k == keys.numPad2 then return "hub" end
-        if k == keys.three or k == keys.numPad3 then return "worker" end
-        if k == keys.four or k == keys.numPad4 then return "gps" end
-        if k == keys.q or k == keys.escape then return nil end
+        local ev, k = os.pullEvent()
+        if ev == "char" then
+            local c = tostring(k):lower()
+            if c == "1" then return "pocket" end
+            if c == "2" then return "hub" end
+            if c == "3" then return "worker" end
+            if c == "4" then return "gps" end
+            if c == "q" then return nil end
+        elseif ev == "key" then
+            if k == keys.escape then return nil end
+        end
     end
 end
 
@@ -139,7 +144,9 @@ local function downloadFile(url)
     if not http or not http.get then
         return nil, "HTTP API disabled in CC config"
     end
-    local res, err = http.get(url)
+    local sep = url:find("?", 1, true) and "&" or "?"
+    local stamp = os.epoch and string.format("%.0f", os.epoch("utc")) or tostring(math.floor(os.clock() * 1000))
+    local res, err = http.get(url .. sep .. "t=" .. stamp)
     if not res then
         return nil, tostring(err or "HTTP request failed")
     end
@@ -244,7 +251,7 @@ if role == "gps" then
     local gz = readCoord("Z")
     writeAtomic("/pebble_data/gps_host.tbl", textutils.serialize({ x = gx, y = gy, z = gz }))
 end
-writeAtomic("/pebble_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.3.3" }))
+writeAtomic("/pebble_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.3.6" }))
 
 term.setTextColor(colors.lime)
 print("")
@@ -261,7 +268,14 @@ elseif role == "gps" then
 end
 print("")
 write("Reboot now? [Y/n]: ")
-local _, k = os.pullEvent("key")
-if k ~= keys.n and k ~= keys.q then
-    os.reboot()
+while true do
+    local ev, k = os.pullEvent()
+    if ev == "char" then
+        local c = tostring(k):lower()
+        if c == "n" or c == "q" then break end
+        os.reboot()
+    elseif ev == "key" then
+        if k == keys.escape then break end
+        if k == keys.enter then os.reboot() end
+    end
 end

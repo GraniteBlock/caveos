@@ -51,9 +51,14 @@ function FilesApp.run(theme)
         writePad(h, " Enter=Open  Q=Back", theme.interface.text, theme.interface.panel)
 
         local ev, a = os.pullEvent()
-        if ev == "key" then
-            if a == keys.up or a == keys.w then cursor = cursor > 1 and cursor - 1 or #entries
-            elseif a == keys.down or a == keys.s then cursor = cursor < #entries and cursor + 1 or 1
+        if ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "w" then cursor = cursor > 1 and cursor - 1 or #entries
+            elseif ch == "s" then cursor = cursor < #entries and cursor + 1 or 1
+            elseif ch == "q" then return end
+        elseif ev == "key" then
+            if a == keys.up then cursor = cursor > 1 and cursor - 1 or #entries
+            elseif a == keys.down then cursor = cursor < #entries and cursor + 1 or 1
             elseif a == keys.enter and entries[cursor] then
                 local e = entries[cursor]
                 if e.name == ".." then
@@ -63,7 +68,7 @@ function FilesApp.run(theme)
                     dir = e.path
                     cursor = 1; scroll = 0
                 end
-            elseif a == keys.q or a == keys.escape then
+            elseif a == keys.escape then
                 return
             end
         end

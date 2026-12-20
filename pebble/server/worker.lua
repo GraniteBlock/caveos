@@ -104,7 +104,7 @@ function Worker.run()
         elseif event == "timer" and a == hbTimer then
             if hubID then sendHeartbeat() else sendHello() end
             hbTimer = os.startTimer(config.network.clusterHeartbeatInterval)
-        elseif event == "key" and a == keys.q then
+        elseif event == "char" and tostring(a):lower() == "q" then
             break
         elseif event == "terminate" then
             break

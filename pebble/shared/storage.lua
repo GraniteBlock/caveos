@@ -253,4 +253,20 @@ function Storage.randomId(prefix)
     return string.format("%s_%.0f_%.0f", tostring(prefix or "id"), t, r)
 end
 
+-- Wait for any keypress or screen tap and drain the paired "char" event so Q never leaks to parent screens.
+function Storage.waitAnyKey()
+    while true do
+        local ev = os.pullEvent()
+        if ev == "key" or ev == "mouse_click" or ev == "monitor_touch" then
+            local t = os.startTimer(0)
+            while true do
+                local e2, a2 = os.pullEvent()
+                if e2 == "timer" and a2 == t then
+                    return
+                end
+            end
+        end
+    end
+end
+
 return Storage

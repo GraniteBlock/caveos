@@ -80,7 +80,7 @@ function Hub.run()
             term.setTextColor(colors.yellow)
             print("Press any key to exit.")
             Storage.log("WARN", "Blocked duplicate Home Server start; Hub #" .. tostring(existingHub) .. " already active")
-            os.pullEvent("key")
+            Storage.waitAnyKey()
             return
         end
 
@@ -1359,9 +1359,14 @@ function Hub.run()
         end
     end
 
-    -- Timers: announce every 8s, sweep heartbeats/challenges/workers every 2s.
+    -- Timers: announce every 8s, sweep heartbeats/challenges/workers every 2s, OTA check every 60s.
     local announceTimer = os.startTimer(config.network.serverAnnounceInterval)
     local sweepTimer = os.startTimer(2)
+    local updateInterval = (config.updater and config.updater.checkIntervalSec) or 60
+    local updateTimer = (config.updater and config.updater.enabledOnBoot and http and http.request)
+        and os.startTimer(updateInterval)
+        or nil
+    local pendingManifestUrl = nil
     announceServer()
     renderConsole()
 
@@ -1473,13 +1478,57 @@ function Hub.run()
 
                 renderConsole()
                 sweepTimer = os.startTimer(2)
+            elseif updateTimer and a == updateTimer then
+                if not pendingManifestUrl and http and http.request then
+                    local url = config.updater.manifestUrl
+                    local sep = url:find("?", 1, true) and "&" or "?"
+                    local stamp = string.format("%.0f", math.floor(Storage.nowEpoch()))
+                    local reqUrl = url .. sep .. "t=" .. stamp
+                    if pcall(http.request, reqUrl) then
+                        pendingManifestUrl = reqUrl
+                    end
+                end
+                updateTimer = os.startTimer(updateInterval)
             end
 
-        elseif event == "key" then
-            if a == keys.q then
+        elseif event == "http_success" and pendingManifestUrl and a == pendingManifestUrl then
+            pendingManifestUrl = nil
+            local raw = nil
+            pcall(function()
+                raw = b.readAll()
+                b.close()
+            end)
+            if raw then
+                local uOk, Updater = pcall(require, "pebble.os.updater")
+                if uOk and Updater and Updater.parseManifest then
+                    local info = Updater.parseManifest(raw, "hub")
+                    if info and type(info.changed) == "table" and #info.changed > 0 then
+                        pushLog("Auto-updating to v" .. info.version .. "...")
+                        renderConsole()
+                        ServerPersistence.saveHubState(lobbies)
+                        local aOk, countOrErr = Updater.applyUpdate(info)
+                        if aOk then
+                            pushLog("Updated " .. tostring(countOrErr) .. " files, rebooting")
+                            renderConsole()
+                            os.sleep(0.8)
+                            if os.reboot then os.reboot() end
+                        else
+                            pushLog("Auto-update skipped: " .. tostring(countOrErr))
+                            renderConsole()
+                        end
+                    end
+                end
+            end
+
+        elseif event == "http_failure" and pendingManifestUrl and a == pendingManifestUrl then
+            pendingManifestUrl = nil
+
+        elseif event == "char" then
+            local ch = tostring(a):lower()
+            if ch == "q" then
                 pushLog("Shutting down Home Server Hub")
                 break
-            elseif a == keys.l then
+            elseif ch == "l" then
                 local nl, lErr = Lobby.create(lobbies, { gameID = "any" })
                 if nl then
                     Cluster.assignLobby(cluster, nl)
@@ -1490,10 +1539,11 @@ function Hub.run()
                     pushLog(tostring(lErr))
                 end
                 renderConsole()
-            elseif a == keys.g then
+            elseif ch == "g" then
                 consoleView = (consoleView == "gps") and "lobbies" or "gps"
                 renderConsole()
-            elseif a == keys.u then
+            elseif ch == "u" then
+                ServerPersistence.saveHubState(lobbies)
                 local uOk, Updater = pcall(require, "pebble.os.updater")
                 if uOk and Updater then
                     Updater.autoCheckAndUpdate("hub", true)
@@ -1501,7 +1551,7 @@ function Hub.run()
                     pushLog("Updater module missing")
                 end
                 renderConsole()
-            elseif a == keys.r then
+            elseif ch == "r" then
                 renderConsole()
             end
 

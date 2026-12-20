@@ -81,10 +81,15 @@ local function pickColor(current, label, theme)
         writePad(h, " Enter=OK  Esc=Cancel", theme.interface.muted, theme.interface.panel)
 
         local ev, a, b, c = os.pullEvent()
-        if ev == "key" then
-            if a == keys.up or a == keys.w then
+        if ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "w" then idx = idx > 1 and idx - 1 or #Themes.COLOR_CHOICES
+            elseif ch == "s" then idx = idx < #Themes.COLOR_CHOICES and idx + 1 or 1
+            elseif ch == "q" then return nil end
+        elseif ev == "key" then
+            if a == keys.up then
                 idx = idx > 1 and idx - 1 or #Themes.COLOR_CHOICES
-            elseif a == keys.down or a == keys.s then
+            elseif a == keys.down then
                 idx = idx < #Themes.COLOR_CHOICES and idx + 1 or 1
             elseif a == keys.enter then
                 return Themes.COLOR_CHOICES[idx].value
@@ -179,20 +184,11 @@ function ThemeEditor.run(settings)
         writePad(h, " [Enter] Edit  [Q/Esc] Back", draft.interface.text, draft.interface.panel)
 
         local ev, a, b, c = os.pullEvent()
-        if ev == "key" then
-            if a == keys.up or a == keys.w then
+        if ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "w" then
                 cursor = cursor > 1 and cursor - 1 or #EDIT_SLOTS
-            elseif a == keys.down or a == keys.s then
-                cursor = cursor < #EDIT_SLOTS and cursor + 1 or 1
-            elseif a == keys.enter then
-                local slot = EDIT_SLOTS[cursor]
-                local picked = pickColor(draft[slot.section][slot.key], slot.label, draft)
-                if picked then
-                    draft[slot.section][slot.key] = picked
-                    dirty = true
-                    statusMsg = "Updated " .. slot.label
-                end
-            elseif a == keys.p then
+            elseif ch == "p" then
                 names = Themes.list()
                 local nextIdx = 1
                 for i, n in ipairs(names) do
@@ -202,7 +198,7 @@ function ThemeEditor.run(settings)
                 Themes.apply(term, draft, settings.paletteRemapping)
                 dirty = true
                 statusMsg = "Preview: " .. draft.name
-            elseif a == keys.s then
+            elseif ch == "s" then
                 local ok, err = Themes.save(draft)
                 if ok then
                     dirty = false
@@ -210,7 +206,7 @@ function ThemeEditor.run(settings)
                 else
                     statusMsg = "Save failed: " .. tostring(err)
                 end
-            elseif a == keys.a then
+            elseif ch == "a" then
                 local newName = promptName(draft.name, draft)
                 if newName then
                     draft.name = newName
@@ -222,18 +218,36 @@ function ThemeEditor.run(settings)
                         statusMsg = "Saved as " .. newName
                     end
                 end
-            elseif a == keys.r then
+            elseif ch == "r" then
                 draft = Themes.BUILTINS[draft.name] and Storage.deepCopy(Themes.BUILTINS[draft.name]) or Storage.deepCopy(original)
                 Themes.apply(term, draft, settings.paletteRemapping)
                 dirty = true
                 statusMsg = "Reset theme"
-            elseif a == keys.d then
+            elseif ch == "d" then
                 Themes.save(draft)
                 settings.themeName = draft.name
                 Settings.save(settings)
                 dirty = false
                 statusMsg = "Active: " .. draft.name
-            elseif a == keys.q or a == keys.escape then
+            elseif ch == "q" then
+                local active = Themes.load(settings.themeName)
+                Themes.apply(term, active, settings.paletteRemapping)
+                return active
+            end
+        elseif ev == "key" then
+            if a == keys.up then
+                cursor = cursor > 1 and cursor - 1 or #EDIT_SLOTS
+            elseif a == keys.down then
+                cursor = cursor < #EDIT_SLOTS and cursor + 1 or 1
+            elseif a == keys.enter then
+                local slot = EDIT_SLOTS[cursor]
+                local picked = pickColor(draft[slot.section][slot.key], slot.label, draft)
+                if picked then
+                    draft[slot.section][slot.key] = picked
+                    dirty = true
+                    statusMsg = "Updated " .. slot.label
+                end
+            elseif a == keys.escape then
                 local active = Themes.load(settings.themeName)
                 Themes.apply(term, active, settings.paletteRemapping)
                 return active

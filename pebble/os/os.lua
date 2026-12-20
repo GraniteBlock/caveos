@@ -59,7 +59,7 @@ local function runSandboxed(name, fn, theme)
             row = row + 1
         end
         writePad(h, " Press any key...", theme.interface.text, theme.interface.panel)
-        os.pullEvent("key")
+        Storage.waitAnyKey()
     end
 end
 
@@ -476,6 +476,8 @@ function PebbleOS.run()
     end
 
     Transport.openWireless()
+    -- Boot GPS immediately on phone startup before entering OS/apps.
+    pcall(GpsClient.pushBackgroundFix, settings, 1.0)
 
     if settings.autoUpdate ~= false then
         pcall(Updater.autoCheckAndUpdate, "pocket", false)
@@ -537,115 +539,143 @@ function PebbleOS.run()
     local hasGps = (GpsClient.getLastFix() ~= nil)
     local shouldExit = false
 
-    while not shouldExit do
-        icons = buildIconList()
-        local totalPages = math.max(1, math.ceil(#icons / PER_PAGE))
-        if page > totalPages then page = totalPages end
-        if selIdx > #icons then selIdx = #icons end
-        if selIdx < 1 then selIdx = 1 end
+    local function osMainLoop()
+        while not shouldExit do
+            icons = buildIconList()
+            local totalPages = math.max(1, math.ceil(#icons / PER_PAGE))
+            if page > totalPages then page = totalPages end
+            if selIdx > #icons then selIdx = #icons end
+            if selIdx < 1 then selIdx = 1 end
 
-        local chosenApp = nil
-
-        -- Run UI + silent background GPS check side-by-side so clicks are never swallowed.
-        parallel.waitForAny(
-            function()
-                local clockTimer = os.startTimer(10)
-                while true do
-                    drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, hasGps)
-                    local ev, a, b, c = os.pullEvent()
-                    if ev == "timer" and a == clockTimer then
-                        clockTimer = os.startTimer(10)
-                    elseif ev == "pebble_gps_refreshed" then
-                        hasGps = (GpsClient.getLastFix() ~= nil)
-                    elseif ev == "key" then
-                        local startIdx = (page - 1) * PER_PAGE + 1
-                        if a == keys.right or a == keys.d then
-                            if selIdx < #icons then
-                                selIdx = selIdx + 1
-                                page = math.ceil(selIdx / PER_PAGE)
-                            else
-                                selIdx = 1; page = 1
-                            end
-                        elseif a == keys.left or a == keys.a then
-                            if selIdx > 1 then
-                                selIdx = selIdx - 1
-                                page = math.ceil(selIdx / PER_PAGE)
-                            else
-                                selIdx = #icons; page = totalPages
-                            end
-                        elseif a == keys.down or a == keys.s then
-                            local target = selIdx + 3
-                            if target <= math.min(#icons, startIdx + PER_PAGE - 1) then
-                                selIdx = target
-                            end
-                        elseif a == keys.up or a == keys.w then
-                            local target = selIdx - 3
-                            if target >= startIdx then
-                                selIdx = target
-                            end
-                        elseif a == keys.tab then
-                            page = (page % totalPages) + 1
-                            selIdx = (page - 1) * PER_PAGE + 1
-                        elseif a == keys.enter then
-                            chosenApp = icons[selIdx]
-                            return
-                        elseif a == keys.q then
-                            shouldExit = true
-                            return
-                        end
-                    elseif ev == "mouse_click" then
-                        if c == 19 then
-                            -- Dock bar taps
-                            if b >= 2 and b <= 7 then
-                                chosenApp = icons[1] -- Msgs
-                                return
-                            elseif b >= 8 and b <= 13 then
-                                chosenApp = icons[2] -- GPS
-                                return
-                            elseif b >= 14 and b <= 19 then
-                                chosenApp = icons[11] -- Set
-                                return
-                            elseif b >= 20 then
-                                page = (page % totalPages) + 1
-                                selIdx = (page - 1) * PER_PAGE + 1
-                            end
-                        elseif c == 16 and totalPages > 1 then
-                            page = (page % totalPages) + 1
-                            selIdx = (page - 1) * PER_PAGE + 1
-                        elseif c == 20 and b >= 19 then
-                            shouldExit = true
-                            return
+            local chosenApp = nil
+            local clockTimer = os.startTimer(10)
+            while true do
+                drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, hasGps)
+                local ev, a, b, c = os.pullEvent()
+                if ev == "timer" and a == clockTimer then
+                    clockTimer = os.startTimer(10)
+                elseif ev == "pebble_gps_refreshed" then
+                    hasGps = (GpsClient.getLastFix() ~= nil)
+                elseif ev == "char" then
+                    local startIdx = (page - 1) * PER_PAGE + 1
+                    local ch = tostring(a):lower()
+                    if ch == "d" then
+                        if selIdx < #icons then
+                            selIdx = selIdx + 1
+                            page = math.ceil(selIdx / PER_PAGE)
                         else
-                            local hit = hitTestGrid(b, c, page, #icons)
-                            if hit then
-                                selIdx = hit
-                                chosenApp = icons[hit]
-                                return
-                            end
+                            selIdx = 1; page = 1
                         end
-                    elseif ev == "terminate" then
+                    elseif ch == "a" then
+                        if selIdx > 1 then
+                            selIdx = selIdx - 1
+                            page = math.ceil(selIdx / PER_PAGE)
+                        else
+                            selIdx = #icons; page = totalPages
+                        end
+                    elseif ch == "s" then
+                        local target = selIdx + 3
+                        if target <= math.min(#icons, startIdx + PER_PAGE - 1) then
+                            selIdx = target
+                        end
+                    elseif ch == "w" then
+                        local target = selIdx - 3
+                        if target >= startIdx then
+                            selIdx = target
+                        end
+                    elseif ch == "q" then
                         shouldExit = true
                         return
                     end
-                end
-            end,
-            function()
-                -- Always-on background GPS tracker loop while on Home Screen.
-                while true do
-                    if Transport.hasWireless() then
-                        pcall(GpsClient.pushBackgroundFix, settings, 1.0)
-                        os.queueEvent("pebble_gps_refreshed")
+                elseif ev == "key" then
+                    local startIdx = (page - 1) * PER_PAGE + 1
+                    if a == keys.right then
+                        if selIdx < #icons then
+                            selIdx = selIdx + 1
+                            page = math.ceil(selIdx / PER_PAGE)
+                        else
+                            selIdx = 1; page = 1
+                        end
+                    elseif a == keys.left then
+                        if selIdx > 1 then
+                            selIdx = selIdx - 1
+                            page = math.ceil(selIdx / PER_PAGE)
+                        else
+                            selIdx = #icons; page = totalPages
+                        end
+                    elseif a == keys.down then
+                        local target = selIdx + 3
+                        if target <= math.min(#icons, startIdx + PER_PAGE - 1) then
+                            selIdx = target
+                        end
+                    elseif a == keys.up then
+                        local target = selIdx - 3
+                        if target >= startIdx then
+                            selIdx = target
+                        end
+                    elseif a == keys.tab then
+                        page = (page % totalPages) + 1
+                        selIdx = (page - 1) * PER_PAGE + 1
+                    elseif a == keys.enter then
+                        chosenApp = icons[selIdx]
+                        break
                     end
-                    os.sleep(10)
+                elseif ev == "mouse_click" then
+                    if c == 19 then
+                        -- Dock bar taps
+                        if b >= 2 and b <= 7 then
+                            chosenApp = icons[1] -- Msgs
+                            break
+                        elseif b >= 8 and b <= 13 then
+                            chosenApp = icons[2] -- GPS
+                            break
+                        elseif b >= 14 and b <= 19 then
+                            chosenApp = icons[11] -- Set
+                            break
+                        elseif b >= 20 then
+                            page = (page % totalPages) + 1
+                            selIdx = (page - 1) * PER_PAGE + 1
+                        end
+                    elseif c == 16 and totalPages > 1 then
+                        page = (page % totalPages) + 1
+                        selIdx = (page - 1) * PER_PAGE + 1
+                    elseif c == 20 and b >= 19 then
+                        shouldExit = true
+                        return
+                    else
+                        local hit = hitTestGrid(b, c, page, #icons)
+                        if hit then
+                            selIdx = hit
+                            chosenApp = icons[hit]
+                            break
+                        end
+                    end
+                elseif ev == "terminate" then
+                    shouldExit = true
+                    return
                 end
             end
-        )
 
-        if chosenApp then
-            shouldExit = launchApp(chosenApp)
-            hasGps = (GpsClient.getLastFix() ~= nil)
+            if chosenApp then
+                shouldExit = launchApp(chosenApp)
+                hasGps = (GpsClient.getLastFix() ~= nil)
+            end
         end
     end
+
+    -- Keep always-on GPS tracking alive across the entire phone session (Home Screen and all apps).
+    parallel.waitForAny(
+        osMainLoop,
+        function()
+            while not shouldExit do
+                if Transport.hasWireless() then
+                    pcall(GpsClient.pushBackgroundFix, settings, 1.0)
+                    os.queueEvent("pebble_gps_refreshed")
+                end
+                os.sleep(10)
+            end
+        end
+    )
 
     Palette.restoreAll()
     term.setBackgroundColor(colors.black)

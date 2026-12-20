@@ -6,7 +6,7 @@ local config = {}
 
 config.osName = "PebbleOS"
 config.appName = "Pebble Chess"
-config.version = "1.3.3"
+config.version = "1.3.6"
 config.protocolVersion = 1
 
 config.network = {
@@ -92,6 +92,7 @@ config.updater = {
     manifestUrl = "https://raw.githubusercontent.com/GraniteBlock/pebbleos/main/version.json",
     defaultBaseUrl = "https://raw.githubusercontent.com/GraniteBlock/pebbleos/main",
     timeoutSec = 3,
+    checkIntervalSec = 60,
 }
 
 config.paths = {

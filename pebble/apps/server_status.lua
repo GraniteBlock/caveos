@@ -54,11 +54,18 @@ function StatusApp.run(settings, theme)
         end
         writePad(h, " [U] Update OS  [Q] Back", theme.interface.text, theme.interface.panel)
 
-        local ev, a = os.pullEvent("key")
-        if a == keys.u then
-            Updater.autoCheckAndUpdate("pocket", true)
-        elseif a == keys.q or a == keys.escape then
-            return
+        local ev, a, b, c = os.pullEvent()
+        if ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "u" then
+                Updater.autoCheckAndUpdate("pocket", true)
+            elseif ch == "q" then
+                return
+            end
+        elseif ev == "key" then
+            if a == keys.escape then return end
+        elseif ev == "mouse_click" and c == h then
+            if b <= 15 then Updater.autoCheckAndUpdate("pocket", true) else return end
         end
     end
 end

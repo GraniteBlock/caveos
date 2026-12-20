@@ -10,12 +10,12 @@ local Updater = {}
 
 -- Must stay strictly identical to computeFileHash() in the build tool.
 function Updater.hashString(str)
-    local norm = tostring(str or ""):gsub("\r\n", "\n")
+    local norm = tostring(str or ""):gsub("\r\n", "\n"):gsub("\r", "\n")
     local h = 5381
     for i = 1, #norm do
         h = (h * 33 + string.byte(norm, i)) % 2147483647
     end
-    return string.format("%08x", h)
+    return string.format("%08x", math.floor(h))
 end
 
 local function fetchUrl(url, timeoutSec)
@@ -47,18 +47,7 @@ local function fetchUrl(url, timeoutSec)
     return body
 end
 
-function Updater.check(role)
-    if not http or not http.get then
-        return nil, "HTTP disabled"
-    end
-    local url = config.updater.manifestUrl
-    -- Bust CDN cache lightly using epoch so newly pushed GitHub releases appear right away.
-    local sep = url:find("?", 1, true) and "&" or "?"
-    local stamp = string.format("%.0f", math.floor(Storage.nowEpoch()))
-    local raw, err = fetchUrl(url .. sep .. "t=" .. stamp, config.updater.timeoutSec or 3)
-    if not raw then
-        return nil, err
-    end
+function Updater.parseManifest(raw, role)
     local manifest, jErr = Storage.safeDecodeJSON(raw)
     if not manifest or type(manifest.files) ~= "table" then
         return nil, jErr or "Invalid version.json"
@@ -103,21 +92,43 @@ function Updater.check(role)
     }
 end
 
+function Updater.check(role)
+    if not http or not http.get then
+        return nil, "HTTP disabled"
+    end
+    local url = config.updater.manifestUrl
+    -- Bust CDN cache lightly using epoch so newly pushed GitHub releases appear right away.
+    local sep = url:find("?", 1, true) and "&" or "?"
+    local stamp = string.format("%.0f", math.floor(Storage.nowEpoch()))
+    local raw, err = fetchUrl(url .. sep .. "t=" .. stamp, config.updater.timeoutSec or 3)
+    if not raw then
+        return nil, err
+    end
+    return Updater.parseManifest(raw, role)
+end
+
 function Updater.applyUpdate(info, onProgress)
     if not info or type(info.changed) ~= "table" or #info.changed == 0 then
         return true, 0
     end
+    local stamp = string.format("%.0f", math.floor(Storage.nowEpoch()))
     local downloaded = {}
     for i = 1, #info.changed do
         local item = info.changed[i]
         if onProgress then onProgress(i, #info.changed, item.path) end
-        local body, err = fetchUrl(item.url, 6)
+        -- Bust CDN cache on every file fetch so newly pushed releases never pull stale files.
+        local sep = item.url:find("?", 1, true) and "&" or "?"
+        local dlUrl = item.url .. sep .. "t=" .. stamp .. "_" .. tostring(i)
+        local body, err = fetchUrl(dlUrl, 10)
         if not body then
             return false, "Failed " .. item.path .. ": " .. tostring(err)
         end
         -- Verify checksum matches manifest before touching disk.
-        if Updater.hashString(body) ~= item.hash then
-            return false, "Checksum mismatch: " .. item.path
+        local actualHash = Updater.hashString(body)
+        if actualHash ~= item.hash then
+            local shortName = item.path:match("[^/]+$") or item.path
+            Storage.log("WARN", string.format("Checksum mismatch on %s: got %s expected %s (%d bytes)", item.path, actualHash, item.hash, #body))
+            return false, "Bad hash: " .. shortName
         end
         downloaded[#downloaded + 1] = { path = "/" .. item.path, content = body }
     end
@@ -159,7 +170,7 @@ function Updater.autoCheckAndUpdate(role, interactive)
             term.setCursorPos(2, h)
             term.setTextColor(colors.lightGray)
             term.write("Press any key...")
-            os.pullEvent("key")
+            Storage.waitAnyKey()
         end
         return false, err
     end
@@ -172,7 +183,7 @@ function Updater.autoCheckAndUpdate(role, interactive)
             term.setCursorPos(2, h)
             term.setTextColor(colors.lightGray)
             term.write("Press any key...")
-            os.pullEvent("key")
+            Storage.waitAnyKey()
         end
         return false, "up_to_date"
     end
@@ -211,7 +222,7 @@ function Updater.autoCheckAndUpdate(role, interactive)
         term.setCursorPos(2, 8)
         term.setTextColor(colors.lightGray)
         term.write(tostring(countOrErr):sub(1, w - 3))
-        os.sleep(1.5)
+        os.sleep(2.0)
         return false, countOrErr
     end
 end

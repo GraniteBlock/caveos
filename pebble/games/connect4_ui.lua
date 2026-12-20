@@ -3,6 +3,7 @@
 -- Connects exclusively through the Pebble Home Server Hub.
 
 local config = require("pebble.shared.config")
+local Storage = require("pebble.shared.storage")
 local ClientNet = require("pebble.chess.client_net")
 
 local Connect4UI = {}
@@ -83,16 +84,26 @@ local function playMatch(net, theme, spectating)
             hbTimer = os.startTimer(config.network.heartbeatInterval)
         elseif ev == "rednet_message" then
             ClientNet.handleIncoming(net, a, b)
-        elseif ev == "key" then
-            if a == keys.left or a == keys.a then col = col > 1 and col - 1 or 7
-            elseif a == keys.right or a == keys.d then col = col < 7 and col + 1 or 1
-            elseif (a == keys.enter or a == keys.space) and not spectating and not isOver(m.status) then
+        elseif ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "a" then col = col > 1 and col - 1 or 7
+            elseif ch == "d" then col = col < 7 and col + 1 or 1
+            elseif ch == " " and not spectating and not isOver(m.status) then
                 ClientNet.send(net, "move_request", { col = col }, { matchID = m.id })
-            elseif a == keys.m and isOver(m.status) and not spectating then
+            elseif ch == "m" and isOver(m.status) and not spectating then
                 ClientNet.send(net, "rematch_request", {}, { matchID = m.id })
-            elseif a == keys.r and not spectating and not isOver(m.status) then
+            elseif ch == "r" and not spectating and not isOver(m.status) then
                 ClientNet.send(net, "resign_request", {}, { matchID = m.id })
-            elseif a == keys.q or a == keys.escape then
+            elseif ch == "q" then
+                if spectating then ClientNet.send(net, "spectate_request", { leave = true }, { matchID = m.id }) end
+                return
+            end
+        elseif ev == "key" then
+            if a == keys.left then col = col > 1 and col - 1 or 7
+            elseif a == keys.right then col = col < 7 and col + 1 or 1
+            elseif a == keys.enter and not spectating and not isOver(m.status) then
+                ClientNet.send(net, "move_request", { col = col }, { matchID = m.id })
+            elseif a == keys.escape then
                 if spectating then ClientNet.send(net, "spectate_request", { leave = true }, { matchID = m.id }) end
                 return
             end
@@ -118,7 +129,7 @@ function Connect4UI.run(settings, theme)
         writePad(1, " No Ender Modem", theme.interface.text, theme.interface.error)
         writePad(4, " Attach an Ender Modem", theme.interface.text, theme.interface.background)
         writePad(20, " Press any key...", theme.interface.text, theme.interface.panel)
-        os.pullEvent("key"); return
+        Storage.waitAnyKey(); return
     end
     writePad(1, " Connect 4", theme.interface.text, theme.interface.panel)
     writePad(3, " Connecting to server...", theme.interface.muted, theme.interface.background)
@@ -128,7 +139,7 @@ function Connect4UI.run(settings, theme)
         writePad(1, " Server Offline", theme.interface.text, theme.interface.error)
         writePad(4, " " .. tostring(err), theme.interface.muted, theme.interface.background)
         writePad(20, " Press any key...", theme.interface.text, theme.interface.panel)
-        os.pullEvent("key"); return
+        Storage.waitAnyKey(); return
     end
 
     local function formatLobbyPlayers(names, maxW)
@@ -207,13 +218,18 @@ function Connect4UI.run(settings, theme)
                 hb = os.startTimer(config.network.heartbeatInterval)
             elseif ev == "rednet_message" then
                 ClientNet.handleIncoming(net, a, b)
+            elseif ev == "char" then
+                local ch = tostring(a):lower()
+                if ch == "w" then cursor = cursor > 1 and cursor - 1 or math.max(1, #lobbies)
+                elseif ch == "s" then cursor = cursor < #lobbies and cursor + 1 or 1
+                elseif ch == "r" then ClientNet.send(net, "lobby_list_request", {})
+                elseif ch == "n" then ClientNet.send(net, "lobby_create_request", { gameID = "any" })
+                elseif ch == "q" then return nil end
             elseif ev == "key" then
-                if a == keys.up or a == keys.w then cursor = cursor > 1 and cursor - 1 or math.max(1, #lobbies)
-                elseif a == keys.down or a == keys.s then cursor = cursor < #lobbies and cursor + 1 or 1
-                elseif a == keys.r then ClientNet.send(net, "lobby_list_request", {})
-                elseif a == keys.n then ClientNet.send(net, "lobby_create_request", { gameID = "any" })
+                if a == keys.up then cursor = cursor > 1 and cursor - 1 or math.max(1, #lobbies)
+                elseif a == keys.down then cursor = cursor < #lobbies and cursor + 1 or 1
                 elseif a == keys.enter and lobbies[cursor] then return lobbies[cursor].id
-                elseif a == keys.q or a == keys.escape then return nil end
+                elseif a == keys.escape then return nil end
             elseif ev == "mouse_click" then
                 if c == h then
                     if b <= 9 and lobbies[cursor] then return lobbies[cursor].id else return nil end
@@ -316,17 +332,26 @@ function Connect4UI.run(settings, theme)
                 end
                 ClientNet.send(net, "lobby_join_request", { lobbyID = targetLobby })
             end
-        elseif ev == "key" then
-            if a == keys.up or a == keys.w then cursor = cursor > 1 and cursor - 1 or math.max(1, #rows)
-            elseif a == keys.down or a == keys.s then cursor = cursor < #rows and cursor + 1 or 1
-            elseif a == keys.y and net.pendingChallenge then
+        elseif ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "w" then cursor = cursor > 1 and cursor - 1 or math.max(1, #rows)
+            elseif ch == "s" then cursor = cursor < #rows and cursor + 1 or 1
+            elseif ch == "y" and net.pendingChallenge then
                 ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = true })
-            elseif a == keys.n and net.pendingChallenge then
+            elseif ch == "n" and net.pendingChallenge then
                 ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = false })
                 net.pendingChallenge = nil
+            elseif ch == "q" then
+                ClientNet.send(net, "lobby_leave_request", { lobbyID = targetLobby })
+                ClientNet.disconnect(net)
+                return
+            end
+        elseif ev == "key" then
+            if a == keys.up then cursor = cursor > 1 and cursor - 1 or math.max(1, #rows)
+            elseif a == keys.down then cursor = cursor < #rows and cursor + 1 or 1
             elseif a == keys.enter and rows[cursor] then
                 sendActionForRow(rows[cursor])
-            elseif a == keys.q or a == keys.escape then
+            elseif a == keys.escape then
                 ClientNet.send(net, "lobby_leave_request", { lobbyID = targetLobby })
                 ClientNet.disconnect(net)
                 return

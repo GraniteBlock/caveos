@@ -21,7 +21,7 @@ function GpsHost.run()
         print("Re-run install.lua and choose Role 4.")
         print("")
         print("Press any key to exit...")
-        os.pullEvent("key")
+        Storage.waitAnyKey()
         return
     end
 
@@ -40,7 +40,7 @@ function GpsHost.run()
         term.setTextColor(colors.red)
         print("ERROR: " .. tostring(sideOrErr))
         print("Attach an Ender Modem and reboot.")
-        os.pullEvent("key")
+        Storage.waitAnyKey()
         return
     end
 

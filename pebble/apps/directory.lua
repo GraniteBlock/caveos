@@ -2,6 +2,7 @@
 -- Live People Online & Leaderboard directory from the Pebble Home Server Hub.
 
 local config = require("pebble.shared.config")
+local Storage = require("pebble.shared.storage")
 local ClientNet = require("pebble.chess.client_net")
 
 local Directory = {}
@@ -22,7 +23,7 @@ function Directory.run(settings, theme)
         term.setBackgroundColor(theme.interface.background); term.clear()
         writePad(1, " No Ender Modem", theme.interface.text, theme.interface.error)
         writePad(20, " Press any key...", theme.interface.text, theme.interface.panel)
-        os.pullEvent("key"); return
+        Storage.waitAnyKey(); return
     end
     local ok, err = ClientNet.connectAndJoin(net, settings.username, 4, settings.authToken)
     if not ok then
@@ -30,7 +31,7 @@ function Directory.run(settings, theme)
         writePad(1, " Server Offline", theme.interface.text, theme.interface.error)
         writePad(4, " " .. tostring(err), theme.interface.muted, theme.interface.background)
         writePad(20, " Press any key...", theme.interface.text, theme.interface.panel)
-        os.pullEvent("key"); return
+        Storage.waitAnyKey(); return
     end
 
     local tab = "online" -- "online" | "leaders"
@@ -60,7 +61,7 @@ function Directory.run(settings, theme)
         end
         writePad(h, " [T]Tab [R]Ref [Q]Back", theme.interface.text, theme.interface.panel)
 
-        local ev, a, b = os.pullEvent()
+        local ev, a, b, c = os.pullEvent()
         if ev == "timer" and a == hbTimer then
             ClientNet.send(net, "heartbeat", {})
             hbTimer = os.startTimer(config.network.heartbeatInterval)
@@ -69,13 +70,23 @@ function Directory.run(settings, theme)
                 online = b.payload.online or {}
                 leaders = b.payload.leaders or {}
             end
-        elseif ev == "key" then
-            if a == keys.t then tab = tab == "online" and "leaders" or "online"
-            elseif a == keys.r then ClientNet.send(net, "directory_request", {})
-            elseif a == keys.q or a == keys.escape then
+        elseif ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "t" then tab = tab == "online" and "leaders" or "online"
+            elseif ch == "r" then ClientNet.send(net, "directory_request", {})
+            elseif ch == "q" then
                 ClientNet.disconnect(net)
                 return
             end
+        elseif ev == "key" then
+            if a == keys.escape then
+                ClientNet.disconnect(net)
+                return
+            end
+        elseif ev == "mouse_click" and c == h then
+            if b <= 8 then tab = tab == "online" and "leaders" or "online"
+            elseif b <= 15 then ClientNet.send(net, "directory_request", {})
+            else ClientNet.disconnect(net); return end
         end
     end
 end

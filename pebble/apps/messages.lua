@@ -115,8 +115,9 @@ local function showGroupInfo(net, thread, theme, hbRef)
                     ClientNet.handleIncoming(net, a, b)
                 end
             end
-        elseif ev == "key" then
-            if a == keys.a then
+        elseif ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "a" then
                 local u = askInput("Add Member", "Username to add:", "", theme)
                 if u then
                     local ok, err = Storage.isValidUsername(u)
@@ -127,10 +128,14 @@ local function showGroupInfo(net, thread, theme, hbRef)
                         status = tostring(err)
                     end
                 end
-            elseif a == keys.l then
+            elseif ch == "l" then
                 ClientNet.send(net, "msg_group_leave", { threadID = thread.id })
                 status = "Leaving..."
-            elseif a == keys.q or a == keys.escape then
+            elseif ch == "q" then
+                return "back"
+            end
+        elseif ev == "key" then
+            if a == keys.escape then
                 return "back"
             end
         elseif ev == "mouse_click" then
@@ -306,17 +311,24 @@ local function openThread(net, thread, theme, hbRef)
                     ClientNet.handleIncoming(net, a, b)
                 end
             end
+        elseif ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "t" then
+                composeAndSend()
+            elseif ch == "i" and thread.kind == "group" then
+                local res = showGroupInfo(net, thread, theme, hbRef)
+                if res == "left" then return end
+            elseif ch == "q" then
+                return
+            end
         elseif ev == "key" then
-            if a == keys.enter or a == keys.t then
+            if a == keys.enter then
                 composeAndSend()
             elseif a == keys.up or a == keys.pageUp then
                 scrollOffset = math.min(maxScroll, scrollOffset + 3)
             elseif a == keys.down or a == keys.pageDown then
                 scrollOffset = math.max(0, scrollOffset - 3)
-            elseif a == keys.i and thread.kind == "group" then
-                local res = showGroupInfo(net, thread, theme, hbRef)
-                if res == "left" then return end
-            elseif a == keys.q or a == keys.escape then
+            elseif a == keys.escape then
                 return
             end
         elseif ev == "mouse_scroll" then
@@ -343,7 +355,7 @@ function MessagesApp.run(settings, theme)
         writePad(1, " No Ender Modem", theme.interface.text, theme.interface.error)
         writePad(4, " Attach an Ender Modem", theme.interface.text, theme.interface.background)
         writePad(20, " Press any key...", theme.interface.text, theme.interface.panel)
-        os.pullEvent("key"); return
+        Storage.waitAnyKey(); return
     end
     term.setBackgroundColor(theme.interface.background); term.clear()
     writePad(1, " Messages", theme.interface.text, theme.interface.panel)
@@ -354,7 +366,7 @@ function MessagesApp.run(settings, theme)
         writePad(1, " Server Offline", theme.interface.text, theme.interface.error)
         writePad(4, " " .. tostring(err), theme.interface.muted, theme.interface.background)
         writePad(20, " Press any key...", theme.interface.text, theme.interface.panel)
-        os.pullEvent("key"); return
+        Storage.waitAnyKey(); return
     end
 
     pcall(GpsClient.sendToNet, net, settings, ClientNet, false)
@@ -483,23 +495,33 @@ function MessagesApp.run(settings, theme)
                     ClientNet.handleIncoming(net, a, b)
                 end
             end
-        elseif ev == "key" then
-            if a == keys.up or a == keys.w then
+        elseif ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "w" then
                 cursor = cursor > 1 and cursor - 1 or #threads
-            elseif a == keys.down or a == keys.s then
+            elseif ch == "s" then
+                cursor = cursor < #threads and cursor + 1 or 1
+            elseif ch == "n" then
+                startNewDm()
+            elseif ch == "g" then
+                startNewGroup()
+            elseif ch == "r" then
+                ClientNet.send(net, "msg_threads_request", {})
+                status = "Refreshed"
+            elseif ch == "q" then
+                ClientNet.disconnect(net)
+                return
+            end
+        elseif ev == "key" then
+            if a == keys.up then
+                cursor = cursor > 1 and cursor - 1 or #threads
+            elseif a == keys.down then
                 cursor = cursor < #threads and cursor + 1 or 1
             elseif a == keys.enter and threads[cursor] then
                 status = ""
                 openThread(net, threads[cursor], theme, hbRef)
                 ClientNet.send(net, "msg_threads_request", {})
-            elseif a == keys.n then
-                startNewDm()
-            elseif a == keys.g then
-                startNewGroup()
-            elseif a == keys.r then
-                ClientNet.send(net, "msg_threads_request", {})
-                status = "Refreshed"
-            elseif a == keys.q or a == keys.escape then
+            elseif a == keys.escape then
                 ClientNet.disconnect(net)
                 return
             end

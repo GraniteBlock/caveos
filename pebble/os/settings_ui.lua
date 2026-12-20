@@ -126,11 +126,16 @@ function SettingsUI.run(settings, theme)
 
         local ev, a, _, c = os.pullEvent()
         local pick = nil
-        if ev == "key" then
-            if a == keys.up or a == keys.w then cursor = cursor > 1 and cursor - 1 or #items
-            elseif a == keys.down or a == keys.s then cursor = cursor < #items and cursor + 1 or 1
+        if ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "w" then cursor = cursor > 1 and cursor - 1 or #items
+            elseif ch == "s" then cursor = cursor < #items and cursor + 1 or 1
+            elseif ch == "q" then return theme end
+        elseif ev == "key" then
+            if a == keys.up then cursor = cursor > 1 and cursor - 1 or #items
+            elseif a == keys.down then cursor = cursor < #items and cursor + 1 or 1
             elseif a == keys.enter then pick = items[cursor].id
-            elseif a == keys.q or a == keys.escape then return theme end
+            elseif a == keys.escape then return theme end
         elseif ev == "mouse_click" then
             local row = c - 2
             if row >= 1 and row <= #items then

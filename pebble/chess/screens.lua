@@ -4,6 +4,7 @@
 -- Zero AI. Zero avatars. Zero local pass-and-play.
 
 local config = require("pebble.shared.config")
+local Storage = require("pebble.shared.storage")
 local Chess = require("pebble.core.chess")
 local Notation = require("pebble.core.notation")
 local BoardUI = require("pebble.chess.board_ui")
@@ -54,9 +55,17 @@ local function choosePromotion(target, theme)
         writePad(target, h, " Enter=OK  Esc=Cancel", theme.interface.muted, theme.interface.panel)
 
         local ev, a, _, c = os.pullEvent()
-        if ev == "key" then
-            if a == keys.up or a == keys.w then idx = idx > 1 and idx - 1 or 4
-            elseif a == keys.down or a == keys.s then idx = idx < 4 and idx + 1 or 1
+        if ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "w" then idx = idx > 1 and idx - 1 or 4
+            elseif ch == "s" then idx = idx < 4 and idx + 1 or 1
+            elseif ch == "q" then return "Q"
+            elseif ch == "r" then return "R"
+            elseif ch == "b" then return "B"
+            elseif ch == "n" then return "N" end
+        elseif ev == "key" then
+            if a == keys.up then idx = idx > 1 and idx - 1 or 4
+            elseif a == keys.down then idx = idx < 4 and idx + 1 or 1
             elseif a == keys.enter then return opts[idx].code
             elseif a == keys.escape then return nil end
         elseif ev == "mouse_click" or ev == "monitor_touch" then
@@ -76,9 +85,15 @@ local function confirmDialog(target, theme, title, message)
     writePad(target, 7, "  [Y] Confirm   [N] Cancel", theme.interface.accent, theme.interface.background)
     writePad(target, h, " Press Y or N", theme.interface.muted, theme.interface.panel)
     while true do
-        local ev, a = os.pullEvent("key")
-        if a == keys.y or a == keys.enter then return true end
-        if a == keys.n or a == keys.escape or a == keys.q then return false end
+        local ev, a = os.pullEvent()
+        if ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "y" then return true end
+            if ch == "n" or ch == "q" then return false end
+        elseif ev == "key" then
+            if a == keys.enter then return true end
+            if a == keys.escape then return false end
+        end
     end
 end
 
@@ -102,10 +117,15 @@ local function showHistory(target, matchSnap, theme)
         end
         writePad(target, h, " Up/Down  [Q/Esc] Back", theme.interface.text, theme.interface.panel)
         local ev, a = os.pullEvent()
-        if ev == "key" then
-            if a == keys.up or a == keys.w then scroll = math.max(0, scroll - 1)
-            elseif a == keys.down or a == keys.s then scroll = math.min(math.max(0, #pairs - vis), scroll + 1)
-            elseif a == keys.q or a == keys.escape or a == keys.enter then return end
+        if ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "w" then scroll = math.max(0, scroll - 1)
+            elseif ch == "s" then scroll = math.min(math.max(0, #pairs - vis), scroll + 1)
+            elseif ch == "q" then return end
+        elseif ev == "key" then
+            if a == keys.up then scroll = math.max(0, scroll - 1)
+            elseif a == keys.down then scroll = math.min(math.max(0, #pairs - vis), scroll + 1)
+            elseif a == keys.escape or a == keys.enter then return end
         elseif ev == "mouse_click" or ev == "monitor_touch" then
             return
         end
@@ -124,7 +144,7 @@ local function showProfile(target, net, theme)
     writePad(target, 7, " Losses: " .. tostring(p.losses or 0), theme.interface.text, theme.interface.background)
     writePad(target, 8, " Draws:  " .. tostring(p.draws or 0), theme.interface.text, theme.interface.background)
     writePad(target, h, " Press any key...", theme.interface.muted, theme.interface.panel)
-    os.pullEvent("key")
+    Storage.waitAnyKey()
 end
 
 local function showResultScreen(target, matchSnap, net, theme)
@@ -152,11 +172,16 @@ local function showResultScreen(target, matchSnap, net, theme)
         if ev == "rednet_message" then
             local kind = ClientNet.handleIncoming(net, a, b)
             if kind == "match_start" then return "rematch" end
-        elseif ev == "key" then
-            if a == keys.m then
+        elseif ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "m" then
                 ClientNet.send(net, "rematch_request", {}, { matchID = matchSnap.id })
                 net.statusMessage = "Rematch requested..."
-            elseif a == keys.q or a == keys.escape or a == keys.enter then
+            elseif ch == "q" then
+                return "lobby"
+            end
+        elseif ev == "key" then
+            if a == keys.escape or a == keys.enter then
                 return "lobby"
             end
         elseif ev == "mouse_click" or ev == "monitor_touch" then
@@ -326,11 +351,12 @@ local function runMatchScreen(target, net, settings, theme, spectating)
                 if sq then handleSquareTap(sq) end
             end
 
-        elseif ev == "key" then
-            if a == keys.w or a == keys.up then moveCursor(0, orientation == "white" and 1 or -1)
-            elseif a == keys.s or a == keys.down then moveCursor(0, orientation == "white" and -1 or 1)
-            elseif a == keys.a or a == keys.left then moveCursor(orientation == "white" and -1 or 1, 0)
-            elseif a == keys.d then
+        elseif ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "w" then moveCursor(0, orientation == "white" and 1 or -1)
+            elseif ch == "s" then moveCursor(0, orientation == "white" and -1 or 1)
+            elseif ch == "a" then moveCursor(orientation == "white" and -1 or 1, 0)
+            elseif ch == "d" then
                 if selectedSq then
                     moveCursor(orientation == "white" and 1 or -1, 0)
                 elseif not spectating then
@@ -341,29 +367,34 @@ local function runMatchScreen(target, net, settings, theme, spectating)
                 else
                     moveCursor(orientation == "white" and 1 or -1, 0)
                 end
-            elseif a == keys.right then moveCursor(orientation == "white" and 1 or -1, 0)
-            elseif a == keys.enter then handleSquareTap(cursorSq)
-            elseif a == keys.escape then selectedSq = nil; legalMap = {}; statusOverride = nil
-            elseif a == keys.h then showHistory(target, matchSnap, theme)
-            elseif a == keys.o then orientation = orientation == "white" and "black" or "white"
-            elseif a == keys.u then
+            elseif ch == "h" then showHistory(target, matchSnap, theme)
+            elseif ch == "o" then orientation = orientation == "white" and "black" or "white"
+            elseif ch == "u" then
                 settings.pieceStyle = settings.pieceStyle == "letters" and "unicode" or "letters"
                 Settings.save(settings)
-            elseif a == keys.y and matchSnap.drawOffer and not spectating and matchSnap.drawOffer.fromColor ~= myColor then
+            elseif ch == "y" and matchSnap.drawOffer and not spectating and matchSnap.drawOffer.fromColor ~= myColor then
                 ClientNet.send(net, "draw_response", { accepted = true }, { matchID = matchSnap.id })
-            elseif a == keys.n and matchSnap.drawOffer and not spectating and matchSnap.drawOffer.fromColor ~= myColor then
+            elseif ch == "n" and matchSnap.drawOffer and not spectating and matchSnap.drawOffer.fromColor ~= myColor then
                 ClientNet.send(net, "draw_response", { accepted = false }, { matchID = matchSnap.id })
-            elseif a == keys.r and not spectating then
+            elseif ch == "r" and not spectating then
                 if confirmDialog(target, theme, "Resign", "Forfeit this match?") then
                     ClientNet.send(net, "resign_request", {}, { matchID = matchSnap.id })
                 end
-            elseif a == keys.q then
+            elseif ch == "q" then
                 if spectating then
                     ClientNet.send(net, "spectate_request", { leave = true }, { matchID = matchSnap.id })
                     return
                 elseif confirmDialog(target, theme, "Leave Match", "Disconnect from view?") then
                     return
                 end
+            end
+        elseif ev == "key" then
+            if a == keys.up then moveCursor(0, orientation == "white" and 1 or -1)
+            elseif a == keys.down then moveCursor(0, orientation == "white" and -1 or 1)
+            elseif a == keys.left then moveCursor(orientation == "white" and -1 or 1, 0)
+            elseif a == keys.right then moveCursor(orientation == "white" and 1 or -1, 0)
+            elseif a == keys.enter then handleSquareTap(cursorSq)
+            elseif a == keys.escape then selectedSq = nil; legalMap = {}; statusOverride = nil
             end
         elseif ev == "terminate" then
             return
@@ -483,19 +514,33 @@ local function runLobbyScreen(target, net, settings, theme)
                 end
                 ClientNet.send(net, "lobby_join_request", { lobbyID = net.lobbyID })
             end
-        elseif ev == "key" then
-            if a == keys.up or a == keys.w then
+        elseif ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "w" then
                 cursor = cursor > 1 and cursor - 1 or math.max(1, #rows)
-            elseif a == keys.down or a == keys.s then
+            elseif ch == "s" then
                 cursor = cursor < #rows and cursor + 1 or 1
-            elseif a == keys.y and net.pendingChallenge then
+            elseif ch == "y" and net.pendingChallenge then
                 ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = true })
-            elseif a == keys.n and net.pendingChallenge then
+            elseif ch == "n" and net.pendingChallenge then
                 ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = false })
                 net.pendingChallenge = nil
-            elseif a == keys.p then
+            elseif ch == "p" then
                 ClientNet.send(net, "profile_request", {})
                 showProfile(target, net, theme)
+            elseif ch == "q" then
+                ClientNet.send(net, "lobby_leave_request", { lobbyID = net.lobbyID })
+                net.lobbyID = nil
+                net.lastSnapshot = nil
+                net.pendingChallenge = nil
+                net.statusMessage = "Left lobby"
+                return
+            end
+        elseif ev == "key" then
+            if a == keys.up then
+                cursor = cursor > 1 and cursor - 1 or math.max(1, #rows)
+            elseif a == keys.down then
+                cursor = cursor < #rows and cursor + 1 or 1
             elseif a == keys.enter and rows[cursor] then
                 local r = rows[cursor]
                 if r.kind == "player" then
@@ -526,7 +571,7 @@ local function runLobbyScreen(target, net, settings, theme)
                         end
                     end
                 end
-            elseif a == keys.q or a == keys.escape then
+            elseif a == keys.escape then
                 ClientNet.send(net, "lobby_leave_request", { lobbyID = net.lobbyID })
                 net.lobbyID = nil
                 net.lastSnapshot = nil
@@ -595,9 +640,14 @@ function Screens.run(settings, theme, displayTarget)
     local mOk = ClientNet.ensureModem()
     while not mOk do
         showNotice(target, theme, "No Ender Modem", "Attach an Ender Modem", "to play on Pebble Server.", "[R] Retry  [Q] Back")
-        local ev, a = os.pullEvent("key")
-        if a == keys.q or a == keys.escape then return end
-        if a == keys.r then mOk = ClientNet.ensureModem() end
+        local ev, a = os.pullEvent()
+        if ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "q" then return end
+            if ch == "r" then mOk = ClientNet.ensureModem() end
+        elseif ev == "key" then
+            if a == keys.escape then return end
+        end
     end
 
     -- Connect & register session with Home Server Hub.
@@ -611,9 +661,15 @@ function Screens.run(settings, theme, displayTarget)
             else
                 showNotice(target, theme, "Server Offline", tostring(err), "Check that the Home", "[R] Retry  [Q] Back")
                 while true do
-                    local ev, a = os.pullEvent("key")
-                    if a == keys.q or a == keys.escape then return end
-                    if a == keys.r then break end
+                    local ev, a = os.pullEvent()
+                    if ev == "char" then
+                        local ch = tostring(a):lower()
+                        if ch == "q" then return end
+                        if ch == "r" then break end
+                    elseif ev == "key" then
+                        if a == keys.escape then return end
+                        if a == keys.enter then break end
+                    end
                 end
             end
         end
@@ -701,18 +757,25 @@ function Screens.run(settings, theme, displayTarget)
             hbTimer = os.startTimer(config.network.heartbeatInterval)
         elseif ev == "rednet_message" then
             ClientNet.handleIncoming(net, a, b)
-        elseif ev == "key" then
-            if a == keys.up or a == keys.w then cursor = cursor > 1 and cursor - 1 or math.max(1, #lobbies)
-            elseif a == keys.down or a == keys.s then cursor = cursor < #lobbies and cursor + 1 or 1
-            elseif a == keys.r then ClientNet.send(net, "lobby_list_request", {})
-            elseif a == keys.n then
-                ClientNet.send(net, "lobby_create_request", { gameID = "any" })
-            elseif a == keys.p then
+        elseif ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "w" then cursor = cursor > 1 and cursor - 1 or math.max(1, #lobbies)
+            elseif ch == "s" then cursor = cursor < #lobbies and cursor + 1 or 1
+            elseif ch == "r" then ClientNet.send(net, "lobby_list_request", {})
+            elseif ch == "n" then ClientNet.send(net, "lobby_create_request", { gameID = "any" })
+            elseif ch == "p" then
                 ClientNet.send(net, "profile_request", {})
                 showProfile(target, net, theme)
+            elseif ch == "q" then
+                ClientNet.disconnect(net)
+                return
+            end
+        elseif ev == "key" then
+            if a == keys.up then cursor = cursor > 1 and cursor - 1 or math.max(1, #lobbies)
+            elseif a == keys.down then cursor = cursor < #lobbies and cursor + 1 or 1
             elseif a == keys.enter and lobbies[cursor] then
                 joinChosenLobby(lobbies[cursor])
-            elseif a == keys.q or a == keys.escape then
+            elseif a == keys.escape then
                 ClientNet.disconnect(net)
                 return
             end

@@ -269,31 +269,39 @@ function AppStore.runUI(settings, theme)
             writePad(h, " Enter=Install  Q=Back", theme.interface.text, theme.interface.panel)
 
             local ev, a = os.pullEvent()
-            if ev == "key" then
-                if a == keys.up or a == keys.w then idx = idx > 1 and idx - 1 or #apps
-                elseif a == keys.down or a == keys.s then idx = idx < #apps and idx + 1 or 1
-                elseif a == keys.q or a == keys.escape then return
-                elseif a == keys.enter then
-                    local target = apps[idx]
-                    term.setBackgroundColor(theme.interface.background)
-                    term.clear()
-                    writePad(1, " Confirm Install", theme.interface.text, theme.interface.panel)
-                    writePad(3, " " .. tostring(target.name) .. " v" .. tostring(target.version or "1.0"), theme.interface.text, theme.interface.background)
-                    writePad(4, " Files: " .. tostring(#(target.files or {})), theme.interface.muted, theme.interface.background)
-                    writePad(6, " [Y] Install  [N] Cancel", theme.interface.accent, theme.interface.background)
-                    while true do
-                        local kev, ka = os.pullEvent("key")
-                        if ka == keys.y or ka == keys.enter then
-                            local ok, iErr = AppStore.installApp(target, function(i, total)
-                                writePad(8, string.format(" Downloading %d/%d...", i, total), theme.interface.muted, theme.interface.background)
-                            end)
-                            status = ok and ("Installed " .. target.name) or tostring(iErr)
-                            installed = AppStore.loadInstalled()
-                            break
-                        elseif ka == keys.n or ka == keys.escape then
-                            status = "Cancelled"
-                            break
-                        end
+            local openInstall = false
+            if ev == "char" then
+                local ch = tostring(a):lower()
+                if ch == "w" then idx = idx > 1 and idx - 1 or #apps
+                elseif ch == "s" then idx = idx < #apps and idx + 1 or 1
+                elseif ch == "q" then return end
+            elseif ev == "key" then
+                if a == keys.up then idx = idx > 1 and idx - 1 or #apps
+                elseif a == keys.down then idx = idx < #apps and idx + 1 or 1
+                elseif a == keys.escape then return
+                elseif a == keys.enter then openInstall = true end
+            end
+            if openInstall then
+                local target = apps[idx]
+                term.setBackgroundColor(theme.interface.background)
+                term.clear()
+                writePad(1, " Confirm Install", theme.interface.text, theme.interface.panel)
+                writePad(3, " " .. tostring(target.name) .. " v" .. tostring(target.version or "1.0"), theme.interface.text, theme.interface.background)
+                writePad(4, " Files: " .. tostring(#(target.files or {})), theme.interface.muted, theme.interface.background)
+                writePad(6, " [Y] Install  [N] Cancel", theme.interface.accent, theme.interface.background)
+                while true do
+                    local kev, ka = os.pullEvent()
+                    local kch = (kev == "char" and type(ka) == "string") and ka:lower() or nil
+                    if kch == "y" or (kev == "key" and ka == keys.enter) then
+                        local ok, iErr = AppStore.installApp(target, function(i, total)
+                            writePad(8, string.format(" Downloading %d/%d...", i, total), theme.interface.muted, theme.interface.background)
+                        end)
+                        status = ok and ("Installed " .. target.name) or tostring(iErr)
+                        installed = AppStore.loadInstalled()
+                        break
+                    elseif kch == "n" or kch == "q" or (kev == "key" and ka == keys.escape) then
+                        status = "Cancelled"
+                        break
                     end
                 end
             end
@@ -326,13 +334,20 @@ function AppStore.runUI(settings, theme)
             writePad(h, " [X] Remove  [Q] Back", theme.interface.text, theme.interface.panel)
 
             local ev, a = os.pullEvent()
-            if ev == "key" then
-                if a == keys.up or a == keys.w then idx = idx > 1 and idx - 1 or math.max(1, #list)
-                elseif a == keys.down or a == keys.s then idx = idx < #list and idx + 1 or 1
-                elseif a == keys.x and list[idx] then
+            if ev == "char" then
+                local ch = tostring(a):lower()
+                if ch == "w" then idx = idx > 1 and idx - 1 or math.max(1, #list)
+                elseif ch == "s" then idx = idx < #list and idx + 1 or 1
+                elseif ch == "x" and list[idx] then
                     AppStore.uninstall(list[idx].id)
                     status = "Removed " .. list[idx].name
-                elseif a == keys.q or a == keys.escape then
+                elseif ch == "q" then
+                    return
+                end
+            elseif ev == "key" then
+                if a == keys.up then idx = idx > 1 and idx - 1 or math.max(1, #list)
+                elseif a == keys.down then idx = idx < #list and idx + 1 or 1
+                elseif a == keys.escape then
                     return
                 end
             end
@@ -356,11 +371,16 @@ function AppStore.runUI(settings, theme)
 
         local ev, a, b, c = os.pullEvent()
         local chosen = nil
-        if ev == "key" then
-            if a == keys.up or a == keys.w then cursor = cursor > 1 and cursor - 1 or #menu
-            elseif a == keys.down or a == keys.s then cursor = cursor < #menu and cursor + 1 or 1
+        if ev == "char" then
+            local ch = tostring(a):lower()
+            if ch == "w" then cursor = cursor > 1 and cursor - 1 or #menu
+            elseif ch == "s" then cursor = cursor < #menu and cursor + 1 or 1
+            elseif ch == "q" then return end
+        elseif ev == "key" then
+            if a == keys.up then cursor = cursor > 1 and cursor - 1 or #menu
+            elseif a == keys.down then cursor = cursor < #menu and cursor + 1 or 1
             elseif a == keys.enter then chosen = menu[cursor].id
-            elseif a == keys.q or a == keys.escape then return end
+            elseif a == keys.escape then return end
         elseif ev == "mouse_click" then
             local row = c - 3
             if row >= 1 and row <= #menu then
