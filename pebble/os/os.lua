@@ -74,18 +74,222 @@ local PER_PAGE = 6
 
 local function buildIconList()
     local items = {
-        { id = "messages", label = "Msgs", hint = "Groups & DMs", bg = colors.green, fg = colors.white, g1 = " .--. ", g2 = " |==| ", g3 = " '--' " },
-        { id = "gps", label = "GPS", hint = "Radar & players", bg = colors.cyan, fg = colors.white, g1 = "  /\  ", g2 = " -++- ", g3 = "  \/  " },
-        { id = "chess", label = "Chess", hint = "Online 8x8", bg = colors.brown, fg = colors.white, g1 = "  _+  ", g2 = "  ##  ", g3 = " /__\ " },
-        { id = "connect4", label = "C4", hint = "Connect 4", bg = colors.blue, fg = colors.yellow, g1 = " o..o ", g2 = " .oo. ", g3 = " o..o " },
-        { id = "tictactoe", label = "TTT", hint = "Tic-Tac-Toe", bg = colors.purple, fg = colors.white, g1 = " X|O  ", g2 = " -+-  ", g3 = " O|X  " },
-        { id = "directory", label = "People", hint = "Online & ranks", bg = colors.orange, fg = colors.black, g1 = " [1]  ", g2 = " [2]  ", g3 = " [3]  " },
-        { id = "store", label = "Store", hint = "Get more apps", bg = colors.lime, fg = colors.black, g1 = " .--. ", g2 = " |++| ", g3 = " '--' " },
-        { id = "status", label = "Hub", hint = "Status & update", bg = colors.lightBlue, fg = colors.black, g1 = " ==== ", g2 = " =  = ", g3 = " ==== " },
-        { id = "themes", label = "Themes", hint = "Colors & style", bg = colors.magenta, fg = colors.white, g1 = " #### ", g2 = " #  # ", g3 = " #### " },
-        { id = "files", label = "Files", hint = "Browse storage", bg = colors.gray, fg = colors.white, g1 = " ___  ", g2 = "|   | ", g3 = "|___| " },
-        { id = "settings", label = "Set", hint = "Prefs & pass", bg = colors.lightGray, fg = colors.black, g1 = "  /\  ", g2 = " <**> ", g3 = "  \/  " },
-        { id = "shell", label = "Shell", hint = "CraftOS CLI", bg = colors.black, fg = colors.lime, g1 = "      ", g2 = " >_   ", g3 = "      " },
+        {
+            id = "messages",
+            label = "Msgs",
+            hint = "Groups & DMs",
+            bg = colors.green,
+            fg = colors.white,
+            art = {
+                "............",
+                "..########..",
+                ".##########.",
+                ".##########.",
+                ".##########.",
+                ".##########.",
+                "..########..",
+                "..##........",
+                "............",
+            },
+        },
+        {
+            id = "gps",
+            label = "GPS",
+            hint = "Radar & players",
+            bg = colors.cyan,
+            fg = colors.white,
+            art = {
+                "....####....",
+                "..########..",
+                "..###..###..",
+                "..###..###..",
+                "..########..",
+                "...######...",
+                "....####....",
+                ".....##.....",
+                "............",
+            },
+        },
+        {
+            id = "chess",
+            label = "Chess",
+            hint = "Online 8x8",
+            bg = colors.brown,
+            fg = colors.white,
+            art = {
+                ".....##.....",
+                "....####....",
+                ".....##.....",
+                "..########..",
+                "..########..",
+                "...######...",
+                "...######...",
+                "..########..",
+                "............",
+            },
+        },
+        {
+            id = "connect4",
+            label = "C4",
+            hint = "Connect 4",
+            bg = colors.blue,
+            fg = colors.yellow,
+            art = {
+                ".........##.",
+                ".........##.",
+                "......##....",
+                "......##....",
+                "...##.......",
+                "...##.......",
+                ".##.........",
+                ".##.........",
+                "............",
+            },
+        },
+        {
+            id = "tictactoe",
+            label = "TTT",
+            hint = "Tic-Tac-Toe",
+            bg = colors.purple,
+            fg = colors.white,
+            art = {
+                "...##..##...",
+                "...##..##...",
+                ".##########.",
+                "...##..##...",
+                "...##..##...",
+                ".##########.",
+                "...##..##...",
+                "...##..##...",
+                "............",
+            },
+        },
+        {
+            id = "directory",
+            label = "People",
+            hint = "Online & ranks",
+            bg = colors.orange,
+            fg = colors.white,
+            art = {
+                "............",
+                "....####....",
+                "....####....",
+                "....####....",
+                "............",
+                "..########..",
+                ".##########.",
+                ".##########.",
+                "............",
+            },
+        },
+        {
+            id = "store",
+            label = "Store",
+            hint = "Get more apps",
+            bg = colors.lime,
+            fg = colors.black,
+            art = {
+                "....####....",
+                "...##..##...",
+                "..########..",
+                "..########..",
+                "..###..###..",
+                "..#......#..",
+                "..########..",
+                "..########..",
+                "............",
+            },
+        },
+        {
+            id = "status",
+            label = "Hub",
+            hint = "Status & update",
+            bg = colors.lightBlue,
+            fg = colors.black,
+            art = {
+                "............",
+                ".##########.",
+                ".##......##.",
+                ".##########.",
+                "............",
+                ".##########.",
+                ".##......##.",
+                ".##########.",
+                "............",
+            },
+        },
+        {
+            id = "themes",
+            label = "Themes",
+            hint = "Colors & style",
+            bg = colors.magenta,
+            fg = colors.white,
+            art = {
+                "............",
+                "..###..###..",
+                "..###..###..",
+                "..###..###..",
+                "............",
+                "..###..###..",
+                "..###..###..",
+                "..###..###..",
+                "............",
+            },
+        },
+        {
+            id = "files",
+            label = "Files",
+            hint = "Browse storage",
+            bg = colors.yellow,
+            fg = colors.black,
+            art = {
+                "............",
+                ".#####......",
+                ".##########.",
+                ".##########.",
+                ".##########.",
+                ".##########.",
+                ".##########.",
+                ".##########.",
+                "............",
+            },
+        },
+        {
+            id = "settings",
+            label = "Set",
+            hint = "Prefs & pass",
+            bg = colors.lightGray,
+            fg = colors.black,
+            art = {
+                ".....##.....",
+                "..#.####.#..",
+                "...######...",
+                ".###....###.",
+                ".###....###.",
+                "...######...",
+                "..#.####.#..",
+                ".....##.....",
+                "............",
+            },
+        },
+        {
+            id = "shell",
+            label = "Shell",
+            hint = "CraftOS CLI",
+            bg = colors.gray,
+            fg = colors.lime,
+            art = {
+                "............",
+                "..##........",
+                "....##......",
+                "......##....",
+                "....##......",
+                "..##........",
+                "......####..",
+                "............",
+                "............",
+            },
+        },
     }
     local installed = AppStore.loadInstalled()
     local extraIds = {}
@@ -93,7 +297,6 @@ local function buildIconList()
     table.sort(extraIds)
     for _, id in ipairs(extraIds) do
         local a = installed[id]
-        local letter = tostring(a.name or "A"):sub(1, 2):upper()
         items[#items + 1] = {
             id = "app:" .. id,
             label = tostring(a.name):sub(1, 6),
@@ -101,12 +304,51 @@ local function buildIconList()
             entry = a.entry,
             bg = colors.teal or colors.cyan,
             fg = colors.white,
-            g1 = "      ",
-            g2 = string.format("  %-2s  ", letter),
-            g3 = "      ",
+            art = {
+                "....####....",
+                "...######...",
+                "..########..",
+                "..###..###..",
+                "..###..###..",
+                "..########..",
+                "...######...",
+                "....####....",
+                "............",
+            },
         }
     end
     return items
+end
+
+-- Renders 12x9 pixel art cleanly into a 6x3 CC:Tweaked tile using teletext chars (128..159).
+local function drawPixelTile(x, y, fg, bg, art)
+    for ty = 0, TILE_H - 1 do
+        local py0 = ty * 3 + 1
+        local r1 = (art and art[py0]) or "............"
+        local r2 = (art and art[py0 + 1]) or "............"
+        local r3 = (art and art[py0 + 2]) or "............"
+        for tx = 0, TILE_W - 1 do
+            local px0 = tx * 2 + 1
+            local mask = 0
+            if r1:sub(px0, px0) == "#" then mask = mask + 1 end
+            if r1:sub(px0 + 1, px0 + 1) == "#" then mask = mask + 2 end
+            if r2:sub(px0, px0) == "#" then mask = mask + 4 end
+            if r2:sub(px0 + 1, px0 + 1) == "#" then mask = mask + 8 end
+            if r3:sub(px0, px0) == "#" then mask = mask + 16 end
+            if r3:sub(px0 + 1, px0 + 1) == "#" then mask = mask + 32 end
+
+            term.setCursorPos(x + tx, y + ty)
+            if mask >= 32 then
+                term.setTextColor(bg)
+                term.setBackgroundColor(fg)
+                term.write(string.char(128 + (63 - mask)))
+            else
+                term.setTextColor(fg)
+                term.setBackgroundColor(bg)
+                term.write(string.char(128 + mask))
+            end
+        end
+    end
 end
 
 local function centerText(s, width)
@@ -131,17 +373,17 @@ local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, 
     term.write(Transport.hasWireless() and "SIG" or "OFF")
     term.setTextColor(theme.interface.muted)
     term.write(" ")
-    term.setTextColor(hasGps and colors.cyan or colors.lightGray)
+    term.setTextColor(hasGps and colors.lightBlue or colors.lightGray)
     term.write(hasGps and "GPS" or "---")
     local nameTag = tostring(settings.username or ""):sub(1, math.max(1, w - 16))
     local pad = math.max(1, w - 15 - #nameTag)
     term.setTextColor(theme.interface.text)
     term.write(string.rep(" ", pad) .. nameTag .. " ")
 
-    -- Subtle user welcome line on row 2
-    writePad(2, " PebbleOS " .. config.version:sub(1, 3), theme.interface.muted, theme.interface.background)
+    -- Subtle OS line on row 2
+    writePad(2, " PebbleOS " .. config.version:sub(1, 5), theme.interface.muted, theme.interface.background)
 
-    -- Draw 3x2 visual icon grid for current page
+    -- Draw 3x2 visual pixel-art icon grid for current page
     local startIdx = (page - 1) * PER_PAGE + 1
     for slot = 0, PER_PAGE - 1 do
         local idx = startIdx + slot
@@ -153,26 +395,16 @@ local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, 
         local y = TILE_YS[row + 1]
         local isSel = (idx == selIdx)
 
-        -- Selection outline frame on selected icon
-        if isSel then
-            term.setBackgroundColor(theme.interface.accent)
-            term.setTextColor(theme.interface.accent)
-            term.setCursorPos(x - 1, y - 1)
-            term.write(string.rep(" ", TILE_W + 2))
-            for ty = 0, TILE_H - 1 do
-                term.setCursorPos(x - 1, y + ty)
-                term.write(" ")
-                term.setCursorPos(x + TILE_W, y + ty)
-                term.write(" ")
-            end
-        end
+        drawPixelTile(x, y, app.fg, app.bg, app.art)
 
-        local glyphs = { app.g1, app.g2, app.g3 }
-        for ty = 0, TILE_H - 1 do
-            term.setCursorPos(x, y + ty)
-            term.setBackgroundColor(app.bg)
-            term.setTextColor(app.fg)
-            term.write(glyphs[ty + 1] or string.rep(" ", TILE_W))
+        -- Subtle top-left / top-right corner notch when selected, plus clean label bar underneath
+        if isSel then
+            term.setBackgroundColor(theme.interface.background)
+            term.setTextColor(theme.interface.accent)
+            term.setCursorPos(x - 1, y + 1)
+            term.write(">")
+            term.setCursorPos(x + TILE_W, y + 1)
+            term.write("<")
         end
 
         -- App label right under icon tile
@@ -199,10 +431,9 @@ local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, 
     term.setBackgroundColor(theme.interface.panel)
     term.setCursorPos(1, 19)
     term.write(string.rep(" ", w))
-    term.setCursorPos(1, 20)
     local dock = {
         { label = " MSGS ", fg = colors.lime },
-        { label = " GPS  ", fg = colors.cyan },
+        { label = " GPS  ", fg = colors.lightBlue },
         { label = " SET  ", fg = colors.white },
         { label = " <PG> ", fg = theme.interface.accent },
     }
@@ -399,13 +630,13 @@ function PebbleOS.run()
                 end
             end,
             function()
-                -- Quiet background GPS locate loop while sitting on Home Screen.
+                -- Always-on background GPS tracker loop while on Home Screen.
                 while true do
-                    if settings.gpsShare ~= false and Transport.hasWireless() then
-                        pcall(GpsClient.locate, 1.0)
+                    if Transport.hasWireless() then
+                        pcall(GpsClient.pushBackgroundFix, settings, 1.0)
                         os.queueEvent("pebble_gps_refreshed")
                     end
-                    os.sleep(30)
+                    os.sleep(10)
                 end
             end
         )

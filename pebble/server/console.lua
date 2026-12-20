@@ -92,8 +92,12 @@ function Console.draw(target, state)
         for i = 1, #(state.lobbies or {}) do
             if y >= h - 4 then break end
             local l = state.lobbies[i]
-            local line = string.format("  %-9s %-7s %dp %dm  [%s]",
-                l.name:sub(1, 9), l.gameID:sub(1, 7), l.players or 0, l.activeMatches or 0, l.worker or "hub")
+            local names = (type(l.playerNames) == "table" and #l.playerNames > 0)
+                and table.concat(l.playerNames, ", ")
+                or "empty"
+            local wTag = (l.worker and l.worker ~= "hub") and ("[" .. tostring(l.worker) .. "] ") or ""
+            local line = string.format("  %-8s %dp %dm %s%s",
+                l.name:sub(1, 8), l.players or 0, l.activeMatches or 0, wTag, names)
             writeLine(target, y, line, fg, bg)
             y = y + 1
         end

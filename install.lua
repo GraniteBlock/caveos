@@ -114,7 +114,7 @@ local function pickRole()
     term.clear()
     term.setCursorPos(1, 1)
     term.setTextColor(colors.lime)
-    print("PebbleOS Installer v1.3.0")
+    print("PebbleOS Installer v1.3.3")
     term.setTextColor(colors.white)
     print("")
     print("Choose this computer's role:")
@@ -244,7 +244,7 @@ if role == "gps" then
     local gz = readCoord("Z")
     writeAtomic("/pebble_data/gps_host.tbl", textutils.serialize({ x = gx, y = gy, z = gz }))
 end
-writeAtomic("/pebble_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.3.0" }))
+writeAtomic("/pebble_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.3.3" }))
 
 term.setTextColor(colors.lime)
 print("")

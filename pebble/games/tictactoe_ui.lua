@@ -120,33 +120,79 @@ function TicTacToeUI.run(settings, theme)
         os.pullEvent("key"); return
     end
 
+    local function formatLobbyPlayers(names, maxW)
+        if type(names) ~= "table" or #names == 0 then
+            return "   (empty)"
+        end
+        local prefix = "   "
+        local text = ""
+        local shown = 0
+        for idx = 1, #names do
+            local part = tostring(names[idx])
+            local candidate = (text == "") and part or (text .. ", " .. part)
+            local rem = #names - idx
+            local suffix = (rem > 0) and (" +" .. tostring(rem)) or ""
+            if #prefix + #candidate + #suffix <= maxW then
+                text = candidate
+                shown = idx
+            else
+                if shown == 0 then
+                    text = part:sub(1, math.max(1, maxW - #prefix - #suffix))
+                    shown = 1
+                end
+                break
+            end
+        end
+        if shown < #names then
+            text = text .. " +" .. tostring(#names - shown)
+        end
+        return prefix .. text
+    end
+
     -- Let player pick any universal lobby (Lobby 1, 2, 3, ... or create a new one with [N]).
     local function pickLobby()
         local cursor = 1
+        local scroll = 0
         local hb = os.startTimer(config.network.heartbeatInterval)
         ClientNet.send(net, "lobby_list_request", {})
         while true do
             local lobbies = net.lobbies or {}
             if cursor > #lobbies then cursor = math.max(1, #lobbies) end
-            local _, h = term.getSize()
+            local w, h = term.getSize()
+            local maxVisible = math.max(1, math.floor((h - 6) / 2))
+            if cursor < scroll + 1 then scroll = cursor - 1 end
+            if cursor > scroll + maxVisible then scroll = cursor - maxVisible end
+            scroll = math.max(0, math.min(scroll, math.max(0, #lobbies - maxVisible)))
+            local visibleCount = math.min(#lobbies - scroll, maxVisible)
+
             term.setBackgroundColor(theme.interface.background); term.clear()
             writePad(1, " Tic-Tac-Toe - Lobbies", theme.interface.text, theme.interface.panel)
             writePad(2, " Choose a Lobby (" .. #lobbies .. ")", theme.interface.accent, theme.interface.background)
             if #lobbies == 0 then
                 writePad(4, " [N] Create Lobby", theme.interface.muted, theme.interface.background)
             else
-                for i = 1, math.min(#lobbies, h - 5) do
+                for k = 1, visibleCount do
+                    local i = scroll + k
                     local l = lobbies[i]
                     local sel = (i == cursor)
-                    local line = string.format("%s %-10s %dp %dm", sel and ">" or " ", tostring(l.name):sub(1, 10), l.players or 0, l.activeMatches or 0)
-                    writePad(3 + i, line, sel and theme.interface.text or theme.interface.muted, sel and theme.interface.panel or theme.interface.background)
+                    local rowY = 4 + (k - 1) * 2
+                    local rowBg = sel and theme.interface.panel or theme.interface.background
+                    local line = string.format("%s %-12s %2dp %2dm", sel and ">" or " ", tostring(l.name):sub(1, 12), l.players or 0, l.activeMatches or 0)
+                    writePad(rowY, line, sel and theme.interface.text or ((l.players or 0) > 0 and theme.interface.text or theme.interface.muted), rowBg)
+                    local pLine = formatLobbyPlayers(l.playerNames, w)
+                    local pFg = (type(l.playerNames) == "table" and #l.playerNames > 0) and theme.interface.accent or theme.interface.muted
+                    writePad(rowY + 1, pLine, pFg, rowBg)
                 end
+            end
+            if #lobbies > maxVisible then
+                writePad(h - 2, string.format(" Lobbies %d-%d of %d", scroll + 1, scroll + visibleCount, #lobbies), theme.interface.muted, theme.interface.background)
             end
             writePad(h - 1, " [N] New Lobby  [R] Refresh", theme.interface.muted, theme.interface.background)
             writePad(h, " Ent=Join   [Q] Back", theme.interface.text, theme.interface.panel)
             local ev, a, b, c = os.pullEvent()
             if ev == "timer" and a == hb then
                 ClientNet.send(net, "heartbeat", {})
+                ClientNet.send(net, "lobby_list_request", {})
                 hb = os.startTimer(config.network.heartbeatInterval)
             elseif ev == "rednet_message" then
                 ClientNet.handleIncoming(net, a, b)
@@ -158,8 +204,15 @@ function TicTacToeUI.run(settings, theme)
                 elseif a == keys.enter and lobbies[cursor] then return lobbies[cursor].id
                 elseif a == keys.q or a == keys.escape then return nil end
             elseif ev == "mouse_click" then
-                if c == h then return nil
-                elseif c >= 4 and c <= 3 + #lobbies then return lobbies[c - 3].id end
+                if c == h then
+                    if b <= 9 and lobbies[cursor] then return lobbies[cursor].id else return nil end
+                elseif c == h - 1 then
+                    if b <= 15 then ClientNet.send(net, "lobby_create_request", { gameID = "any" })
+                    else ClientNet.send(net, "lobby_list_request", {}) end
+                elseif visibleCount > 0 and c >= 4 and c < 4 + visibleCount * 2 then
+                    local clicked = scroll + math.floor((c - 4) / 2) + 1
+                    if lobbies[clicked] then return lobbies[clicked].id end
+                end
             end
         end
     end
@@ -169,6 +222,7 @@ function TicTacToeUI.run(settings, theme)
 
     ClientNet.send(net, "lobby_join_request", { lobbyID = targetLobby })
     local cursor = 1
+    local scroll = 0
     local hbTimer = os.startTimer(config.network.heartbeatInterval)
 
     while true do
@@ -181,82 +235,121 @@ function TicTacToeUI.run(settings, theme)
         if cursor > #rows then cursor = math.max(1, #rows) end
 
         local _, h = term.getSize()
+        local visRows = math.max(1, h - 6)
+        if cursor < scroll + 1 then scroll = cursor - 1 end
+        if cursor > scroll + visRows then scroll = cursor - visRows end
+        scroll = math.max(0, math.min(scroll, math.max(0, #rows - visRows)))
+
         term.setBackgroundColor(theme.interface.background); term.clear()
         writePad(1, " " .. tostring(snap.name or "Lobby"):sub(1, 12) .. " - TicTacToe", theme.interface.text, theme.interface.panel)
         writePad(2, " Online: " .. #(snap.players or {}), theme.interface.accent, theme.interface.background)
-        for i = 1, math.min(#rows, h - 6) do
+        for idx = 1, math.min(#rows - scroll, visRows) do
+            local i = scroll + idx
             local r = rows[i]
             local sel = (i == cursor)
             local lbl = (r.kind == "player")
                 and string.format("%s %-14s %s", sel and ">" or " ", r.data.username:sub(1, 14), r.data.username == net.username and "YOU" or tostring(r.data.status):sub(1, 5))
                 or string.format("%s [SP] %sv%s", sel and ">" or " ", tostring(r.data.white):sub(1, 6), tostring(r.data.black):sub(1, 6))
-            writePad(3 + i, lbl, sel and theme.interface.text or theme.interface.muted, sel and theme.interface.panel or theme.interface.background)
+            writePad(3 + idx, lbl, sel and theme.interface.text or theme.interface.muted, sel and theme.interface.panel or theme.interface.background)
         end
         if net.pendingChallenge then
             local chGame = tostring(net.pendingChallenge.gameID or "chess")
-            if chGame == "tictactoe" then
-                writePad(h - 3, " " .. tostring(net.pendingChallenge.challenger) .. " (TicTacToe)", theme.interface.warning, theme.interface.background)
-                writePad(h - 2, " [Y] Accept   [N] Decline", theme.interface.accent, theme.interface.panel)
-            else
-                writePad(h - 3, " " .. tostring(net.pendingChallenge.challenger) .. " (" .. chGame .. ")", theme.interface.warning, theme.interface.background)
-                writePad(h - 2, " Use " .. chGame .. " app  [N]Dec", theme.interface.accent, theme.interface.panel)
-            end
+            local gLabel = (chGame == "connect4" and "Connect 4")
+                or (chGame == "tictactoe" and "TicTacToe")
+                or "Chess"
+            writePad(h - 3, " " .. tostring(net.pendingChallenge.challenger) .. " (" .. gLabel .. ")", theme.interface.warning, theme.interface.background)
+            writePad(h - 2, " [Y] Accept   [N] Decline", theme.interface.accent, theme.interface.panel)
         elseif net.statusMessage ~= "" then
             writePad(h - 1, " " .. net.statusMessage, theme.interface.muted, theme.interface.background)
         end
         writePad(h, " Ent=Play   [Q] Leave", theme.interface.text, theme.interface.panel)
+
+        local function sendActionForRow(r)
+            if not r then return end
+            if r.kind == "player" then
+                if r.data.username == net.username then
+                    net.statusMessage = "Cannot challenge yourself"
+                elseif r.data.status == "AVAILABLE" then
+                    ClientNet.send(net, "challenge_request", { target = r.data.username, gameID = "tictactoe" })
+                    net.statusMessage = "Challenged " .. r.data.username
+                else
+                    net.statusMessage = r.data.username .. " is busy"
+                end
+            elseif r.kind == "match" then
+                ClientNet.send(net, "spectate_request", { matchID = r.data.id })
+                local wt = os.startTimer(3)
+                while true do
+                    local se, sa, sb = os.pullEvent()
+                    if se == "rednet_message" and ClientNet.handleIncoming(net, sa, sb) == "spectator_update" then
+                        playMatch(net, theme, true); break
+                    elseif se == "timer" and sa == wt then break end
+                end
+            end
+        end
 
         local ev, a, b, c = os.pullEvent()
         if ev == "timer" and a == hbTimer then
             ClientNet.send(net, "heartbeat", {})
             hbTimer = os.startTimer(config.network.heartbeatInterval)
         elseif ev == "rednet_message" then
-            if ClientNet.handleIncoming(net, a, b) == "match_start" then
-                if net.lastMatch and net.lastMatch.gameID == "tictactoe" then
+            if ClientNet.handleIncoming(net, a, b) == "match_start" and net.lastMatch then
+                local mGame = net.lastMatch.gameID
+                if mGame == "tictactoe" then
                     playMatch(net, theme, false)
-                    ClientNet.send(net, "lobby_join_request", { lobbyID = targetLobby })
+                elseif mGame == "connect4" then
+                    local okC4, C4 = pcall(require, "pebble.games.connect4_ui")
+                    if okC4 and C4 and C4.playMatch then C4.playMatch(net, theme, false) end
                 else
-                    net.statusMessage = "Open " .. tostring(net.lastMatch and net.lastMatch.gameID or "game") .. " app"
+                    local okS, ScreensMod = pcall(require, "pebble.chess.screens")
+                    if okS and ScreensMod and ScreensMod.runMatch then ScreensMod.runMatch(term, net, settings, theme, false) end
                 end
+                ClientNet.send(net, "lobby_join_request", { lobbyID = targetLobby })
             end
         elseif ev == "key" then
             if a == keys.up or a == keys.w then cursor = cursor > 1 and cursor - 1 or math.max(1, #rows)
             elseif a == keys.down or a == keys.s then cursor = cursor < #rows and cursor + 1 or 1
             elseif a == keys.y and net.pendingChallenge then
-                local chGame = tostring(net.pendingChallenge.gameID or "chess")
-                if chGame == "tictactoe" then
-                    ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = true })
-                else
-                    net.statusMessage = "Open " .. chGame .. " app to accept"
-                end
+                ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = true })
             elseif a == keys.n and net.pendingChallenge then
                 ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = false })
                 net.pendingChallenge = nil
             elseif a == keys.enter and rows[cursor] then
-                local r = rows[cursor]
-                if r.kind == "player" and r.data.username ~= net.username then
-                    ClientNet.send(net, "challenge_request", { target = r.data.username, gameID = "tictactoe" })
-                elseif r.kind == "match" then
-                    ClientNet.send(net, "spectate_request", { matchID = r.data.id })
-                    local wt = os.startTimer(3)
-                    while true do
-                        local se, sa, sb = os.pullEvent()
-                        if se == "rednet_message" and ClientNet.handleIncoming(net, sa, sb) == "spectator_update" then
-                            playMatch(net, theme, true); break
-                        elseif se == "timer" and sa == wt then break end
-                    end
-                end
+                sendActionForRow(rows[cursor])
             elseif a == keys.q or a == keys.escape then
                 ClientNet.send(net, "lobby_leave_request", { lobbyID = targetLobby })
                 ClientNet.disconnect(net)
                 return
             end
-        elseif ev == "mouse_click" and c == h then
-            ClientNet.send(net, "lobby_leave_request", { lobbyID = targetLobby })
-            ClientNet.disconnect(net)
-            return
+        elseif ev == "mouse_click" then
+            if c == h then
+                if b <= 10 and rows[cursor] then
+                    sendActionForRow(rows[cursor])
+                else
+                    ClientNet.send(net, "lobby_leave_request", { lobbyID = targetLobby })
+                    ClientNet.disconnect(net)
+                    return
+                end
+            elseif net.pendingChallenge and c == h - 2 then
+                if b >= 14 then
+                    ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = false })
+                    net.pendingChallenge = nil
+                else
+                    ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = true })
+                end
+            elseif c >= 4 and c <= 3 + math.min(#rows - scroll, visRows) then
+                local idx = scroll + (c - 3)
+                if rows[idx] then
+                    if cursor == idx then
+                        sendActionForRow(rows[idx])
+                    else
+                        cursor = idx
+                    end
+                end
+            end
         end
     end
 end
+
+TicTacToeUI.playMatch = playMatch
 
 return TicTacToeUI

@@ -22,6 +22,13 @@ function Hub.run()
     math.randomseed(Storage.nowEpoch() % 2147483647)
     local myID = os.getComputerID and os.getComputerID() or 0
 
+    if config.updater and config.updater.enabledOnBoot then
+        local uOk, Updater = pcall(require, "pebble.os.updater")
+        if uOk and Updater then
+            pcall(Updater.autoCheckAndUpdate, "hub", false)
+        end
+    end
+
     local wirelessOk, wirelessInfo = Transport.openWireless()
     local wiredOk, wiredInfo = Transport.openWired()
 
@@ -105,13 +112,13 @@ function Hub.run()
         Storage.log("INFO", msg)
     end
 
-    -- Restore configured lobbies as universal ("any") lobbies, then guarantee at least 3 default lobbies.
+    -- Restore configured lobby count as universal ("any") sequential lobbies ("Lobby 1", "Lobby 2", ...).
     local savedState = ServerPersistence.loadHubState()
     if savedState and type(savedState.lobbies) == "table" then
         for i = 1, #savedState.lobbies do
             local entry = savedState.lobbies[i]
             if entry and entry.id then
-                Lobby.create(lobbies, { id = entry.id, name = entry.name, gameID = "any" })
+                Lobby.create(lobbies, { gameID = "any" })
             end
         end
     end
@@ -203,7 +210,7 @@ function Hub.run()
     local function buildGpsList()
         local out = {}
         for lower, loc in pairs(locations) do
-            if type(loc) == "table" and loc.sharing ~= false and type(loc.x) == "number" and type(loc.y) == "number" and type(loc.z) == "number" then
+            if type(loc) == "table" and type(loc.x) == "number" and type(loc.y) == "number" and type(loc.z) == "number" then
                 local s = Sessions.findByUsername(sessions, loc.username or lower)
                 out[#out + 1] = {
                     username = loc.username or lower,
@@ -355,6 +362,21 @@ function Hub.run()
         Transport.send(senderID, env)
     end
 
+    local function broadcastLobbyList()
+        local env = Protocol.makeEnvelope("lobby_list", {
+            serverName = config.network.serverDisplayName,
+            online = Sessions.countOnline(sessions),
+            games = Registry.list(),
+            lobbies = Lobby.listSummaries(lobbies, Registry, sessions, Sessions),
+            workers = Cluster.countWorkers(cluster),
+        }, { success = true })
+        for _, s in pairs(sessions.byId) do
+            if s.connected and not s.lobbyID and not s.activeMatchID then
+                Transport.send(s.computerID, env)
+            end
+        end
+    end
+
     local function findMatchInLobbies(matchID)
         for i = 1, #lobbies.order do
             local lobby = lobbies.byId[lobbies.order[i]]
@@ -498,6 +520,61 @@ function Hub.run()
 
         if mtype == "lobby_list_request" then
             sendLobbyList(senderID, msg.requestID)
+            return
+        end
+
+        if mtype == "gps_update" then
+            local authSession = msg.sessionID and Sessions.authenticate(sessions, senderID, msg.sessionID) or nil
+            local targetUsername = authSession and authSession.username or payload.username
+            if not authSession then
+                local validU = Storage.isValidUsername(targetUsername)
+                local tok = payload.authToken
+                if not validU or type(tok) ~= "string" or #tok < 16 then return end
+                local lowerCheck = targetUsername:lower()
+                local acct = accounts[lowerCheck]
+                local nowReg = Storage.nowEpoch()
+                if not acct then
+                    local hash, salt = Auth.hashForServer(tok)
+                    accounts[lowerCheck] = {
+                        username = targetUsername,
+                        salt = salt,
+                        hash = hash,
+                        createdAt = nowReg,
+                        updatedAt = nowReg,
+                    }
+                    Storage.saveTable(config.paths.serverAccounts, accounts)
+                    pushLog("Registered account: " .. targetUsername)
+                elseif not Auth.verifyServer(tok, acct.salt, acct.hash) then
+                    return
+                end
+            else
+                Sessions.touch(authSession)
+            end
+
+            local x = tonumber(payload.x)
+            local y = tonumber(payload.y)
+            local z = tonumber(payload.z)
+            if not x or not y or not z then return end
+            if math.abs(x) > 30000000 or math.abs(y) > 30000000 or math.abs(z) > 30000000 then return end
+            x = math.floor(x * 10 + 0.5) / 10
+            y = math.floor(y * 10 + 0.5) / 10
+            z = math.floor(z * 10 + 0.5) / 10
+            local lower = targetUsername:lower()
+            local now = Storage.nowEpoch()
+            local prev = locations[lower]
+            locations[lower] = {
+                username = targetUsername,
+                x = x,
+                y = y,
+                z = z,
+                sharing = true,
+                updatedAt = now,
+            }
+            local moved = (not prev) or (not prev.x) or (math.abs(prev.x - x) + math.abs(prev.y - y) + math.abs(prev.z - z) >= 3)
+            if moved or not lastGpsSaveAt[lower] or (now - lastGpsSaveAt[lower]) >= 15000 then
+                lastGpsSaveAt[lower] = now
+                Storage.saveTable(config.paths.serverLocations, locations)
+            end
             return
         end
 
@@ -917,43 +994,7 @@ function Hub.run()
             return
         end
 
-        if mtype == "gps_update" then
-            local lower = session.username:lower()
-            local now = Storage.nowEpoch()
-            if payload.sharing == false then
-                locations[lower] = {
-                    username = session.username,
-                    sharing = false,
-                    updatedAt = now,
-                }
-                Storage.saveTable(config.paths.serverLocations, locations)
-                return
-            end
-            local x = tonumber(payload.x)
-            local y = tonumber(payload.y)
-            local z = tonumber(payload.z)
-            if not x or not y or not z then return end
-            if math.abs(x) > 30000000 or math.abs(y) > 30000000 or math.abs(z) > 30000000 then return end
-            -- Round to 1 decimal place
-            x = math.floor(x * 10 + 0.5) / 10
-            y = math.floor(y * 10 + 0.5) / 10
-            z = math.floor(z * 10 + 0.5) / 10
-            local prev = locations[lower]
-            locations[lower] = {
-                username = session.username,
-                x = x,
-                y = y,
-                z = z,
-                sharing = true,
-                updatedAt = now,
-            }
-            local moved = (not prev) or (not prev.x) or (math.abs(prev.x - x) + math.abs(prev.y - y) + math.abs(prev.z - z) >= 3)
-            if moved or not lastGpsSaveAt[lower] or (now - lastGpsSaveAt[lower]) >= 15000 then
-                lastGpsSaveAt[lower] = now
-                Storage.saveTable(config.paths.serverLocations, locations)
-            end
-            return
-        end
+        -- (gps_update is handled above for both session & authenticated background tracking)
 
         if mtype == "gps_list_request" then
             sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("gps_list", {
@@ -1009,10 +1050,7 @@ function Hub.run()
                 sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "unknown_game", "Game not installed on server"))
                 return
             end
-            local newLobby, lErr = Lobby.create(lobbies, {
-                gameID = "any",
-                name = type(payload.name) == "string" and payload.name:sub(1, 16) or nil,
-            })
+            local newLobby, lErr = Lobby.create(lobbies, { gameID = "any" })
             if not newLobby then
                 sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "lobby_error", lErr))
                 return
@@ -1021,6 +1059,7 @@ function Hub.run()
             ServerPersistence.saveHubState(lobbies)
             pushLog("Created " .. newLobby.name .. " (" .. gameID .. ")")
             sendLobbyList(senderID, msg.requestID)
+            broadcastLobbyList()
             return
         end
 
@@ -1038,6 +1077,7 @@ function Hub.run()
                 success = true,
             }))
             broadcastLobby(lobbyOrErr)
+            broadcastLobbyList()
             return
         end
 
@@ -1066,6 +1106,7 @@ function Hub.run()
                 session.status = "AVAILABLE"
             end
             sendLobbyList(senderID, msg.requestID)
+            broadcastLobbyList()
             return
         end
 
@@ -1095,7 +1136,10 @@ function Hub.run()
             local prevLobby = session.lobbyID and Lobby.get(lobbies, session.lobbyID) or nil
             if prevLobby then Lobby.leave(lobbies, prevLobby.id, session) end
             Sessions.markDisconnected(session, Storage.nowEpoch())
-            if prevLobby then broadcastLobby(prevLobby) end
+            if prevLobby then
+                broadcastLobby(prevLobby)
+                broadcastLobbyList()
+            end
             pushLog("Left: " .. session.username)
             return
         end
@@ -1115,7 +1159,7 @@ function Hub.run()
                 sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "wrong_lobby", "Player is in another lobby"))
                 return
             end
-            local requestedGame = payload.gameID or ((lobby.gameID ~= "any") and lobby.gameID or "chess")
+            local requestedGame = payload.gameID or msg.gameID or ((lobby.gameID ~= "any") and lobby.gameID or "chess")
             if not Registry.get(requestedGame) then
                 sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "unknown_game", "Game not installed on server"))
                 return
@@ -1440,6 +1484,7 @@ function Hub.run()
                 if nl then
                     Cluster.assignLobby(cluster, nl)
                     ServerPersistence.saveHubState(lobbies)
+                    broadcastLobbyList()
                     pushLog("Added " .. nl.name)
                 else
                     pushLog(tostring(lErr))

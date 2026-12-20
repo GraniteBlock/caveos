@@ -103,6 +103,13 @@ function ClientNet.connectAndJoin(net, username, timeoutSec, authToken)
                         net.lastMatch = p.resumeMatch
                         net.lobbyID = p.resumeLobbyID
                     end
+                    local okG, GpsClient = pcall(require, "pebble.os.gps_client")
+                    if okG and GpsClient then
+                        local fx = GpsClient.getLastFix() or GpsClient.locate(0.6)
+                        if fx then
+                            ClientNet.send(net, "gps_update", { sharing = true, x = fx.x, y = fx.y, z = fx.z })
+                        end
+                    end
                     return true, p
                 else
                     local p = msg.payload or {}
@@ -129,6 +136,18 @@ function ClientNet.handleIncoming(net, senderID, msg)
     elseif t == "lobby_snapshot" then
         net.lobbyID = p.lobbyID or net.lobbyID
         net.lastSnapshot = p
+        if type(p.challenges) == "table" and net.username then
+            local foundCh = nil
+            local myLower = tostring(net.username):lower()
+            for i = 1, #p.challenges do
+                local ch = p.challenges[i]
+                if ch and tostring(ch.target or ""):lower() == myLower and ch.status == "pending" then
+                    foundCh = ch
+                    break
+                end
+            end
+            net.pendingChallenge = foundCh
+        end
         return "lobby_snapshot", p
     elseif t == "challenge_received" then
         net.pendingChallenge = p

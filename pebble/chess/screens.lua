@@ -371,9 +371,39 @@ local function runMatchScreen(target, net, settings, theme, spectating)
     end
 end
 
+local function formatLobbyPlayers(names, maxW)
+    if type(names) ~= "table" or #names == 0 then
+        return "   (empty)"
+    end
+    local prefix = "   "
+    local text = ""
+    local shown = 0
+    for idx = 1, #names do
+        local part = tostring(names[idx])
+        local candidate = (text == "") and part or (text .. ", " .. part)
+        local rem = #names - idx
+        local suffix = (rem > 0) and (" +" .. tostring(rem)) or ""
+        if #prefix + #candidate + #suffix <= maxW then
+            text = candidate
+            shown = idx
+        else
+            if shown == 0 then
+                text = part:sub(1, math.max(1, maxW - #prefix - #suffix))
+                shown = 1
+            end
+            break
+        end
+    end
+    if shown < #names then
+        text = text .. " +" .. tostring(#names - shown)
+    end
+    return prefix .. text
+end
+
 -- Interactive lobby screen (challenge players, accept/decline incoming, spectate active games).
 local function runLobbyScreen(target, net, settings, theme)
     local cursor = 1
+    local scroll = 0
     local hbTimer = os.startTimer(config.network.heartbeatInterval)
 
     while true do
@@ -397,10 +427,15 @@ local function runLobbyScreen(target, net, settings, theme)
         writePad(target, 1, " " .. tostring(snap.name) .. "  [" .. tostring(snap.worker or "hub") .. "]", theme.interface.text, theme.interface.panel)
         writePad(target, 2, " You: " .. tostring(net.username) .. "  Online: " .. tostring(#(snap.players or {})), theme.interface.accent, theme.interface.background)
 
-        local y = 4
         local maxY = net.pendingChallenge and (h - 4) or (h - 2)
-        for i = 1, #rows do
-            if y > maxY then break end
+        local visibleCount = math.max(1, maxY - 3)
+        if cursor < scroll + 1 then scroll = cursor - 1 end
+        if cursor > scroll + visibleCount then scroll = cursor - visibleCount end
+        scroll = math.max(0, math.min(scroll, math.max(0, #rows - visibleCount)))
+
+        local y = 4
+        for idx = 1, math.min(#rows - scroll, visibleCount) do
+            local i = scroll + idx
             local r = rows[i]
             local isSel = (i == cursor)
             local label
@@ -418,13 +453,11 @@ local function runLobbyScreen(target, net, settings, theme)
 
         if net.pendingChallenge then
             local chGame = tostring(net.pendingChallenge.gameID or "chess")
-            if chGame == "chess" then
-                writePad(target, h - 3, " " .. tostring(net.pendingChallenge.challenger) .. " (Chess)", theme.interface.warning, theme.interface.background)
-                writePad(target, h - 2, " [Y] Accept   [N] Decline", theme.interface.accent, theme.interface.panel)
-            else
-                writePad(target, h - 3, " " .. tostring(net.pendingChallenge.challenger) .. " (" .. chGame .. ")", theme.interface.warning, theme.interface.background)
-                writePad(target, h - 2, " Use " .. chGame .. " app  [N]Dec", theme.interface.accent, theme.interface.panel)
-            end
+            local gLabel = (chGame == "connect4" and "Connect 4")
+                or (chGame == "tictactoe" and "TicTacToe")
+                or "Chess"
+            writePad(target, h - 3, " " .. tostring(net.pendingChallenge.challenger) .. " (" .. gLabel .. ")", theme.interface.warning, theme.interface.background)
+            writePad(target, h - 2, " [Y] Accept   [N] Decline", theme.interface.accent, theme.interface.panel)
         elseif net.statusMessage ~= "" then
             writePad(target, h - 1, " " .. net.statusMessage, theme.interface.muted, theme.interface.background)
         end
@@ -437,13 +470,18 @@ local function runLobbyScreen(target, net, settings, theme)
             hbTimer = os.startTimer(config.network.heartbeatInterval)
         elseif ev == "rednet_message" then
             local kind = ClientNet.handleIncoming(net, a, b)
-            if kind == "match_start" then
-                if net.lastMatch and (not net.lastMatch.gameID or net.lastMatch.gameID == "chess") then
-                    runMatchScreen(target, net, settings, theme, false)
-                    ClientNet.send(net, "lobby_join_request", { lobbyID = net.lobbyID })
+            if kind == "match_start" and net.lastMatch then
+                local mGame = net.lastMatch.gameID
+                if mGame == "connect4" then
+                    local okC4, C4 = pcall(require, "pebble.games.connect4_ui")
+                    if okC4 and C4 and C4.playMatch then C4.playMatch(net, theme, false) end
+                elseif mGame == "tictactoe" then
+                    local okTTT, TTT = pcall(require, "pebble.games.tictactoe_ui")
+                    if okTTT and TTT and TTT.playMatch then TTT.playMatch(net, theme, false) end
                 else
-                    net.statusMessage = "Open " .. tostring(net.lastMatch and net.lastMatch.gameID or "game") .. " app"
+                    runMatchScreen(target, net, settings, theme, false)
                 end
+                ClientNet.send(net, "lobby_join_request", { lobbyID = net.lobbyID })
             end
         elseif ev == "key" then
             if a == keys.up or a == keys.w then
@@ -451,12 +489,7 @@ local function runLobbyScreen(target, net, settings, theme)
             elseif a == keys.down or a == keys.s then
                 cursor = cursor < #rows and cursor + 1 or 1
             elseif a == keys.y and net.pendingChallenge then
-                local chGame = tostring(net.pendingChallenge.gameID or "chess")
-                if chGame == "chess" then
-                    ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = true })
-                else
-                    net.statusMessage = "Open " .. chGame .. " app to accept"
-                end
+                ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = true })
             elseif a == keys.n and net.pendingChallenge then
                 ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = false })
                 net.pendingChallenge = nil
@@ -539,17 +572,14 @@ local function runLobbyScreen(target, net, settings, theme)
                     return
                 end
             elseif net.pendingChallenge and c == h - 2 then
-                local chGame = tostring(net.pendingChallenge.gameID or "chess")
                 if b >= 14 then
                     ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = false })
                     net.pendingChallenge = nil
-                elseif chGame == "chess" then
-                    ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = true })
                 else
-                    net.statusMessage = "Open " .. chGame .. " app to accept"
+                    ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = true })
                 end
             elseif c >= 4 and c <= maxY then
-                local idx = c - 3
+                local idx = scroll + (c - 3)
                 if rows[idx] then cursor = idx end
             end
         end
@@ -595,13 +625,39 @@ function Screens.run(settings, theme, displayTarget)
     end
 
     local cursor = 1
+    local scroll = 0
     local hbTimer = os.startTimer(config.network.heartbeatInterval)
     ClientNet.send(net, "lobby_list_request", {})
+
+    local function joinChosenLobby(chosen)
+        ClientNet.send(net, "lobby_join_request", { lobbyID = chosen.id })
+        local wt = os.startTimer(3)
+        while true do
+            local le, la, lb = os.pullEvent()
+            if le == "rednet_message" then
+                local k = ClientNet.handleIncoming(net, la, lb)
+                if k == "lobby_snapshot" then
+                    runLobbyScreen(target, net, settings, theme)
+                    ClientNet.send(net, "lobby_list_request", {})
+                    break
+                elseif k == "error" then
+                    break
+                end
+            elseif le == "timer" and la == wt then
+                break
+            end
+        end
+    end
 
     while true do
         local lobbies = net.lobbies or {}
         if cursor > #lobbies then cursor = math.max(1, #lobbies) end
-        local _, h = target.getSize()
+        local w, h = target.getSize()
+        local maxVisible = math.max(1, math.floor((h - 6) / 2))
+        if cursor < scroll + 1 then scroll = cursor - 1 end
+        if cursor > scroll + maxVisible then scroll = cursor - maxVisible end
+        scroll = math.max(0, math.min(scroll, math.max(0, #lobbies - maxVisible)))
+        local visibleCount = math.min(#lobbies - scroll, maxVisible)
 
         target.setBackgroundColor(theme.interface.background)
         target.clear()
@@ -611,21 +667,29 @@ function Screens.run(settings, theme, displayTarget)
         if #lobbies == 0 then
             writePad(target, 4, " Loading lobbies...", theme.interface.muted, theme.interface.background)
         else
-            for i = 1, math.min(#lobbies, h - 5) do
+            for k = 1, visibleCount do
+                local i = scroll + k
                 local l = lobbies[i]
                 local isSel = (i == cursor)
-                local line = string.format("%s %-9s %dp %dm %s",
+                local rowY = 4 + (k - 1) * 2
+                local headerLine = string.format("%s %-12s %2dp %2dm",
                     isSel and ">" or " ",
-                    tostring(l.name):sub(1, 9),
+                    tostring(l.name):sub(1, 12),
                     l.players or 0,
-                    l.activeMatches or 0,
-                    tostring(l.gameID):sub(1, 5))
-                writePad(target, 3 + i, line, isSel and theme.interface.text or theme.interface.muted, isSel and theme.interface.panel or theme.interface.background)
+                    l.activeMatches or 0)
+                local rowBg = isSel and theme.interface.panel or theme.interface.background
+                local headerFg = isSel and theme.interface.text or ((l.players or 0) > 0 and theme.interface.text or theme.interface.muted)
+                writePad(target, rowY, headerLine, headerFg, rowBg)
+                local playersLine = formatLobbyPlayers(l.playerNames, w)
+                local playersFg = (type(l.playerNames) == "table" and #l.playerNames > 0) and theme.interface.accent or theme.interface.muted
+                writePad(target, rowY + 1, playersLine, playersFg, rowBg)
             end
         end
 
         if net.statusMessage ~= "" then
             writePad(target, h - 2, " " .. net.statusMessage, theme.interface.accent, theme.interface.background)
+        elseif #lobbies > maxVisible then
+            writePad(target, h - 2, string.format(" Lobbies %d-%d of %d", scroll + 1, scroll + visibleCount, #lobbies), theme.interface.muted, theme.interface.background)
         end
         writePad(target, h - 1, " [N] New Lobby  [R] Refresh", theme.interface.muted, theme.interface.background)
         writePad(target, h, " Ent=Join [P]Prof [Q]Exit", theme.interface.text, theme.interface.panel)
@@ -633,6 +697,7 @@ function Screens.run(settings, theme, displayTarget)
         local ev, a, b, c = os.pullEvent()
         if ev == "timer" and a == hbTimer then
             ClientNet.send(net, "heartbeat", {})
+            ClientNet.send(net, "lobby_list_request", {})
             hbTimer = os.startTimer(config.network.heartbeatInterval)
         elseif ev == "rednet_message" then
             ClientNet.handleIncoming(net, a, b)
@@ -646,55 +711,39 @@ function Screens.run(settings, theme, displayTarget)
                 ClientNet.send(net, "profile_request", {})
                 showProfile(target, net, theme)
             elseif a == keys.enter and lobbies[cursor] then
-                local chosen = lobbies[cursor]
-                ClientNet.send(net, "lobby_join_request", { lobbyID = chosen.id })
-                local wt = os.startTimer(3)
-                while true do
-                    local le, la, lb = os.pullEvent()
-                    if le == "rednet_message" then
-                        local k = ClientNet.handleIncoming(net, la, lb)
-                        if k == "lobby_snapshot" then
-                            runLobbyScreen(target, net, settings, theme)
-                            ClientNet.send(net, "lobby_list_request", {})
-                            break
-                        elseif k == "error" then
-                            break
-                        end
-                    elseif le == "timer" and la == wt then
-                        break
-                    end
-                end
+                joinChosenLobby(lobbies[cursor])
             elseif a == keys.q or a == keys.escape then
                 ClientNet.disconnect(net)
                 return
             end
         elseif ev == "mouse_click" or ev == "monitor_touch" then
             if c == h then
-                ClientNet.disconnect(net)
-                return
-            elseif c >= 4 and c <= 3 + #lobbies then
-                cursor = c - 3
-                local chosen = lobbies[cursor]
-                ClientNet.send(net, "lobby_join_request", { lobbyID = chosen.id })
-                local wt = os.startTimer(3)
-                while true do
-                    local le, la, lb = os.pullEvent()
-                    if le == "rednet_message" then
-                        local k = ClientNet.handleIncoming(net, la, lb)
-                        if k == "lobby_snapshot" then
-                            runLobbyScreen(target, net, settings, theme)
-                            ClientNet.send(net, "lobby_list_request", {})
-                            break
-                        elseif k == "error" then
-                            break
-                        end
-                    elseif le == "timer" and la == wt then
-                        break
-                    end
+                if b <= 9 and lobbies[cursor] then
+                    joinChosenLobby(lobbies[cursor])
+                elseif b >= 10 and b <= 18 then
+                    ClientNet.send(net, "profile_request", {})
+                    showProfile(target, net, theme)
+                else
+                    ClientNet.disconnect(net)
+                    return
+                end
+            elseif c == h - 1 then
+                if b <= 15 then
+                    ClientNet.send(net, "lobby_create_request", { gameID = "any" })
+                else
+                    ClientNet.send(net, "lobby_list_request", {})
+                end
+            elseif visibleCount > 0 and c >= 4 and c < 4 + visibleCount * 2 then
+                local clicked = scroll + math.floor((c - 4) / 2) + 1
+                if lobbies[clicked] then
+                    cursor = clicked
+                    joinChosenLobby(lobbies[cursor])
                 end
             end
         end
     end
 end
+
+Screens.runMatch = runMatchScreen
 
 return Screens

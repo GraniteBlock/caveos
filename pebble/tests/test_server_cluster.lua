@@ -26,6 +26,10 @@ function ServerTests.run(assertFn)
     Lobby.ensureDefaultLobbies(lm, Registry)
     assertFn(#lm.order >= 3, "At least 3 default concurrent lobbies created")
     assertFn(Lobby.get(lm, "lobby_1").gameID == "any", "Default lobbies are universal (any game)")
+    assertFn(Lobby.get(lm, "lobby_1").name == "Lobby 1", "First lobby is named Lobby 1")
+    assertFn(Lobby.get(lm, "lobby_2").name == "Lobby 2", "Second lobby is named Lobby 2")
+    local customAttempt = Lobby.create(lm, { id = "Chess", name = "Chess", gameID = "any" })
+    assertFn(customAttempt ~= nil and customAttempt.name == "Lobby 4", "Additional lobbies normalize to Lobby 4")
 
     -- Sessions + case-insensitive uniqueness + bounded dedup
     local ss = Sessions.new()
@@ -66,9 +70,13 @@ function ServerTests.run(assertFn)
     local failed = Cluster.sweep(cluster, lm, 1000 + 20000)
     assertFn(#failed == 1 and l1.workerID == nil, "Dead wired worker fails over lobby back to Hub")
 
-    -- Leave lobby cleanup
+    -- Lobby summary includes all joined players + leave cleanup
+    Lobby.join(lm, "lobby_1", s1)
     Lobby.join(lm, "lobby_1", s2)
     assertFn(s2.lobbyID == "lobby_1", "Player joins lobby_1")
+    local summaries = Lobby.listSummaries(lm, Registry, ss, Sessions)
+    assertFn(summaries[1].players == 2 and summaries[1].playerNames[1] == "Alice" and summaries[1].playerNames[2] == "Bob", "Lobby summary includes sorted playerNames")
+    Lobby.leave(lm, "lobby_1", s1)
     Lobby.leave(lm, "lobby_1", s2)
     assertFn(s2.lobbyID == nil, "Leaving lobby clears session lobbyID")
 
@@ -103,6 +111,8 @@ function ServerTests.run(assertFn)
     -- Universal lobby challenge supports multiple games in lobby_1
     local c4Ch = Challenges.create(cs, "lobby_1", "connect4", s1, s2)
     assertFn(c4Ch ~= nil and c4Ch.gameID == "connect4", "Universal lobby accepts connect4 challenge")
+    local snapCh = Challenges.listForLobby(cs, "lobby_1")
+    assertFn(#snapCh == 1 and snapCh[1].gameID == "connect4", "Lobby challenge snapshot preserves connect4 gameID")
     Challenges.respond(cs, c4Ch.id, s2.sessionID, false, ss, Sessions)
 
     -- Updater checksum sanity

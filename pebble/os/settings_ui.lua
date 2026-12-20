@@ -105,7 +105,7 @@ function SettingsUI.run(settings, theme)
             { id = "pal", label = "Palette: " .. (settings.paletteRemapping and "Theme" or "Default") },
             { id = "theme", label = "Theme: " .. settings.themeName },
             { id = "autoup", label = "Auto-Upd: " .. (settings.autoUpdate ~= false and "On" or "Off") },
-            { id = "gps", label = "GPS Share: " .. (settings.gpsShare ~= false and "On" or "Off") },
+            { id = "gps", label = "GPS: Always On" },
             { id = "chkupd", label = "Check Updates" },
             { id = "back", label = "Back" },
         }
@@ -236,9 +236,9 @@ function SettingsUI.run(settings, theme)
             Settings.save(settings)
             status = "Auto-update: " .. (settings.autoUpdate and "On" or "Off")
         elseif pick == "gps" then
-            settings.gpsShare = not (settings.gpsShare ~= false)
+            settings.gpsShare = true
             Settings.save(settings)
-            status = "GPS Share: " .. (settings.gpsShare and "On" or "Off")
+            status = "GPS is always tracked"
         elseif pick == "chkupd" then
             local okU, Updater = pcall(require, "pebble.os.updater")
             if okU and Updater then

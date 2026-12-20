@@ -139,14 +139,14 @@ function GpsApp.run(settings, theme)
         term.write("+")
 
         if myFix then
-            writePad(17, string.format(" %d,%d,%d Sh:%s",
-                math.floor(myFix.x + 0.5), math.floor(myFix.y + 0.5), math.floor(myFix.z + 0.5),
-                settings.gpsShare ~= false and "ON" or "OFF"), theme.interface.accent, theme.interface.background)
+            writePad(17, string.format(" %d,%d,%d (Always On)",
+                math.floor(myFix.x + 0.5), math.floor(myFix.y + 0.5), math.floor(myFix.z + 0.5)),
+                theme.interface.accent, theme.interface.background)
         else
             writePad(17, " No 4 GPS towers found", theme.interface.warning, theme.interface.background)
         end
         writePad(18, " " .. (status ~= "" and status or closestText), theme.interface.muted, theme.interface.background)
-        writePad(19, " [+/-]Zm  [R]Ref  [S]Shr", theme.interface.text, theme.interface.background)
+        writePad(19, " [+/-]Zm       [R] Refresh", theme.interface.text, theme.interface.background)
         writePad(20, " [M]List        [Q]Home", theme.interface.text, theme.interface.panel)
     end
 
@@ -157,7 +157,7 @@ function GpsApp.run(settings, theme)
             scroll = math.max(0, #players - maxItems)
         end
         if #players == 0 then
-            writePad(4, " No players sharing GPS.", theme.interface.muted, theme.interface.background)
+            writePad(4, " No GPS fixes yet.", theme.interface.muted, theme.interface.background)
             writePad(6, " Build 4 GPS host towers", theme.interface.muted, theme.interface.background)
             writePad(7, " (install.lua -> Role 4)", theme.interface.muted, theme.interface.background)
         else
@@ -177,7 +177,7 @@ function GpsApp.run(settings, theme)
                 writePad(y + 1, line2, theme.interface.text, theme.interface.background)
             end
         end
-        writePad(19, " [R]Ref  [S]Shr:" .. (settings.gpsShare ~= false and "ON " or "OFF"), theme.interface.text, theme.interface.background)
+        writePad(19, " [R] Refresh  GPS: ON", theme.interface.text, theme.interface.background)
         writePad(20, " [M]Radar       [Q]Home", theme.interface.text, theme.interface.panel)
     end
 
@@ -186,19 +186,6 @@ function GpsApp.run(settings, theme)
         myFix = GpsClient.sendToNet(net, settings, ClientNet, true)
         ClientNet.send(net, "gps_list_request", {})
         status = myFix and "GPS updated" or "No 4 GPS towers"
-    end
-
-    local function toggleShare()
-        settings.gpsShare = not (settings.gpsShare ~= false)
-        Settings.save(settings)
-        if settings.gpsShare then
-            myFix = GpsClient.sendToNet(net, settings, ClientNet, true)
-            status = "GPS sharing ON"
-        else
-            ClientNet.send(net, "gps_update", { sharing = false })
-            status = "GPS sharing OFF"
-        end
-        ClientNet.send(net, "gps_list_request", {})
     end
 
     while true do
@@ -216,12 +203,10 @@ function GpsApp.run(settings, theme)
             ClientNet.send(net, "heartbeat", {})
             hbTimer = os.startTimer(config.network.heartbeatInterval)
         elseif ev == "timer" and a == refreshTimer then
-            if settings.gpsShare ~= false then
-                local fx = GpsClient.locate(0.8)
-                if fx then
-                    myFix = fx
-                    ClientNet.send(net, "gps_update", { sharing = true, x = fx.x, y = fx.y, z = fx.z })
-                end
+            local fx = GpsClient.locate(0.8)
+            if fx then
+                myFix = fx
+                ClientNet.send(net, "gps_update", { sharing = true, x = fx.x, y = fx.y, z = fx.z })
             end
             ClientNet.send(net, "gps_list_request", {})
             refreshTimer = os.startTimer(10)
@@ -234,7 +219,6 @@ function GpsApp.run(settings, theme)
         elseif ev == "key" then
             if a == keys.m then view = (view == "radar") and "list" or "radar"
             elseif a == keys.r then doRefresh()
-            elseif a == keys.s then toggleShare()
             elseif a == keys.equals or a == keys.numPadAdd then zoomIdx = math.max(1, zoomIdx - 1)
             elseif a == keys.minus or a == keys.numPadSubtract then zoomIdx = math.min(#ZOOMS, zoomIdx + 1)
             elseif a == keys.up or a == keys.w then scroll = math.max(0, scroll - 1)
@@ -249,13 +233,11 @@ function GpsApp.run(settings, theme)
                 else ClientNet.disconnect(net); return end
             elseif c == 19 then
                 if view == "radar" then
-                    if b <= 4 then zoomIdx = math.max(1, zoomIdx - 1)
-                    elseif b <= 9 then zoomIdx = math.min(#ZOOMS, zoomIdx + 1)
-                    elseif b <= 16 then doRefresh()
-                    else toggleShare() end
+                    if b <= 5 then zoomIdx = math.max(1, zoomIdx - 1)
+                    elseif b <= 12 then zoomIdx = math.min(#ZOOMS, zoomIdx + 1)
+                    else doRefresh() end
                 else
-                    if b <= 9 then doRefresh()
-                    else toggleShare() end
+                    doRefresh()
                 end
             end
         end

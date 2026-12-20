@@ -22,10 +22,10 @@ function Lobby.create(manager, opts)
     end
     local num = manager.nextNumber
     manager.nextNumber = manager.nextNumber + 1
-    local id = opts.id or ("lobby_" .. tostring(num))
+    local id = "lobby_" .. tostring(num)
     local lobby = {
         id = id,
-        name = opts.name or ("Lobby " .. tostring(num)),
+        name = "Lobby " .. tostring(num),
         gameID = opts.gameID or config.server.defaultGameId,
         members = {},     -- sessionID -> true
         matches = {},     -- matchID -> match object (or proxy when on worker)
@@ -99,17 +99,21 @@ function Lobby.listSummaries(manager, registry, sessionsStore, Sessions)
                     for _ in pairs(m.spectators) do spectators = spectators + 1 end
                 end
             end
-            local onlineCount = 0
+            local playerNames = {}
             for sid in pairs(lobby.members) do
                 local s = Sessions.get(sessionsStore, sid)
-                if s and s.connected then onlineCount = onlineCount + 1 end
+                if s and s.connected then
+                    playerNames[#playerNames + 1] = s.username
+                end
             end
+            table.sort(playerNames, function(a, b) return a:lower() < b:lower() end)
             out[#out + 1] = {
                 id = lobby.id,
                 name = lobby.name,
                 gameID = lobby.gameID,
                 gameName = (lobby.gameID == "any") and "Any Game" or (plugin and plugin.name or lobby.gameID),
-                players = onlineCount,
+                players = #playerNames,
+                playerNames = playerNames,
                 activeMatches = activeMatches,
                 spectators = spectators,
                 worker = lobby.workerID and ("worker#" .. tostring(lobby.workerID)) or "hub",

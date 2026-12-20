@@ -37,6 +37,7 @@ function Settings.load()
     if d.pieceStyle ~= "letters" and d.pieceStyle ~= "unicode" then
         d.pieceStyle = "letters"
     end
+    d.gpsShare = true
     return d
 end
 
