@@ -390,8 +390,8 @@ local function runLobbyScreen(target, net, settings, theme)
         local _, h = target.getSize()
         target.setBackgroundColor(theme.interface.background)
         target.clear()
-        writePad(1, " " .. tostring(snap.name) .. "  [" .. tostring(snap.worker or "hub") .. "]", theme.interface.text, theme.interface.panel)
-        writePad(2, " You: " .. tostring(net.username) .. "  Online: " .. tostring(#(snap.players or {})), theme.interface.accent, theme.interface.background)
+        writePad(target, 1, " " .. tostring(snap.name) .. "  [" .. tostring(snap.worker or "hub") .. "]", theme.interface.text, theme.interface.panel)
+        writePad(target, 2, " You: " .. tostring(net.username) .. "  Online: " .. tostring(#(snap.players or {})), theme.interface.accent, theme.interface.background)
 
         local y = 4
         local maxY = net.pendingChallenge and (h - 4) or (h - 2)
@@ -408,18 +408,18 @@ local function runLobbyScreen(target, net, settings, theme)
                 local m = r.data
                 label = string.format("%s [SP] %s vs %s", isSel and ">" or " ", tostring(m.white):sub(1, 7), tostring(m.black):sub(1, 7))
             end
-            writePad(y, label, isSel and theme.interface.text or theme.interface.muted, isSel and theme.interface.panel or theme.interface.background)
+            writePad(target, y, label, isSel and theme.interface.text or theme.interface.muted, isSel and theme.interface.panel or theme.interface.background)
             y = y + 1
         end
 
         if net.pendingChallenge then
-            writePad(h - 3, " " .. tostring(net.pendingChallenge.challenger) .. " wants to play", theme.interface.warning, theme.interface.background)
-            writePad(h - 2, " [Y] Accept   [N] Decline", theme.interface.accent, theme.interface.panel)
+            writePad(target, h - 3, " " .. tostring(net.pendingChallenge.challenger) .. " wants to play", theme.interface.warning, theme.interface.background)
+            writePad(target, h - 2, " [Y] Accept   [N] Decline", theme.interface.accent, theme.interface.panel)
         elseif net.statusMessage ~= "" then
-            writePad(h - 1, " " .. net.statusMessage, theme.interface.muted, theme.interface.background)
+            writePad(target, h - 1, " " .. net.statusMessage, theme.interface.muted, theme.interface.background)
         end
 
-        writePad(h, " Ent=Act [P]Prof [Q]Leave", theme.interface.text, theme.interface.panel)
+        writePad(target, h, " Ent=Act [P]Prof [Q]Leave", theme.interface.text, theme.interface.panel)
 
         local ev, a, b, c = os.pullEvent()
         if ev == "timer" and a == hbTimer then
@@ -545,11 +545,11 @@ function Screens.run(settings, theme, displayTarget)
 
         target.setBackgroundColor(theme.interface.background)
         target.clear()
-        writePad(1, " " .. tostring(net.serverName or "Pebble Server"), theme.interface.text, theme.interface.panel)
-        writePad(2, " Choose a Lobby (" .. tostring(#lobbies) .. ")", theme.interface.accent, theme.interface.background)
+        writePad(target, 1, " " .. tostring(net.serverName or "Pebble Server"), theme.interface.text, theme.interface.panel)
+        writePad(target, 2, " Choose a Lobby (" .. tostring(#lobbies) .. ")", theme.interface.accent, theme.interface.background)
 
         if #lobbies == 0 then
-            writePad(4, " Loading lobbies...", theme.interface.muted, theme.interface.background)
+            writePad(target, 4, " Loading lobbies...", theme.interface.muted, theme.interface.background)
         else
             for i = 1, math.min(#lobbies, h - 5) do
                 local l = lobbies[i]
@@ -560,12 +560,12 @@ function Screens.run(settings, theme, displayTarget)
                     l.players or 0,
                     l.activeMatches or 0,
                     tostring(l.gameID):sub(1, 5))
-                writePad(3 + i, line, isSel and theme.interface.text or theme.interface.muted, isSel and theme.interface.panel or theme.interface.background)
+                writePad(target, 3 + i, line, isSel and theme.interface.text or theme.interface.muted, isSel and theme.interface.panel or theme.interface.background)
             end
         end
 
-        writePad(h - 1, " [N] New Lobby  [R] Refresh", theme.interface.muted, theme.interface.background)
-        writePad(h, " Ent=Join [P]Prof [Q]Exit", theme.interface.text, theme.interface.panel)
+        writePad(target, h - 1, " [N] New Lobby  [R] Refresh", theme.interface.muted, theme.interface.background)
+        writePad(target, h, " Ent=Join [P]Prof [Q]Exit", theme.interface.text, theme.interface.panel)
 
         local ev, a, b, c = os.pullEvent()
         if ev == "timer" and a == hbTimer then

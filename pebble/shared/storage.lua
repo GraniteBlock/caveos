@@ -47,7 +47,7 @@ function Storage.log(level, message)
         end
         local fh = fs.open(logPath, "a")
         if fh then
-            fh.writeLine(string.format("[%d][%s] %s", Storage.nowEpoch(), tostring(level or "INFO"), tostring(message or "")))
+            fh.writeLine(string.format("[%.0f][%s] %s", Storage.nowEpoch(), tostring(level or "INFO"), tostring(message or "")))
             fh.close()
         end
     end)
@@ -248,9 +248,9 @@ function Storage.isValidUsername(name)
 end
 
 function Storage.randomId(prefix)
-    local t = Storage.nowEpoch()
+    local t = math.floor(Storage.nowEpoch() % 1000000)
     local r = math.random(1000, 999999)
-    return string.format("%s_%d_%d", tostring(prefix or "id"), t % 1000000, r)
+    return string.format("%s_%.0f_%.0f", tostring(prefix or "id"), t, r)
 end
 
 return Storage

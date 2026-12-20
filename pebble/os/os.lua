@@ -43,12 +43,20 @@ local function runSandboxed(name, fn, theme)
     term.setCursorBlink(false)
     if not ok then
         Storage.log("ERROR", "App crashed [" .. tostring(name) .. "]: " .. tostring(err))
-        local _, h = term.getSize()
+        local w, h = term.getSize()
         term.setBackgroundColor(theme.interface.background)
         term.clear()
         writePad(1, " App Error", theme.interface.text, theme.interface.error)
         writePad(3, " " .. tostring(name) .. " stopped.", theme.interface.text, theme.interface.background)
-        writePad(5, " " .. tostring(err):sub(1, 24), theme.interface.muted, theme.interface.background)
+        local msg = tostring(err)
+        local row = 5
+        local pos = 1
+        local maxCols = math.max(10, w - 2)
+        while pos <= #msg and row < h do
+            writePad(row, " " .. msg:sub(pos, pos + maxCols - 1), theme.interface.muted, theme.interface.background)
+            pos = pos + maxCols
+            row = row + 1
+        end
         writePad(h, " Press any key...", theme.interface.text, theme.interface.panel)
         os.pullEvent("key")
     end
