@@ -39,13 +39,23 @@ end
 
 function Lobby.ensureDefaultLobbies(manager, registry)
     local target = math.max(config.server.minLobbies, config.server.defaultLobbies)
+    local defaults = {
+        { gameID = "chess", name = "Chess 1" },
+        { gameID = "connect4", name = "Connect 4" },
+        { gameID = "tictactoe", name = "TicTacToe" },
+    }
+    local idx = 1
     while #manager.order < target do
-        local gameID = config.server.defaultGameId
+        local spec = defaults[idx]
+        idx = idx + 1
+        local gameID = (spec and spec.gameID) or config.server.defaultGameId
+        local name = spec and spec.name or nil
         if not registry.get(gameID) then
             local ids = registry.getIds()
             gameID = ids[1] or "chess"
+            name = nil
         end
-        Lobby.create(manager, { gameID = gameID })
+        Lobby.create(manager, { gameID = gameID, name = name })
     end
 end
 

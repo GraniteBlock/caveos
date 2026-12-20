@@ -32,6 +32,8 @@ function ServerTests.run(assertFn)
     local s2 = Sessions.register(ss, 11, "Bob")
     local dupUser = Sessions.register(ss, 12, "alice")
     assertFn(s1 ~= nil and s2 ~= nil and dupUser == nil, "Case-insensitive username uniqueness enforced")
+    local s1Re, _, s1Reconnected = Sessions.register(ss, 10, "Alice")
+    assertFn(s1Re ~= nil and s1Reconnected == true and s1Re.sessionID == s1.sessionID, "Same computerID reclaims session after restart")
     assertFn(Sessions.authenticate(ss, 99, s1.sessionID) == nil, "Sender ID spoofing rejected")
 
     Sessions.recordResponse(s1, "r1", { ok = true })
@@ -62,6 +64,61 @@ function ServerTests.run(assertFn)
     l1.workerID = wA.id
     local failed = Cluster.sweep(cluster, lm, 1000 + 20000)
     assertFn(#failed == 1 and l1.workerID == nil, "Dead wired worker fails over lobby back to Hub")
+
+    -- Leave lobby cleanup
+    Lobby.join(lm, "lobby_1", s2)
+    assertFn(s2.lobbyID == "lobby_1", "Player joins lobby_1")
+    Lobby.leave(lm, "lobby_1", s2)
+    assertFn(s2.lobbyID == nil, "Leaving lobby clears session lobbyID")
+
+    -- Connect 4 plugin rules (gravity drop + 4-in-a-row win)
+    local c4 = Registry.get("connect4")
+    assertFn(c4 ~= nil, "Connect 4 plugin registered")
+    if c4 then
+        local room = c4.createRoom({ lobbyID = "lobby_2", whitePlayer = s1, blackPlayer = s2 })
+        c4.onAction(room, s1, "move", { col = 1 })
+        c4.onAction(room, s2, "move", { col = 2 })
+        c4.onAction(room, s1, "move", { col = 1 })
+        c4.onAction(room, s2, "move", { col = 2 })
+        c4.onAction(room, s1, "move", { col = 1 })
+        c4.onAction(room, s2, "move", { col = 2 })
+        local win = c4.onAction(room, s1, "move", { col = 1 })
+        assertFn(win.ok and win.ended and room.winner == "white", "Connect 4 vertical 4-in-a-row wins")
+    end
+
+    -- Tic-Tac-Toe plugin rules
+    local ttt = Registry.get("tictactoe")
+    assertFn(ttt ~= nil, "Tic-Tac-Toe plugin registered")
+    if ttt then
+        local room = ttt.createRoom({ lobbyID = "lobby_3", whitePlayer = s1, blackPlayer = s2 })
+        ttt.onAction(room, s1, "move", { cell = 1 })
+        ttt.onAction(room, s2, "move", { cell = 4 })
+        ttt.onAction(room, s1, "move", { cell = 2 })
+        ttt.onAction(room, s2, "move", { cell = 5 })
+        local win = ttt.onAction(room, s1, "move", { cell = 3 })
+        assertFn(win.ok and win.ended and room.winner == "white", "Tic-Tac-Toe row win detected")
+    end
+
+    -- Updater checksum sanity
+    local upOk, Updater = pcall(require, "pebble.os.updater")
+    if upOk and Updater then
+        local h1 = Updater.hashString("hello\r\nworld")
+        local h2 = Updater.hashString("hello\nworld")
+        assertFn(#h1 == 8 and h1 == h2, "Updater normalizes CRLF hashes consistently")
+    end
+
+    -- Salted password auth checks
+    local Auth = require("pebble.shared.auth")
+    assertFn(Auth.isValidPassword("123") == false, "Short password rejected")
+    assertFn(Auth.isValidPassword("hunter2") == true, "Valid password accepted")
+    local tok1 = Auth.deriveClientToken("Alice", "hunter2")
+    local tok2 = Auth.deriveClientToken("alice", "hunter2")
+    local tokBad = Auth.deriveClientToken("Alice", "wrongpw")
+    assertFn(tok1 == tok2 and tok1 ~= tokBad and #tok1 == 32, "Client token case-normalizes username and differs by password")
+    local srvHash, srvSalt = Auth.hashForServer(tok1, "fixedsalt123456")
+    assertFn(Auth.verifyServer(tok1, srvSalt, srvHash) == true, "Server verifies correct salted password token")
+    assertFn(Auth.verifyServer(tokBad, srvSalt, srvHash) == false, "Server rejects wrong password token")
+    assertFn(Auth.verifyServer(tok1, "othersalt999999", srvHash) == false, "Different salt invalidates hash")
 end
 
 return ServerTests

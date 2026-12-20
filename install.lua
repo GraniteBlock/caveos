@@ -11,6 +11,7 @@ local DEFAULT_BASE_URL = "https://raw.githubusercontent.com/GraniteBlock/pebbleo
 local POCKET_FILES = {
     "pebble/shared/config.lua",
     "pebble/shared/storage.lua",
+    "pebble/shared/auth.lua",
     "pebble/shared/palette.lua",
     "pebble/shared/protocol.lua",
     "pebble/shared/transport.lua",
@@ -27,6 +28,13 @@ local POCKET_FILES = {
     "pebble/chess/client_net.lua",
     "pebble/chess/board_ui.lua",
     "pebble/chess/screens.lua",
+    "pebble/os/updater.lua",
+    "pebble/games/connect4_ui.lua",
+    "pebble/games/tictactoe_ui.lua",
+    "pebble/apps/chat.lua",
+    "pebble/apps/mail.lua",
+    "pebble/apps/directory.lua",
+    "pebble/apps/server_status.lua",
     "startup.lua",
     "pebble/tests/test_app_store.lua",
     "pebble/tests/test_runner.lua",
@@ -35,6 +43,7 @@ local POCKET_FILES = {
 local SERVER_FILES = {
     "pebble/shared/config.lua",
     "pebble/shared/storage.lua",
+    "pebble/shared/auth.lua",
     "pebble/shared/palette.lua",
     "pebble/shared/protocol.lua",
     "pebble/shared/transport.lua",
@@ -53,6 +62,9 @@ local SERVER_FILES = {
     "pebble/server/console.lua",
     "pebble/server/hub.lua",
     "pebble/server/worker.lua",
+    "pebble/os/updater.lua",
+    "pebble/server/games/connect4.lua",
+    "pebble/server/games/tictactoe.lua",
     "startup.lua",
     "pebble/tests/test_perft.lua",
     "pebble/tests/test_chess.lua",
@@ -98,7 +110,7 @@ local function pickRole()
     term.clear()
     term.setCursorPos(1, 1)
     term.setTextColor(colors.lime)
-    print("PebbleOS Installer v1.0.0")
+    print("PebbleOS Installer v1.2.0")
     term.setTextColor(colors.white)
     print("")
     print("Choose this computer's role:")
@@ -196,8 +208,21 @@ for i = 1, #files do
 end
 
 -- Save chosen boot role without overwriting existing player settings/themes/stats.
+-- On a Pocket Computer reinstall, clear the saved login token so the next launch asks for the password once.
 ensureDir("/pebble_data")
-writeAtomic("/pebble_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.0.0" }))
+if role == "pocket" and fs.exists("/pebble_data/settings.tbl") then
+    local sfh = fs.open("/pebble_data/settings.tbl", "r")
+    if sfh then
+        local raw = sfh.readAll()
+        sfh.close()
+        local ok, data = pcall(textutils.unserialize, raw)
+        if ok and type(data) == "table" then
+            data.authToken = ""
+            writeAtomic("/pebble_data/settings.tbl", textutils.serialize(data))
+        end
+    end
+end
+writeAtomic("/pebble_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.2.0" }))
 
 term.setTextColor(colors.lime)
 print("")

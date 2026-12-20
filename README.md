@@ -1,11 +1,11 @@
-# PebbleOS, Home Server & Pebble Chess (CC:Tweaked)
+# PebbleOS, Home Server & Online Suite v1.2.0 (CC:Tweaked)
 
 A complete, modular **CC:Tweaked Lua** suite for Minecraft:
 
-- **PebbleOS** — custom OS for **26×20 Advanced Pocket Computers** with **Ender Modems**, auto-boot, zero-config first-run setup, themes, and a built-in **App Store** that pulls apps from **GitHub, Gists, or Pastebin**.
-- **Pebble Home Server Hub** — dedicated **Advanced Computer with an Ender Modem** running **at least 3 concurrent game lobbies** at once, with an expandable plugin system for future games.
-- **Optional Wired Worker Cluster** — wire extra computers together with **Wired Modems + Network Cables** to offload lobbies across multiple machines with automatic failover back to the Hub.
-- **Pebble Chess** — strictly **online-only** multiplayer chess running through Pebble Servers (**zero AI, zero avatars**), exact `3×2` pixel-square board on pocket screens, live letter/Unicode piece toggle, spectators, challenges, theme editor, and `perft` verification.
+- **PebbleOS v1.2.0** — custom OS for **26×20 Advanced Pocket Computers** with **Ender Modems**, auto-boot, **password-protected accounts** (salted hashes on disk, never plaintext), **automatic OTA updates on launch** (reads `version.json` and overwrites only changed files while keeping `/pebble_data/`), themes, an **Apps** drawer, and a built-in **App Store** for **GitHub, Gists, or Pastebin**.
+- **Pebble Home Server Hub** — dedicated **Advanced Computer with an Ender Modem** running **3 default lobbies** (`Chess 1`, `Connect 4`, `TicTacToe`, expandable up to 12), plus global Chat, offline Mail inbox, and People Online / leaderboard services.
+- **Optional Wired Worker Cluster** — wire extra computers together with **Wired Modems + Network Cables** to offload lobbies with automatic failover back to the Hub.
+- **Online Games & Apps (under Apps)** — **Pebble Chess** (exact `3×2` square board, live letter/Unicode toggle, spectators, `perft` verified), **Connect 4**, **Tic-Tac-Toe**, **Pebble Chat**, **Pebble Mail**, **People Online**, and **Server Status** (with one-tap Update OS). Strictly online-only (**zero AI, zero avatars**).
 
 ---
 
@@ -32,8 +32,12 @@ A complete, modular **CC:Tweaked Lua** suite for Minecraft:
    ```
 3. No HTTP API required!
 
-### Updating later
-Re-run `install.lua` anytime. Your saved data in `/pebble_data/` (username, themes, stats, match history, installed apps) is preserved automatically. Any previous `/startup.lua` is backed up to `/startup.lua.bak`.
+### Automatic updates (sell a phone once, update everyone automatically)
+Once phones and the Hub are on **v1.1.0+**, every PebbleOS launch silently checks `version.json` on GitHub, downloads **only changed or missing files**, verifies checksums, writes atomically with `.bak` backups, keeps `/pebble_data/` untouched, and reboots automatically. If a phone is offline, it skips quietly without stalling.
+
+- **Manual check on Pocket**: **Settings → Check Updates** or **Apps → Server Status → [U] Update OS**.
+- **Manual check on Hub**: press **U** on the Home Server console.
+- **Pushing a release**: upload the updated Lua files plus the new `version.json` to GitHub — no player needs to re-run `install.lua` again.
 
 ### Safe Boot Recovery
 When any computer boots, a brief **1.2 second** screen shows `Press Esc for CraftOS shell`. Press **Esc** to exit safely to CraftOS shell anytime.
@@ -52,7 +56,7 @@ When any computer boots, a brief **1.2 second** screen shows `Press Esc for Craf
    - Tracks sessions, heartbeats (7s / 25s timeout), challenges (30s expiry), and reconnects (60s window).
    - Enforces read-only spectator permissions and saves stats & match archives atomically with `.bak` backups.
 
-**Operator keys on Hub:** `L` Add Lobby · `R` Refresh · `Q` Stop Server.
+**Operator keys on Hub:** `L` Add Lobby · `U` Check Updates · `R` Refresh · `Q` Stop Server.
 
 ---
 
@@ -73,8 +77,8 @@ Want a multi-computer server rack?
 1. Craft an **Advanced Pocket Computer** with an **Ender Modem** (wireless crafting).
 2. Run `install.lua` → choose `1. PebbleOS (Pocket Player)`.
 3. Reboot. On first launch, choose a username (3–16 chars: letters, numbers, underscores).
-4. Tap **Pebble Chess** → PebbleOS auto-discovers the Home Server (zero IDs to type!).
-5. Pick a lobby (`Lobby 1`, `Lobby 2`, `Lobby 3`, or create a new one), challenge an online player, or select an active match to spectate.
+4. Open **Apps** to launch **Pebble Chess**, **Connect 4**, **Tic-Tac-Toe**, **Pebble Chat**, **Pebble Mail**, **People Online**, or **Server Status**.
+5. Inside any lobby, press **Q** / **Esc** or tap **[Q]Leave** on the bottom bar to leave cleanly anytime.
 
 > **Online-only:** If an Ender Modem is missing or the Home Server is offline, Pebble Chess shows a clear notice with **[R] Retry**—there is no local pass-and-play mode.
 

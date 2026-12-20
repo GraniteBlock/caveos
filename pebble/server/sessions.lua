@@ -40,11 +40,19 @@ function Sessions.register(store, computerID, username, requestedSessionID)
         end
     end
 
-    -- Prevent impersonating an active connected username.
+    -- Reconnect if the same computerID restarts and rejoins with the same username.
+    -- Still blocks a different computerID from impersonating an online username.
     local ownerID = store.byUsername[lower]
     if ownerID then
         local owner = store.byId[ownerID]
-        if owner and owner.connected then
+        if owner and owner.computerID == computerID then
+            owner.username = username
+            owner.connected = true
+            owner.lastSeen = now
+            owner.disconnectedAt = nil
+            store.byComputer[computerID] = owner.sessionID
+            return owner, nil, true
+        elseif owner and owner.connected then
             return nil, "Username is already online"
         elseif owner then
             -- Reclaim stale offline slot

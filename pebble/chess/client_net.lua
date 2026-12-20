@@ -66,7 +66,7 @@ function ClientNet.send(net, msgType, payload, opts)
     return true, env.requestID
 end
 
-function ClientNet.connectAndJoin(net, username, timeoutSec)
+function ClientNet.connectAndJoin(net, username, timeoutSec, authToken)
     local serverID, discErr = ClientNet.discover(timeoutSec or 4)
     if not serverID then
         net.connected = false
@@ -74,7 +74,10 @@ function ClientNet.connectAndJoin(net, username, timeoutSec)
     end
     net.serverID = serverID
 
-    local ok, reqID = ClientNet.send(net, "join_request", { username = username }, {
+    local ok, reqID = ClientNet.send(net, "join_request", {
+        username = username,
+        authToken = authToken,
+    }, {
         sessionID = net.sessionID,
     })
     if not ok then return false, reqID end
@@ -102,7 +105,8 @@ function ClientNet.connectAndJoin(net, username, timeoutSec)
                     end
                     return true, p
                 else
-                    return false, msg.payload and msg.payload.message or "Join rejected"
+                    local p = msg.payload or {}
+                    return false, p.message or "Join rejected", p.code
                 end
             end
         elseif ev == "timer" and a == timer then

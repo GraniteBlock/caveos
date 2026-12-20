@@ -55,9 +55,26 @@ Protocol.TYPES = {
     -- Profile sync (read-only from server)
     profile_request = true,
     profile_snapshot = true,
+
+    -- Online apps: Chat, Mail, Directory
+    chat_send = true,
+    chat_history_request = true,
+    chat_message = true,
+    chat_history = true,
+    mail_send = true,
+    mail_list_request = true,
+    mail_list = true,
+    mail_delete = true,
+    mail_result = true,
+    directory_request = true,
+    directory_snapshot = true,
+
+    -- Account password management
+    password_change_request = true,
+    password_change_result = true,
 }
 
--- Messages allowed from a spectator (strictly read-only)
+-- Messages allowed from a spectator (strictly read-only for matches)
 Protocol.SPECTATOR_ALLOWED = {
     heartbeat = true,
     lobby_list_request = true,
@@ -67,6 +84,12 @@ Protocol.SPECTATOR_ALLOWED = {
     leave_request = true,
     disconnect_notice = true,
     profile_request = true,
+    chat_send = true,
+    chat_history_request = true,
+    mail_send = true,
+    mail_list_request = true,
+    mail_delete = true,
+    directory_request = true,
 }
 
 -- Internal wired-modem cluster messages (never sent over wireless)

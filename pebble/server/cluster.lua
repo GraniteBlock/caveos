@@ -108,7 +108,7 @@ function Cluster.sweep(cluster, lobbyManager, nowMs)
     local failedOver = {}
     for wid, w in pairs(cluster.workers) do
         if (nowMs - w.lastSeen) >= timeoutMs then
-            Storage.log("WARN", "Wired worker timed out: #" .. tostring(wid) .. " — failing over lobbies to Hub")
+            Storage.log("WARN", "Wired worker timed out: #" .. tostring(wid) .. " - failing over lobbies to Hub")
             for lobbyID in pairs(w.lobbies) do
                 local lobby = lobbyManager.byId[lobbyID]
                 if lobby and lobby.workerID == wid then

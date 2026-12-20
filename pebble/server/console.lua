@@ -88,7 +88,7 @@ function Console.draw(target, state)
         end
     end
 
-    writeLine(target, h, " [Q] Quit   [L] Add Lobby   [R] Refresh", dim, barBg)
+    writeLine(target, h, " [Q]Quit [L]Lobby [U]Update [R]Ref", dim, barBg)
 end
 
 return Console

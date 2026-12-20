@@ -6,7 +6,7 @@ local config = {}
 
 config.osName = "PebbleOS"
 config.appName = "Pebble Chess"
-config.version = "1.0.0"
+config.version = "1.2.0"
 config.protocolVersion = 1
 
 config.network = {
@@ -63,6 +63,10 @@ config.game = {
 config.profiles = {
     minimumUsernameLength = 3,
     maximumUsernameLength = 16,
+    minimumPasswordLength = 4,
+    maximumPasswordLength = 32,
+    maxFailedLogins = 5,
+    lockoutSeconds = 15,
     reservedNames = {
         SERVER = true,
         ADMIN = true,
@@ -83,6 +87,13 @@ config.appStore = {
     maxFilesPerApp = 40,
 }
 
+config.updater = {
+    enabledOnBoot = true,
+    manifestUrl = "https://raw.githubusercontent.com/GraniteBlock/pebbleos/main/version.json",
+    defaultBaseUrl = "https://raw.githubusercontent.com/GraniteBlock/pebbleos/main",
+    timeoutSec = 3,
+}
+
 config.paths = {
     dataRoot = "/pebble_data",
     settings = "/pebble_data/settings.tbl",
@@ -93,9 +104,13 @@ config.paths = {
     appsRegistry = "/pebble_data/installed_apps.tbl",
     appsDir = "/pebble_apps",
     roleFile = "/pebble_data/role.tbl",
+    updateState = "/pebble_data/update_state.tbl",
     logFile = "/pebble_data/logs/latest.log",
     serverState = "/pebble_data/server/state.tbl",
     serverPlayers = "/pebble_data/server/players.tbl",
+    serverAccounts = "/pebble_data/server/accounts.tbl",
+    serverMail = "/pebble_data/server/mail.tbl",
+    serverChat = "/pebble_data/server/chat.tbl",
     serverMatchesDir = "/pebble_data/server/matches",
     serverPluginsDir = "/pebble/server/games",
 }

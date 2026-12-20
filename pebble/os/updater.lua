@@ -1,0 +1,219 @@
+-- pebble/os/updater.lua
+-- Automatic Over-The-Air (OTA) updater for PebbleOS phones and Home Server Hub.
+-- Checks version.json on launch, downloads ONLY changed/missing files via atomic .bak writes,
+-- preserves ALL user data in /pebble_data/, and fails silently when offline or HTTP is disabled.
+
+local config = require("pebble.shared.config")
+local Storage = require("pebble.shared.storage")
+
+local Updater = {}
+
+-- Must stay strictly identical to computeFileHash() in the build tool.
+function Updater.hashString(str)
+    local norm = tostring(str or ""):gsub("\r\n", "\n")
+    local h = 5381
+    for i = 1, #norm do
+        h = (h * 33 + string.byte(norm, i)) % 2147483647
+    end
+    return string.format("%08x", h)
+end
+
+local function fetchUrl(url, timeoutSec)
+    if not http or not http.get then
+        return nil, "HTTP API disabled"
+    end
+    -- Use async http.request + timer when available so offline phones never stall.
+    if http.request then
+        local ok = pcall(http.request, url)
+        if not ok then return nil, "HTTP request failed" end
+        local timer = os.startTimer(timeoutSec or config.updater.timeoutSec or 3)
+        while true do
+            local ev, a, b, c = os.pullEvent()
+            if ev == "http_success" and a == url then
+                local body = b.readAll()
+                b.close()
+                return body
+            elseif ev == "http_failure" and a == url then
+                return nil, tostring(c or "HTTP failed")
+            elseif ev == "timer" and a == timer then
+                return nil, "Update check timed out"
+            end
+        end
+    end
+    local ok, res, err = pcall(http.get, url)
+    if not ok or not res then return nil, tostring(err or "HTTP failed") end
+    local body = res.readAll()
+    res.close()
+    return body
+end
+
+function Updater.check(role)
+    if not http or not http.get then
+        return nil, "HTTP disabled"
+    end
+    local url = config.updater.manifestUrl
+    -- Bust CDN cache lightly using epoch so newly pushed GitHub releases appear right away.
+    local sep = url:find("?", 1, true) and "&" or "?"
+    local stamp = string.format("%.0f", math.floor(Storage.nowEpoch()))
+    local raw, err = fetchUrl(url .. sep .. "t=" .. stamp, config.updater.timeoutSec or 3)
+    if not raw then
+        return nil, err
+    end
+    local manifest, jErr = Storage.safeDecodeJSON(raw)
+    if not manifest or type(manifest.files) ~= "table" then
+        return nil, jErr or "Invalid version.json"
+    end
+
+    local isServer = (role == "hub" or role == "worker")
+    local targetBucket = isServer and "server" or "pocket"
+    local baseUrl = (type(manifest.baseUrl) == "string" and manifest.baseUrl ~= "")
+        and manifest.baseUrl:gsub("/+$", "")
+        or config.updater.defaultBaseUrl
+
+    local changed = {}
+    for relPath, entry in pairs(manifest.files) do
+        if Storage.isSafeRelativePath(relPath) and type(entry) == "table" and type(entry.hash) == "string" then
+            local applies = false
+            if type(entry.targets) == "table" then
+                for i = 1, #entry.targets do
+                    if entry.targets[i] == targetBucket then applies = true break end
+                end
+            else
+                applies = true
+            end
+            if applies then
+                local localRaw = Storage.readAll("/" .. relPath)
+                local localHash = localRaw and Updater.hashString(localRaw) or nil
+                if localHash ~= entry.hash then
+                    changed[#changed + 1] = {
+                        path = relPath,
+                        hash = entry.hash,
+                        url = baseUrl .. "/" .. relPath,
+                    }
+                end
+            end
+        end
+    end
+    table.sort(changed, function(a, b) return a.path < b.path end)
+
+    return {
+        version = tostring(manifest.version or config.version),
+        changed = changed,
+        baseUrl = baseUrl,
+    }
+end
+
+function Updater.applyUpdate(info, onProgress)
+    if not info or type(info.changed) ~= "table" or #info.changed == 0 then
+        return true, 0
+    end
+    local downloaded = {}
+    for i = 1, #info.changed do
+        local item = info.changed[i]
+        if onProgress then onProgress(i, #info.changed, item.path) end
+        local body, err = fetchUrl(item.url, 6)
+        if not body then
+            return false, "Failed " .. item.path .. ": " .. tostring(err)
+        end
+        -- Verify checksum matches manifest before touching disk.
+        if Updater.hashString(body) ~= item.hash then
+            return false, "Checksum mismatch: " .. item.path
+        end
+        downloaded[#downloaded + 1] = { path = "/" .. item.path, content = body }
+    end
+
+    for i = 1, #downloaded do
+        local ok, wErr = Storage.writeAtomic(downloaded[i].path, downloaded[i].content)
+        if not ok then
+            return false, "Write failed: " .. tostring(wErr)
+        end
+    end
+
+    Storage.saveTable(config.paths.updateState, {
+        version = info.version,
+        updatedAt = Storage.nowEpoch(),
+        filesUpdated = #downloaded,
+    })
+    Storage.log("INFO", "OTA updated to v" .. info.version .. " (" .. #downloaded .. " files)")
+    return true, #downloaded
+end
+
+-- Silent auto-update runner called on PebbleOS boot (and optional manual check).
+-- Returns true if an update was installed (caller should reboot).
+function Updater.autoCheckAndUpdate(role, interactive)
+    local w, h = term.getSize()
+    if interactive then
+        term.setBackgroundColor(colors.black)
+        term.clear()
+        term.setCursorPos(2, 2)
+        term.setTextColor(colors.lime)
+        term.write("Checking for updates...")
+    end
+
+    local info, err = Updater.check(role)
+    if not info then
+        if interactive then
+            term.setCursorPos(2, 4)
+            term.setTextColor(colors.orange)
+            term.write(tostring(err):sub(1, w - 3))
+            term.setCursorPos(2, h)
+            term.setTextColor(colors.lightGray)
+            term.write("Press any key...")
+            os.pullEvent("key")
+        end
+        return false, err
+    end
+
+    if #info.changed == 0 then
+        if interactive then
+            term.setCursorPos(2, 4)
+            term.setTextColor(colors.white)
+            term.write("Up to date (v" .. info.version .. ")")
+            term.setCursorPos(2, h)
+            term.setTextColor(colors.lightGray)
+            term.write("Press any key...")
+            os.pullEvent("key")
+        end
+        return false, "up_to_date"
+    end
+
+    term.setBackgroundColor(colors.black)
+    term.clear()
+    term.setCursorPos(2, 2)
+    term.setTextColor(colors.lime)
+    term.write("Updating to v" .. info.version)
+    term.setCursorPos(2, 3)
+    term.setTextColor(colors.lightGray)
+    term.write("Saving your data safely...")
+
+    local ok, countOrErr = Updater.applyUpdate(info, function(i, total, relPath)
+        term.setCursorPos(2, 5)
+        term.setTextColor(colors.white)
+        local line = string.format("[%d/%d] %s", i, total, relPath:match("[^/]+$") or relPath)
+        term.write(line .. string.rep(" ", math.max(0, w - 2 - #line)))
+    end)
+
+    if ok then
+        term.setCursorPos(2, 7)
+        term.setTextColor(colors.lime)
+        term.write("Updated " .. tostring(countOrErr) .. " files!")
+        term.setCursorPos(2, 8)
+        term.setTextColor(colors.white)
+        term.write("Rebooting...")
+        os.sleep(1.0)
+        if os.reboot then os.reboot() end
+        return true, countOrErr
+    else
+        Storage.log("WARN", "OTA update skipped: " .. tostring(countOrErr))
+        term.setCursorPos(2, 7)
+        term.setTextColor(colors.orange)
+        term.write("Update skipped:")
+        term.setCursorPos(2, 8)
+        term.setTextColor(colors.lightGray)
+        term.write(tostring(countOrErr):sub(1, w - 3))
+        os.sleep(1.5)
+        return false, countOrErr
+    end
+end
+
+return Updater

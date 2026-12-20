@@ -311,11 +311,13 @@ local function runMatchScreen(target, net, settings, theme, spectating)
             local x, y = b, c
             if y == layout.screenH then
                 -- Action bar hit areas
-                if x >= layout.screenW - 3 then
+                if x >= layout.screenW - 5 then
                     if spectating then
                         ClientNet.send(net, "spectate_request", { leave = true }, { matchID = matchSnap.id })
+                        return
+                    elseif confirmDialog(target, theme, "Leave Match", "Leave match view?") then
+                        return
                     end
-                    return
                 elseif x <= 7 then
                     showHistory(target, matchSnap, theme)
                 end
@@ -475,17 +477,50 @@ local function runLobbyScreen(target, net, settings, theme)
                     end
                 end
             elseif a == keys.q or a == keys.escape then
-                ClientNet.send(net, "lobby_leave_request", {})
+                ClientNet.send(net, "lobby_leave_request", { lobbyID = net.lobbyID })
                 net.lobbyID = nil
                 net.lastSnapshot = nil
+                net.pendingChallenge = nil
+                net.statusMessage = "Left lobby"
                 return
             end
         elseif ev == "mouse_click" or ev == "monitor_touch" then
             if c == h then
-                ClientNet.send(net, "lobby_leave_request", {})
-                net.lobbyID = nil
-                net.lastSnapshot = nil
-                return
+                if b <= 8 and rows[cursor] then
+                    -- Tapped "Ent=Act" area on bottom bar
+                    local r = rows[cursor]
+                    if r.kind == "player" and r.data.username ~= net.username and r.data.status == "AVAILABLE" then
+                        ClientNet.send(net, "challenge_request", { target = r.data.username })
+                        net.statusMessage = "Challenged " .. r.data.username
+                    elseif r.kind == "match" then
+                        ClientNet.send(net, "spectate_request", { matchID = r.data.id })
+                        local wt = os.startTimer(3)
+                        while true do
+                            local se, sa, sb = os.pullEvent()
+                            if se == "rednet_message" then
+                                local k = ClientNet.handleIncoming(net, sa, sb)
+                                if k == "spectator_update" then
+                                    runMatchScreen(target, net, settings, theme, true)
+                                    break
+                                elseif k == "error" then
+                                    break
+                                end
+                            elseif se == "timer" and sa == wt then
+                                break
+                            end
+                        end
+                    end
+                elseif b >= 9 and b <= 16 then
+                    ClientNet.send(net, "profile_request", {})
+                    showProfile(target, net, theme)
+                else
+                    ClientNet.send(net, "lobby_leave_request", { lobbyID = net.lobbyID })
+                    net.lobbyID = nil
+                    net.lastSnapshot = nil
+                    net.pendingChallenge = nil
+                    net.statusMessage = "Left lobby"
+                    return
+                end
             elseif net.pendingChallenge and c == h - 2 then
                 if b >= 14 then
                     ClientNet.send(net, "challenge_response", { challengeID = net.pendingChallenge.id, accepted = false })
@@ -518,13 +553,18 @@ function Screens.run(settings, theme, displayTarget)
     -- Connect & register session with Home Server Hub.
     while not net.connected do
         showNotice(target, theme, "Pebble Servers", "Searching for Home", "Server over Ender Modem...", "Please wait")
-        local ok, err = ClientNet.connectAndJoin(net, settings.username, 4)
+        local ok, err, code = ClientNet.connectAndJoin(net, settings.username, 4, settings.authToken)
         if not ok then
-            showNotice(target, theme, "Server Offline", tostring(err), "Check that the Home", "[R] Retry  [Q] Back")
-            while true do
-                local ev, a = os.pullEvent("key")
-                if a == keys.q or a == keys.escape then return end
-                if a == keys.r then break end
+            if code == "bad_password" or code == "auth_required" then
+                local SettingsUI = require("pebble.os.settings_ui")
+                SettingsUI.promptPassword(settings, theme, "Wrong Password", tostring(err))
+            else
+                showNotice(target, theme, "Server Offline", tostring(err), "Check that the Home", "[R] Retry  [Q] Back")
+                while true do
+                    local ev, a = os.pullEvent("key")
+                    if a == keys.q or a == keys.escape then return end
+                    if a == keys.r then break end
+                end
             end
         end
     end
@@ -564,6 +604,9 @@ function Screens.run(settings, theme, displayTarget)
             end
         end
 
+        if net.statusMessage ~= "" then
+            writePad(target, h - 2, " " .. net.statusMessage, theme.interface.accent, theme.interface.background)
+        end
         writePad(target, h - 1, " [N] New Lobby  [R] Refresh", theme.interface.muted, theme.interface.background)
         writePad(target, h, " Ent=Join [P]Prof [Q]Exit", theme.interface.text, theme.interface.panel)
 

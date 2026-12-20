@@ -9,6 +9,7 @@ local Settings = {}
 function Settings.defaults()
     return {
         username = "",
+        authToken = "",
         themeName = "Classic",
         pieceStyle = config.display.pieceStyle, -- "letters" | "unicode"
         showCoordinates = config.display.showCoordinates,
@@ -18,6 +19,7 @@ function Settings.defaults()
         compactMode = false,
         registryUrl = config.appStore.defaultRegistryUrl,
         lastServerName = config.network.serverHostname,
+        autoUpdate = config.updater.enabledOnBoot,
         firstRunDone = false,
     }
 end

@@ -5,6 +5,7 @@
 
 local config = require("pebble.shared.config")
 local Storage = require("pebble.shared.storage")
+local Auth = require("pebble.shared.auth")
 local Transport = require("pebble.shared.transport")
 local Protocol = require("pebble.shared.protocol")
 local Registry = require("pebble.server.games.plugin_registry")
@@ -33,6 +34,11 @@ function Hub.run()
     local lobbies = Lobby.newManager()
     local cluster = Cluster.new()
     local playerStats = ServerPersistence.loadPlayers()
+    local accounts = Storage.loadTable(config.paths.serverAccounts, {})
+    local loginFailures = {} -- "cid:lowerName" -> { count, lockedUntil }
+    local chatHistory = Storage.loadTable(config.paths.serverChat, {})
+    local mailboxes = Storage.loadTable(config.paths.serverMail, {})
+    local lastChatAt = {}
     local logs = {}
 
     local function pushLog(msg)
@@ -192,6 +198,70 @@ function Hub.run()
         local mtype = msg.type
 
         if mtype == "join_request" then
+            local validName, nameErr = Storage.isValidUsername(payload.username)
+            if not validName then
+                Transport.send(senderID, Protocol.makeEnvelope("join_result", {
+                    message = nameErr,
+                }, { requestID = msg.requestID, success = false }))
+                return
+            end
+
+            local lowerUser = payload.username:lower()
+            local authToken = payload.authToken
+            if type(authToken) ~= "string" or #authToken < 16 then
+                Transport.send(senderID, Protocol.makeEnvelope("join_result", {
+                    message = "Password required (update PebbleOS)",
+                    code = "auth_required",
+                }, { requestID = msg.requestID, success = false }))
+                return
+            end
+
+            local nowMs = Storage.nowEpoch()
+            local failKey = tostring(senderID) .. ":" .. lowerUser
+            local failInfo = loginFailures[failKey]
+            if failInfo and failInfo.lockedUntil and nowMs < failInfo.lockedUntil then
+                local waitSec = math.ceil((failInfo.lockedUntil - nowMs) / 1000)
+                Transport.send(senderID, Protocol.makeEnvelope("join_result", {
+                    message = "Too many tries. Wait " .. tostring(waitSec) .. "s",
+                    code = "rate_limited",
+                }, { requestID = msg.requestID, success = false }))
+                return
+            end
+
+            local acct = accounts[lowerUser]
+            if not acct then
+                -- First login claims and locks this username with a salted hash.
+                local hash, salt = Auth.hashForServer(authToken)
+                accounts[lowerUser] = {
+                    username = payload.username,
+                    salt = salt,
+                    hash = hash,
+                    createdAt = nowMs,
+                    updatedAt = nowMs,
+                }
+                Storage.saveTable(config.paths.serverAccounts, accounts)
+                pushLog("Registered account: " .. payload.username)
+            else
+                local okPw = Auth.verifyServer(authToken, acct.salt, acct.hash)
+                if not okPw then
+                    local count = (failInfo and failInfo.count or 0) + 1
+                    local maxFails = (config.profiles and config.profiles.maxFailedLogins) or 5
+                    local lockMs = ((config.profiles and config.profiles.lockoutSeconds) or 15) * 1000
+                    if count >= maxFails then
+                        loginFailures[failKey] = { count = 0, lockedUntil = nowMs + lockMs }
+                        pushLog("Login locked: " .. payload.username .. " (#" .. senderID .. ")")
+                    else
+                        loginFailures[failKey] = { count = count, lockedUntil = nil }
+                    end
+                    Transport.send(senderID, Protocol.makeEnvelope("join_result", {
+                        message = "Wrong password for this username",
+                        code = "bad_password",
+                    }, { requestID = msg.requestID, success = false }))
+                    return
+                end
+                loginFailures[failKey] = nil
+            end
+
             local session, regErr, reconnected = Sessions.register(sessions, senderID, payload.username, msg.sessionID)
             if not session then
                 Transport.send(senderID, Protocol.makeEnvelope("join_result", {
@@ -204,15 +274,31 @@ function Hub.run()
             local resumeLobby = nil
             if reconnected and session.activeMatchID then
                 local l, m = findMatchInLobbies(session.activeMatchID)
-                if l and m then
+                if l and m and m.status ~= "checkmate" and m.status ~= "stalemate" and m.status ~= "draw" and m.status ~= "resigned" and m.status ~= "abandoned" then
                     local plugin = Registry.get(l.gameID)
                     if plugin and plugin.onReconnect then
                         plugin.onReconnect(m, session.sessionID, senderID, Storage.nowEpoch())
                     end
                     if plugin then
+                        session.status = "IN GAME"
                         resumeSnap = plugin.getPublicSnapshot(m)
                         resumeLobby = l.id
                         broadcastMatch(m, plugin, "position_update", session.username .. " reconnected")
+                    end
+                else
+                    session.activeMatchID = nil
+                end
+            end
+
+            if reconnected and not resumeSnap then
+                -- Clear stale queue / challenge / offline status so the player can rejoin immediately.
+                local cancelled = Challenges.cancelFor(challenges, session.sessionID, sessions, Sessions)
+                session.spectatingMatchID = nil
+                session.status = "AVAILABLE"
+                if session.lobbyID then
+                    local prevLobby = Lobby.get(lobbies, session.lobbyID)
+                    if prevLobby and (#cancelled > 0 or prevLobby.members[session.sessionID]) then
+                        broadcastLobby(prevLobby)
                     end
                 end
             end
@@ -275,6 +361,181 @@ function Hub.run()
             return
         end
 
+        if mtype == "password_change_request" then
+            local oldToken = payload.oldToken
+            local newToken = payload.newToken
+            if type(oldToken) ~= "string" or type(newToken) ~= "string" or #newToken < 16 then
+                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("password_change_result", {
+                    message = "Invalid password data",
+                }, { requestID = msg.requestID, success = false }))
+                return
+            end
+            local lowerUser = session.username:lower()
+            local acct = accounts[lowerUser]
+            if not acct or not Auth.verifyServer(oldToken, acct.salt, acct.hash) then
+                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("password_change_result", {
+                    message = "Current password incorrect",
+                }, { requestID = msg.requestID, success = false }))
+                return
+            end
+            local newHash, newSalt = Auth.hashForServer(newToken)
+            acct.salt = newSalt
+            acct.hash = newHash
+            acct.updatedAt = Storage.nowEpoch()
+            Storage.saveTable(config.paths.serverAccounts, accounts)
+            pushLog("Password updated: " .. session.username)
+            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("password_change_result", {
+                message = "Password updated",
+            }, { requestID = msg.requestID, success = true }))
+            return
+        end
+
+        if mtype == "chat_history_request" then
+            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("chat_history", {
+                messages = chatHistory,
+            }, { requestID = msg.requestID, success = true }))
+            return
+        end
+
+        if mtype == "chat_send" then
+            local text = type(payload.text) == "string" and payload.text:gsub("^%s+", ""):gsub("%s+$", "") or ""
+            if text == "" then
+                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "empty_message", "Message is empty"))
+                return
+            end
+            local now = Storage.nowEpoch()
+            if lastChatAt[session.sessionID] and (now - lastChatAt[session.sessionID]) < 500 then
+                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "rate_limit", "Slow down a moment"))
+                return
+            end
+            lastChatAt[session.sessionID] = now
+            local entry = {
+                id = Storage.randomId("msg"),
+                sender = session.username,
+                text = text:sub(1, 120),
+                at = now,
+            }
+            chatHistory[#chatHistory + 1] = entry
+            if #chatHistory > 40 then table.remove(chatHistory, 1) end
+            Storage.saveTable(config.paths.serverChat, chatHistory)
+            local broadcastEnv = Protocol.makeEnvelope("chat_message", entry, { success = true })
+            for _, s in pairs(sessions.byId) do
+                if s.connected then sendToSession(s, broadcastEnv) end
+            end
+            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("action_result", {
+                message = "Sent",
+            }, { requestID = msg.requestID, success = true }))
+            return
+        end
+
+        if mtype == "mail_list_request" then
+            local key = session.username:lower()
+            local inbox = mailboxes[key] or {}
+            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("mail_list", {
+                messages = inbox,
+            }, { requestID = msg.requestID, success = true }))
+            return
+        end
+
+        if mtype == "mail_send" then
+            local recipient = type(payload.to) == "string" and payload.to:gsub("^%s+", ""):gsub("%s+$", "") or ""
+            local body = type(payload.body) == "string" and payload.body:gsub("^%s+", ""):gsub("%s+$", "") or ""
+            local validName = Storage.isValidUsername(recipient)
+            if not validName then
+                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("mail_result", {
+                    message = "Invalid username",
+                }, { requestID = msg.requestID, success = false }))
+                return
+            end
+            if body == "" then
+                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("mail_result", {
+                    message = "Message is empty",
+                }, { requestID = msg.requestID, success = false }))
+                return
+            end
+            local key = recipient:lower()
+            if not mailboxes[key] then mailboxes[key] = {} end
+            local item = {
+                id = Storage.randomId("mail"),
+                from = session.username,
+                to = recipient,
+                body = body:sub(1, 160),
+                at = Storage.nowEpoch(),
+            }
+            table.insert(mailboxes[key], 1, item)
+            if #mailboxes[key] > 25 then table.remove(mailboxes[key]) end
+            Storage.saveTable(config.paths.serverMail, mailboxes)
+            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("mail_result", {
+                message = "Sent to " .. recipient,
+            }, { requestID = msg.requestID, success = true }))
+            local onlineTarget = Sessions.findByUsername(sessions, recipient)
+            if onlineTarget and onlineTarget.connected and onlineTarget.sessionID ~= session.sessionID then
+                sendToSession(onlineTarget, Protocol.makeEnvelope("mail_result", {
+                    message = "New mail from " .. session.username,
+                }, { success = true }))
+            end
+            return
+        end
+
+        if mtype == "mail_delete" then
+            local key = session.username:lower()
+            local inbox = mailboxes[key]
+            local deleted = false
+            if inbox and payload.id then
+                for i = #inbox, 1, -1 do
+                    if inbox[i].id == payload.id then
+                        table.remove(inbox, i)
+                        deleted = true
+                        break
+                    end
+                end
+                if deleted then
+                    Storage.saveTable(config.paths.serverMail, mailboxes)
+                end
+            end
+            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("mail_result", {
+                message = deleted and "Deleted" or "Not found",
+            }, { requestID = msg.requestID, success = deleted }))
+            return
+        end
+
+        if mtype == "directory_request" then
+            local online = {}
+            for _, s in pairs(sessions.byId) do
+                if s.connected then
+                    online[#online + 1] = {
+                        username = s.username,
+                        status = s.status,
+                    }
+                end
+            end
+            table.sort(online, function(a, b) return a.username:lower() < b.username:lower() end)
+
+            local leaders = {}
+            for _, stats in pairs(playerStats) do
+                if type(stats) == "table" and stats.username then
+                    leaders[#leaders + 1] = {
+                        username = stats.username,
+                        wins = stats.wins or 0,
+                        losses = stats.losses or 0,
+                        draws = stats.draws or 0,
+                        gamesPlayed = stats.gamesPlayed or 0,
+                    }
+                end
+            end
+            table.sort(leaders, function(a, b)
+                if (a.wins or 0) ~= (b.wins or 0) then return (a.wins or 0) > (b.wins or 0) end
+                return a.username:lower() < b.username:lower()
+            end)
+            while #leaders > 15 do table.remove(leaders) end
+
+            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("directory_snapshot", {
+                online = online,
+                leaders = leaders,
+            }, { requestID = msg.requestID, success = true }))
+            return
+        end
+
         if mtype == "lobby_create_request" then
             if not config.server.allowPlayerCreatedLobbies then
                 sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "disabled", "Lobby creation is disabled"))
@@ -318,18 +579,28 @@ function Hub.run()
         end
 
         if mtype == "lobby_leave_request" then
-            local lid = msg.lobbyID or session.lobbyID
+            local lid = msg.lobbyID or payload.lobbyID or session.lobbyID
+            Challenges.cancelFor(challenges, session.sessionID, sessions, Sessions)
+            if session.spectatingMatchID then
+                local sl, sm = findMatchInLobbies(session.spectatingMatchID)
+                if sl and sm then
+                    local spPlugin = Registry.get(sl.gameID)
+                    if spPlugin then
+                        spPlugin.onAction(sm, session, "spectate_leave", {})
+                        broadcastMatch(sm, spPlugin, "spectator_update", session.username .. " stopped spectating")
+                    end
+                end
+                session.spectatingMatchID = nil
+            end
             if lid then
-                Challenges.cancelFor(challenges, session.sessionID, sessions, Sessions)
                 local lobby = Lobby.get(lobbies, lid)
                 if lobby then
                     Lobby.leave(lobbies, lid, session)
                     broadcastLobby(lobby)
                 end
             end
-            if session.status == "SPECTATING" then
+            if session.status == "SPECTATING" or session.status == "CHALLENGED" then
                 session.status = "AVAILABLE"
-                session.spectatingMatchID = nil
             end
             sendLobbyList(senderID, msg.requestID)
             return
@@ -692,6 +963,14 @@ function Hub.run()
                     pushLog("Added " .. nl.name)
                 else
                     pushLog(tostring(lErr))
+                end
+                renderConsole()
+            elseif a == keys.u then
+                local uOk, Updater = pcall(require, "pebble.os.updater")
+                if uOk and Updater then
+                    Updater.autoCheckAndUpdate("hub", true)
+                else
+                    pushLog("Updater module missing")
                 end
                 renderConsole()
             elseif a == keys.r then

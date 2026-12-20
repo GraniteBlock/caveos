@@ -36,14 +36,16 @@ function Registry.register(plugin)
 end
 
 function Registry.loadDefaults()
-    local chessOk, chessPlugin = pcall(require, "pebble.server.games.chess")
-    if chessOk and chessPlugin then
-        local ok, err = Registry.register(chessPlugin)
-        if not ok then
-            Storage.log("ERROR", "Failed to register chess plugin: " .. tostring(err))
+    for _, modName in ipairs({ "chess", "connect4", "tictactoe" }) do
+        local ok, plugin = pcall(require, "pebble.server.games." .. modName)
+        if ok and plugin then
+            local regOk, err = Registry.register(plugin)
+            if not regOk then
+                Storage.log("ERROR", "Failed to register " .. modName .. " plugin: " .. tostring(err))
+            end
+        else
+            Storage.log("ERROR", "Failed to load " .. modName .. " plugin: " .. tostring(plugin))
         end
-    else
-        Storage.log("ERROR", "Failed to load chess plugin: " .. tostring(chessPlugin))
     end
 
     -- Auto-discover any extra plugins added to /pebble/server/games/
@@ -55,6 +57,8 @@ function Registry.loadDefaults()
                 if file:match("%.lua$")
                     and file ~= "plugin_registry.lua"
                     and file ~= "chess.lua"
+                    and file ~= "connect4.lua"
+                    and file ~= "tictactoe.lua"
                     and file:sub(1, 1) ~= "_" then
                     local modName = file:sub(1, -5)
                     local ok, mod = pcall(require, "pebble.server.games." .. modName)
