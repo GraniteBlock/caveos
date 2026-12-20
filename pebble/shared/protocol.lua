@@ -86,6 +86,12 @@ Protocol.TYPES = {
     -- Account password management
     password_change_request = true,
     password_change_result = true,
+
+    -- Wordle (Daily & Infinite)
+    wordle_state_request = true,
+    wordle_state = true,
+    wordle_guess = true,
+    wordle_next = true,
 }
 
 -- Messages allowed from a spectator (strictly read-only for matches)
@@ -113,6 +119,9 @@ Protocol.SPECTATOR_ALLOWED = {
     gps_list_request = true,
     notify_ping = true,
     directory_request = true,
+    wordle_state_request = true,
+    wordle_guess = true,
+    wordle_next = true,
 }
 
 -- Internal wired-modem cluster messages (never sent over wireless)

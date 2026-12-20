@@ -16,14 +16,40 @@ local wiredSide = nil
 local wiredModem = nil
 local hosted = false
 
+local function isModemSide(name)
+    if not peripheral or not name then return false end
+    if peripheral.hasType then
+        local ok, res = pcall(peripheral.hasType, name, "modem")
+        if ok and res then return true end
+    end
+    if peripheral.getType then
+        local ok, ty = pcall(peripheral.getType, name)
+        if ok and ty == "modem" then return true end
+    end
+    return false
+end
+
+local function isWirelessModemObj(m)
+    if type(m) ~= "table" then return false end
+    if type(m.isWireless) == "function" then
+        local ok, res = pcall(m.isWireless)
+        return ok and res == true
+    end
+    return m.isWireless == true
+end
+
 function Transport.findWirelessModem()
-    if not peripheral or not peripheral.getNames then return nil, nil end
+    if not peripheral then return nil, nil end
     local fallbackSide, fallbackModem = nil, nil
-    for _, name in ipairs(peripheral.getNames()) do
-        if peripheral.getType(name) == "modem" then
-            local m = peripheral.wrap(name)
-            if m and m.isWireless and m.isWireless() then
-                -- Prefer Ender/interdimensional modem if present
+    local checked = {}
+
+    local function checkSide(name)
+        if not name or checked[name] then return nil, nil end
+        checked[name] = true
+        if isModemSide(name) then
+            local okW, m = pcall(peripheral.wrap, name)
+            if okW and isWirelessModemObj(m) then
+                -- Prefer Pocket/Ender slot if present
                 if name == "back" or name == "top" then
                     return name, m
                 end
@@ -32,16 +58,48 @@ function Transport.findWirelessModem()
                 end
             end
         end
+        return nil, nil
     end
+
+    if peripheral.getNames then
+        for _, name in ipairs(peripheral.getNames()) do
+            local s, m = checkSide(name)
+            if s then return s, m end
+        end
+    end
+
+    local standardSides = { "back", "top", "left", "right", "bottom", "front" }
+    for _, name in ipairs(standardSides) do
+        local s, m = checkSide(name)
+        if s then return s, m end
+    end
+
+    if not fallbackSide and peripheral.find then
+        pcall(peripheral.find, "modem", function(name, obj)
+            local sideName = name
+            if (not sideName or type(sideName) ~= "string") and peripheral.getName and obj then
+                local okN, n = pcall(peripheral.getName, obj)
+                if okN then sideName = n end
+            end
+            if sideName and obj and isWirelessModemObj(obj) then
+                if not fallbackSide or sideName == "back" or sideName == "top" then
+                    fallbackSide, fallbackModem = sideName, obj
+                end
+            end
+            return false
+        end)
+    end
+
     return fallbackSide, fallbackModem
 end
 
 function Transport.findWiredModem()
-    if not peripheral or not peripheral.getNames then return nil, nil end
-    for _, name in ipairs(peripheral.getNames()) do
-        if peripheral.getType(name) == "modem" then
-            local m = peripheral.wrap(name)
-            if m and m.isWireless and not m.isWireless() then
+    if not peripheral then return nil, nil end
+    local names = peripheral.getNames and peripheral.getNames() or { "back", "top", "left", "right", "bottom", "front" }
+    for _, name in ipairs(names) do
+        if isModemSide(name) then
+            local okW, m = pcall(peripheral.wrap, name)
+            if okW and m and m.isWireless and not isWirelessModemObj(m) then
                 return name, m
             end
         end
@@ -54,7 +112,7 @@ function Transport.openWireless()
     if not side then
         return false, "No Ender/wireless modem attached"
     end
-    if rednet and rednet.open then
+    if rednet and rednet.open and (not rednet.isOpen or not rednet.isOpen(side)) then
         local ok, err = pcall(rednet.open, side)
         if not ok then
             return false, "Failed to open modem: " .. tostring(err)
@@ -81,7 +139,16 @@ function Transport.openWired()
 end
 
 function Transport.hasWireless()
-    return wirelessSide ~= nil and rednet and rednet.isOpen and rednet.isOpen(wirelessSide)
+    if not rednet or not rednet.isOpen then return false end
+    if wirelessSide and rednet.isOpen(wirelessSide) then
+        return true
+    end
+    local side = Transport.findWirelessModem()
+    if side and rednet.isOpen(side) then
+        wirelessSide = side
+        return true
+    end
+    return false
 end
 
 function Transport.hasWired()

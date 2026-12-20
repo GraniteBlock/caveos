@@ -166,6 +166,24 @@ local function buildIconList()
             },
         },
         {
+            id = "wordle",
+            label = "Wordle",
+            hint = "Daily & Inf",
+            bg = colors.green,
+            fg = colors.lime,
+            art = {
+                ".###.##.###.",
+                ".###.##.###.",
+                "............",
+                ".###.##.###.",
+                ".###.##.###.",
+                "............",
+                ".###.##.###.",
+                ".###.##.###.",
+                "............",
+            },
+        },
+        {
             id = "directory",
             label = "People",
             hint = "Online & ranks",
@@ -508,6 +526,8 @@ function PebbleOS.run()
             runModule("Connect 4", "pebble.games.connect4_ui", function(m) m.run(settings, theme) end)
         elseif app.id == "tictactoe" then
             runModule("Tic-Tac-Toe", "pebble.games.tictactoe_ui", function(m) m.run(settings, theme) end)
+        elseif app.id == "wordle" then
+            runModule("Wordle", "pebble.games.wordle_ui", function(m) m.run(settings, theme) end)
         elseif app.id == "directory" then
             runModule("People Online", "pebble.apps.directory", function(m) m.run(settings, theme) end)
         elseif app.id == "status" then
@@ -635,15 +655,21 @@ function PebbleOS.run()
                     elseif nAct == "dismissed" then
                         -- Banner dismissed cleanly
                     elseif c == 19 then
+                        local function findIcon(id)
+                            for idx = 1, #icons do
+                                if icons[idx].id == id then return icons[idx] end
+                            end
+                            return nil
+                        end
                         -- Dock bar taps
                         if b >= 2 and b <= 7 then
-                            chosenApp = icons[1] -- Msgs
+                            chosenApp = findIcon("messages")
                             break
                         elseif b >= 8 and b <= 13 then
-                            chosenApp = icons[2] -- GPS
+                            chosenApp = findIcon("gps")
                             break
                         elseif b >= 14 and b <= 19 then
-                            chosenApp = icons[11] -- Set
+                            chosenApp = findIcon("settings")
                             break
                         elseif b >= 20 then
                             page = (page % totalPages) + 1
@@ -681,6 +707,11 @@ function PebbleOS.run()
         osMainLoop,
         function()
             while not shouldExit do
+                if not Transport.hasWireless() then
+                    if Transport.openWireless() then
+                        os.queueEvent("pebble_gps_refreshed")
+                    end
+                end
                 if Transport.hasWireless() then
                     pcall(GpsClient.pingPresence, settings)
                     pcall(GpsClient.pushBackgroundFix, settings, 1.0)

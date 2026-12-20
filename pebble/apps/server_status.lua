@@ -20,7 +20,8 @@ end
 function StatusApp.run(settings, theme)
     local info = nil
     local errText = nil
-    if ClientNet.ensureModem() then
+    local mOk, mErr = ClientNet.ensureModem()
+    if mOk then
         local net = ClientNet.new()
         local ok, err = ClientNet.connectAndJoin(net, settings.username, 3, settings.authToken)
         if ok then
@@ -35,7 +36,7 @@ function StatusApp.run(settings, theme)
             errText = tostring(err)
         end
     else
-        errText = "No Ender Modem"
+        errText = mErr or "Craft Pocket+EnderModem"
     end
 
     local _, h = term.getSize()

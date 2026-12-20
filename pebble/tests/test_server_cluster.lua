@@ -144,6 +144,24 @@ function ServerTests.run(assertFn)
     assertFn(Protocol.TYPES["msg_create_group"] == true and Protocol.SPECTATOR_ALLOWED["msg_group_add"] == true, "Group chat protocol enabled")
     assertFn(Protocol.TYPES["gps_update"] == true and Protocol.SPECTATOR_ALLOWED["gps_list_request"] == true, "GPS protocol enabled")
     assertFn(Protocol.TYPES["notify_ping"] == true and Protocol.SPECTATOR_ALLOWED["notify_ping"] == true, "Notify presence protocol enabled")
+    assertFn(Protocol.TYPES["wordle_guess"] == true and Protocol.SPECTATOR_ALLOWED["wordle_next"] == true, "Wordle protocol enabled")
+
+    -- Wordle Daily + Infinite engine tests
+    local Wordle = require("pebble.shared.wordle")
+    assertFn(Wordle.evaluate("FLINT", "FLINT") == "GGGGG", "Wordle exact match evaluates to GGGGG")
+    assertFn(Wordle.evaluate("KEBAB", "ABBEY") == "XYGYY", "Wordle 2-pass duplicate letter evaluation accurate")
+    assertFn(Wordle.evaluate("OOOOH", "ROBOT") == "XGYGX", "Wordle extra duplicate letters marked gray when exhausted")
+    local dw1 = Wordle.pickDailyWord(20807)
+    local dw2 = Wordle.pickDailyWord(20807)
+    assertFn(type(dw1) == "string" and #dw1 == 5 and dw1 == dw2, "Daily Wordle deterministic for same dayKey")
+    local okBadW = Wordle.isValidGuess("AAAAA")
+    local okGoodW = Wordle.isValidGuess("crane")
+    assertFn(okBadW == false and okGoodW == true, "Wordle validates real guesses and blocks repeated spam")
+    local kb = Wordle.computeKeyboard({
+        { word = "ROBOT", eval = "XYGXX" },
+        { word = "CRANE", eval = "XXGXY" },
+    })
+    assertFn(kb["B"] == "G" and kb["O"] == "Y" and kb["C"] == "X", "Wordle keyboard keeps strongest clue per letter")
 end
 
 return ServerTests

@@ -661,14 +661,15 @@ function Screens.run(settings, theme, displayTarget)
     local net = ClientNet.new()
 
     -- Verify Ender/wireless modem is attached (strictly online-only).
-    local mOk = ClientNet.ensureModem()
+    local mOk, mErr = ClientNet.ensureModem()
     while not mOk do
-        showNotice(target, theme, "No Ender Modem", "Attach an Ender Modem", "to play on Pebble Server.", "[R] Retry  [Q] Back")
+        local hint = (mErr and tostring(mErr) ~= "No Ender/wireless modem attached") and tostring(mErr) or "Craft Pocket + Ender Modem"
+        showNotice(target, theme, "No Ender Modem", hint, "together (not in inventory).", "[R] Retry  [Q] Back")
         local ev, a = os.pullEvent()
         if ev == "char" then
             local ch = tostring(a):lower()
             if ch == "q" then return end
-            if ch == "r" then mOk = ClientNet.ensureModem() end
+            if ch == "r" then mOk, mErr = ClientNet.ensureModem() end
         elseif ev == "key" then
             if a == keys.escape then return end
         end

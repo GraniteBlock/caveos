@@ -6,7 +6,7 @@ local config = {}
 
 config.osName = "PebbleOS"
 config.appName = "Pebble Chess"
-config.version = "1.3.7"
+config.version = "1.3.9"
 config.protocolVersion = 1
 
 config.network = {
@@ -115,6 +115,7 @@ config.paths = {
     serverGroups = "/pebble_data/server/groups.tbl",
     serverDms = "/pebble_data/server/dms.tbl",
     serverLocations = "/pebble_data/server/locations.tbl",
+    serverWordle = "/pebble_data/server/wordle.tbl",
     gpsHost = "/pebble_data/gps_host.tbl",
     serverMatchesDir = "/pebble_data/server/matches",
     serverPluginsDir = "/pebble/server/games",

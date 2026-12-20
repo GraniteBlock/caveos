@@ -15,6 +15,7 @@ local Lobby = require("pebble.server.lobby")
 local Cluster = require("pebble.server.cluster")
 local ServerPersistence = require("pebble.server.persistence")
 local Console = require("pebble.server.console")
+local Wordle = require("pebble.shared.wordle")
 
 local Hub = {}
 
@@ -101,6 +102,9 @@ function Hub.run()
     local groups = Storage.loadTable(config.paths.serverGroups, {})
     local dms = Storage.loadTable(config.paths.serverDms, {})
     local locations = Storage.loadTable(config.paths.serverLocations, {})
+    local wordleData = Storage.loadTable(config.paths.serverWordle, { players = {}, dailyBoards = {} })
+    if type(wordleData.players) ~= "table" then wordleData.players = {} end
+    if type(wordleData.dailyBoards) ~= "table" then wordleData.dailyBoards = {} end
     local lastChatAt = {}
     local lastGpsSaveAt = {}
     local consoleView = "lobbies"
@@ -1111,6 +1115,245 @@ function Hub.run()
                 online = online,
                 leaders = leaders,
             }, { requestID = msg.requestID, success = true }))
+            return
+        end
+
+        local function ensureWordlePlayer(username)
+            local lower = tostring(username or ""):lower()
+            local p = wordleData.players[lower]
+            if type(p) ~= "table" then
+                p = {
+                    username = username,
+                    stats = {
+                        dailyPlayed = 0,
+                        dailyWins = 0,
+                        dailyStreak = 0,
+                        dailyBest = 0,
+                        lastDailyWinKey = 0,
+                        infPlayed = 0,
+                        infWins = 0,
+                        infStreak = 0,
+                        infBest = 0,
+                    },
+                    daily = nil,
+                    infinite = nil,
+                }
+                wordleData.players[lower] = p
+            end
+            p.username = username
+            if type(p.stats) ~= "table" then
+                p.stats = {
+                    dailyPlayed = 0, dailyWins = 0, dailyStreak = 0, dailyBest = 0, lastDailyWinKey = 0,
+                    infPlayed = 0, infWins = 0, infStreak = 0, infBest = 0,
+                }
+            end
+            local dayKey = Wordle.getDayKey()
+            if type(p.daily) ~= "table" or p.daily.dayKey ~= dayKey then
+                p.daily = {
+                    dayKey = dayKey,
+                    secret = Wordle.pickDailyWord(dayKey),
+                    guesses = {},
+                    status = "playing",
+                }
+                Storage.saveTable(config.paths.serverWordle, wordleData)
+            end
+            if type(p.infinite) ~= "table" or type(p.infinite.secret) ~= "string" then
+                p.infinite = {
+                    round = 1,
+                    secret = Wordle.pickInfiniteWord(nil, #Wordle.WORDS),
+                    guesses = {},
+                    status = "playing",
+                }
+                Storage.saveTable(config.paths.serverWordle, wordleData)
+            end
+            return p, dayKey
+        end
+
+        local function buildWordlePayload(username, reqMode)
+            local mode = (reqMode == "infinite") and "infinite" or "daily"
+            local p, dayKey = ensureWordlePlayer(username)
+            local cur = (mode == "daily") and p.daily or p.infinite
+
+            local dailyLeaders = {}
+            local dayBoard = wordleData.dailyBoards[tostring(dayKey)]
+            if type(dayBoard) == "table" then
+                for _, row in pairs(dayBoard) do
+                    if type(row) == "table" and row.username then
+                        dailyLeaders[#dailyLeaders + 1] = {
+                            username = row.username,
+                            tries = row.tries or 6,
+                            won = row.won == true,
+                            updatedAt = row.updatedAt or 0,
+                        }
+                    end
+                end
+            end
+            table.sort(dailyLeaders, function(a, b)
+                if a.won ~= b.won then return a.won end
+                if a.tries ~= b.tries then return a.tries < b.tries end
+                return (a.updatedAt or 0) < (b.updatedAt or 0)
+            end)
+            while #dailyLeaders > 10 do table.remove(dailyLeaders) end
+
+            local infLeaders = {}
+            for _, pl in pairs(wordleData.players) do
+                if type(pl) == "table" and pl.username and type(pl.stats) == "table" then
+                    if (pl.stats.infWins or 0) > 0 or (pl.stats.infBest or 0) > 0 then
+                        infLeaders[#infLeaders + 1] = {
+                            username = pl.username,
+                            bestStreak = pl.stats.infBest or 0,
+                            curStreak = pl.stats.infStreak or 0,
+                            wins = pl.stats.infWins or 0,
+                        }
+                    end
+                end
+            end
+            table.sort(infLeaders, function(a, b)
+                if a.bestStreak ~= b.bestStreak then return a.bestStreak > b.bestStreak end
+                if a.wins ~= b.wins then return a.wins > b.wins end
+                return a.username:lower() < b.username:lower()
+            end)
+            while #infLeaders > 10 do table.remove(infLeaders) end
+
+            local outGuesses = {}
+            for i = 1, #(cur.guesses or {}) do
+                local g = cur.guesses[i]
+                outGuesses[i] = { word = g.word, eval = g.eval }
+            end
+
+            return {
+                mode = mode,
+                dayKey = dayKey,
+                dateLabel = Wordle.formatDate(),
+                roundNumber = (mode == "infinite") and (cur.round or 1) or 1,
+                guesses = outGuesses,
+                status = cur.status or "playing",
+                answer = (cur.status == "won" or cur.status == "lost") and cur.secret or nil,
+                stats = {
+                    dailyPlayed = p.stats.dailyPlayed or 0,
+                    dailyWins = p.stats.dailyWins or 0,
+                    dailyStreak = p.stats.dailyStreak or 0,
+                    dailyBest = p.stats.dailyBest or 0,
+                    infPlayed = p.stats.infPlayed or 0,
+                    infWins = p.stats.infWins or 0,
+                    infStreak = p.stats.infStreak or 0,
+                    infBest = p.stats.infBest or 0,
+                },
+                dailyLeaders = dailyLeaders,
+                infLeaders = infLeaders,
+            }
+        end
+
+        if mtype == "wordle_state_request" then
+            local mode = (payload.mode == "infinite") and "infinite" or "daily"
+            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("wordle_state", buildWordlePayload(session.username, mode), {
+                requestID = msg.requestID,
+                success = true,
+            }))
+            return
+        end
+
+        if mtype == "wordle_guess" then
+            local mode = (payload.mode == "infinite") and "infinite" or "daily"
+            local p, dayKey = ensureWordlePlayer(session.username)
+            local cur = (mode == "daily") and p.daily or p.infinite
+            if cur.status ~= "playing" then
+                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("wordle_state", buildWordlePayload(session.username, mode), {
+                    requestID = msg.requestID,
+                    success = true,
+                }))
+                return
+            end
+            local okWord, cleanOrErr = Wordle.isValidGuess(payload.guess)
+            if not okWord then
+                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "invalid_word", cleanOrErr))
+                return
+            end
+            local word = cleanOrErr
+            local eval = Wordle.evaluate(word, cur.secret)
+            cur.guesses[#cur.guesses + 1] = { word = word, eval = eval }
+
+            if word == cur.secret then
+                cur.status = "won"
+                if mode == "daily" then
+                    p.stats.dailyPlayed = (p.stats.dailyPlayed or 0) + 1
+                    p.stats.dailyWins = (p.stats.dailyWins or 0) + 1
+                    if p.stats.lastDailyWinKey == (dayKey - 1) then
+                        p.stats.dailyStreak = (p.stats.dailyStreak or 0) + 1
+                    elseif p.stats.lastDailyWinKey ~= dayKey then
+                        p.stats.dailyStreak = 1
+                    end
+                    p.stats.lastDailyWinKey = dayKey
+                    if p.stats.dailyStreak > (p.stats.dailyBest or 0) then
+                        p.stats.dailyBest = p.stats.dailyStreak
+                    end
+                    local dk = tostring(dayKey)
+                    if type(wordleData.dailyBoards[dk]) ~= "table" then
+                        wordleData.dailyBoards[dk] = {}
+                    end
+                    wordleData.dailyBoards[dk][session.username:lower()] = {
+                        username = session.username,
+                        tries = #cur.guesses,
+                        won = true,
+                        updatedAt = Storage.nowEpoch(),
+                    }
+                    pushLog(session.username .. " solved Daily Wordle in " .. tostring(#cur.guesses) .. "/6")
+                else
+                    p.stats.infPlayed = (p.stats.infPlayed or 0) + 1
+                    p.stats.infWins = (p.stats.infWins or 0) + 1
+                    p.stats.infStreak = (p.stats.infStreak or 0) + 1
+                    if p.stats.infStreak > (p.stats.infBest or 0) then
+                        p.stats.infBest = p.stats.infStreak
+                    end
+                end
+            elseif #cur.guesses >= 6 then
+                cur.status = "lost"
+                if mode == "daily" then
+                    p.stats.dailyPlayed = (p.stats.dailyPlayed or 0) + 1
+                    p.stats.dailyStreak = 0
+                    local dk = tostring(dayKey)
+                    if type(wordleData.dailyBoards[dk]) ~= "table" then
+                        wordleData.dailyBoards[dk] = {}
+                    end
+                    wordleData.dailyBoards[dk][session.username:lower()] = {
+                        username = session.username,
+                        tries = 7,
+                        won = false,
+                        updatedAt = Storage.nowEpoch(),
+                    }
+                else
+                    p.stats.infPlayed = (p.stats.infPlayed or 0) + 1
+                    p.stats.infStreak = 0
+                end
+            end
+
+            Storage.saveTable(config.paths.serverWordle, wordleData)
+            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("wordle_state", buildWordlePayload(session.username, mode), {
+                requestID = msg.requestID,
+                success = true,
+            }))
+            return
+        end
+
+        if mtype == "wordle_next" then
+            local p = ensureWordlePlayer(session.username)
+            local prev = p.infinite
+            if prev and prev.status == "playing" and #(prev.guesses or {}) > 0 then
+                p.stats.infPlayed = (p.stats.infPlayed or 0) + 1
+                p.stats.infStreak = 0
+            end
+            local nextRound = ((prev and prev.round) or 0) + 1
+            p.infinite = {
+                round = nextRound,
+                secret = Wordle.pickInfiniteWord(prev and prev.secret, nextRound),
+                guesses = {},
+                status = "playing",
+            }
+            Storage.saveTable(config.paths.serverWordle, wordleData)
+            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("wordle_state", buildWordlePayload(session.username, "infinite"), {
+                requestID = msg.requestID,
+                success = true,
+            }))
             return
         end
 

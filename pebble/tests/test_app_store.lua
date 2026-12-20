@@ -46,6 +46,22 @@ function AppStoreTests.run(assertFn)
     local Updater = require("pebble.os.updater")
     local stale = Updater.parseManifest('{"version":"1.3.3","files":{"install.lua":{"hash":"00000000"}}}', "hub")
     assertFn(stale ~= nil and stale.staleRemote == true and #stale.changed == 0, "Stale older remote version.json ignored safely")
+
+    local Transport = require("pebble.shared.transport")
+    local oldPeriph = _G.peripheral
+    _G.peripheral = {
+        getNames = function() return { "left", "back" } end,
+        hasType = function(side, ty) return (side == "left" or side == "back") and ty == "modem" end,
+        getType = function(side) return side == "left" and "modem" or "peripheral_hub" end,
+        wrap = function(side)
+            if side == "left" then return { isWireless = function() return false end } end
+            if side == "back" then return { isWireless = function() return true end } end
+            return nil
+        end,
+    }
+    local wSide = Transport.findWirelessModem()
+    _G.peripheral = oldPeriph
+    assertFn(wSide == "back", "Wireless modem detected via hasType even when getType differs")
 end
 
 return AppStoreTests

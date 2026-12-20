@@ -15,6 +15,7 @@ local POCKET_FILES = {
     "pebble/shared/palette.lua",
     "pebble/shared/protocol.lua",
     "pebble/shared/transport.lua",
+    "pebble/shared/wordle.lua",
     "pebble/core/board.lua",
     "pebble/core/chess.lua",
     "pebble/core/notation.lua",
@@ -39,6 +40,7 @@ local POCKET_FILES = {
     "pebble/apps/mail.lua",
     "pebble/apps/directory.lua",
     "pebble/apps/server_status.lua",
+    "pebble/games/wordle_ui.lua",
     "startup.lua",
     "pebble/tests/test_app_store.lua",
     "pebble/tests/test_runner.lua",
@@ -51,6 +53,7 @@ local SERVER_FILES = {
     "pebble/shared/palette.lua",
     "pebble/shared/protocol.lua",
     "pebble/shared/transport.lua",
+    "pebble/shared/wordle.lua",
     "pebble/core/board.lua",
     "pebble/core/chess.lua",
     "pebble/core/notation.lua",
@@ -115,7 +118,7 @@ local function pickRole()
     term.clear()
     term.setCursorPos(1, 1)
     term.setTextColor(colors.lime)
-    print("PebbleOS Installer v1.3.7")
+    print("PebbleOS Installer v1.3.9")
     term.setTextColor(colors.white)
     print("")
     print("Choose this computer's role:")
@@ -252,7 +255,7 @@ if role == "gps" then
     local gz = readCoord("Z")
     writeAtomic("/pebble_data/gps_host.tbl", textutils.serialize({ x = gx, y = gy, z = gz }))
 end
-writeAtomic("/pebble_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.3.7" }))
+writeAtomic("/pebble_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.3.9" }))
 
 term.setTextColor(colors.lime)
 print("")

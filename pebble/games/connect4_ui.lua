@@ -129,10 +129,13 @@ end
 
 function Connect4UI.run(settings, theme)
     local net = ClientNet.new()
-    if not ClientNet.ensureModem() then
+    local mOk, mErr = ClientNet.ensureModem()
+    if not mOk then
         term.setBackgroundColor(theme.interface.background); term.clear()
         writePad(1, " No Ender Modem", theme.interface.text, theme.interface.error)
-        writePad(4, " Attach an Ender Modem", theme.interface.text, theme.interface.background)
+        writePad(4, " Craft Pocket+EnderModem", theme.interface.text, theme.interface.background)
+        writePad(5, " together to attach it.", theme.interface.muted, theme.interface.background)
+        if mErr then writePad(7, " " .. tostring(mErr), theme.interface.muted, theme.interface.background) end
         writePad(20, " Press any key...", theme.interface.text, theme.interface.panel)
         Storage.waitAnyKey(); return
     end
