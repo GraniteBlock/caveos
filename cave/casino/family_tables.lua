@@ -12,8 +12,15 @@ local SUITS = { "S", "H", "D", "C" }
 
 function FamilyTables.initStationFields(st)
     st.gofish = {
-        started = false, deck = {}, seats = {}, turnIdx = 1, targetIdx = 2,
-        selRankIdx = 1, peek = false, winner = nil, lastAction = "Connect Phones (#code) or +SEAT",
+        started = false, deck = {},
+        seats = {
+            { name = "Seat 1", hand = {}, books = {} },
+            { name = "Seat 2", hand = {}, books = {} },
+            { name = "Seat 3", hand = {}, books = {} },
+            { name = "Seat 4", hand = {}, books = {} },
+        },
+        turnIdx = 1, targetIdx = 2,
+        selRankIdx = 1, peek = false, winner = nil, lastAction = "4 Seats Ready! Deal Go Fish or Connect",
     }
     st.c4 = {
         board = {}, vsBot = true, turn = 1, winner = 0, lastCol = nil,
@@ -21,15 +28,17 @@ function FamilyTables.initStationFields(st)
     }
     for r = 1, 6 do st.c4.board[r] = { 0, 0, 0, 0, 0, 0, 0 } end
     st.shutbox = {
-        started = false, seats = { { name = "P1", total = nil } }, turnIdx = 1,
+        started = false,
+        seats = { { name = "P1", total = nil }, { name = "P2", total = nil }, { name = "P3", total = nil }, { name = "P4", total = nil } },
+        turnIdx = 1,
         open = { true, true, true, true, true, true, true, true, true },
         picked = {}, d1 = 0, d2 = 0, rolled = false, winner = nil,
-        status = "Tap START (or +PLAYER for 2-4P)",
+        status = "4 Players Ready! Tap START",
     }
     st.memory = {
-        started = false, players = { "P1" }, scores = { 0 }, turn = 1,
+        started = false, players = { "P1", "P2", "P3", "P4" }, scores = { 0, 0, 0, 0 }, turn = 1,
         cards = {}, matched = {}, pick1 = nil, pick2 = nil, mismatchLock = false,
-        flips = 0, status = "Tap START for 4x4 Memory Match",
+        flips = 0, status = "Tap START for 4-Player Memory Match",
     }
     st.mancala = {
         pits = { 4,4,4,4,4,4, 0, 4,4,4,4,4,4, 0 },

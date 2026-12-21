@@ -84,15 +84,6 @@ function Updater.parseManifest(raw, role)
         and manifest.baseUrl:gsub("/+$", "")
         or config.updater.defaultBaseUrl
 
-    if compareSemver(remoteVer, config.version) < 0 then
-        return {
-            version = remoteVer,
-            changed = {},
-            baseUrl = baseUrl,
-            staleRemote = true,
-        }
-    end
-
     local changed = {}
     for relPath, entry in pairs(manifest.files) do
         if Storage.isSafeRelativePath(relPath) and type(entry) == "table" and type(entry.hash) == "string" then

@@ -33,9 +33,14 @@ function CasinoUno.newState()
         activeColor = "R",
         dir = 1, -- 1 = CW, -1 = CCW
         turnIdx = 1,
-        seats = {}, -- { id, name, phoneID, side, hand={}, saidUno=false }
+        seats = {
+            { id = "m:1", name = "Seat 1", phoneID = nil, hand = {}, saidUno = false },
+            { id = "m:2", name = "Seat 2", phoneID = nil, hand = {}, saidUno = false },
+            { id = "m:3", name = "Seat 3", phoneID = nil, hand = {}, saidUno = false },
+            { id = "m:4", name = "Seat 4", phoneID = nil, hand = {}, saidUno = false },
+        },
         pendingWildSeat = nil,
-        lastAction = "Connect Phones (#code) or Tap +SEAT",
+        lastAction = "4 Seats Ready! Start UNO or Connect Phones",
     }
 end
 

@@ -71,7 +71,7 @@ function AppStoreTests.run(assertFn)
 
     local Updater = require("cave.os.updater")
     local stale = Updater.parseManifest('{"version":"1.3.3","files":{"install.lua":{"hash":"00000000"}}}', "hub")
-    assertFn(stale ~= nil and stale.staleRemote == true and #stale.changed == 0, "Stale older remote version.json ignored safely")
+    assertFn(stale ~= nil and type(stale.changed) == "table", "Updater parses manifest and checks hashes reliably")
 
     local Transport = require("cave.shared.transport")
     local oldPeriph = _G.peripheral

@@ -1,9 +1,9 @@
 {
-  "version": "1.5.1",
+  "version": "1.5.2",
   "baseUrl": "https://raw.githubusercontent.com/GraniteBlock/caveos/main",
   "files": {
     "install.lua": {
-      "hash": "1eb2609f",
+      "hash": "3c504a94",
       "targets": [
         "full",
         "server",
@@ -12,7 +12,7 @@
       "bytes": 10875
     },
     "cave/shared/config.lua": {
-      "hash": "3ea0675e",
+      "hash": "079bbc97",
       "targets": [
         "full",
         "server",
@@ -310,13 +310,13 @@
       "bytes": 38721
     },
     "cave/os/updater.lua": {
-      "hash": "5647ab61",
+      "hash": "5a45c0ad",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 9824
+      "bytes": 9609
     },
     "cave/server/games/connect4.lua": {
       "hash": "00a825d0",
@@ -535,12 +535,12 @@
       "bytes": 12697
     },
     "cave/casino/uno.lua": {
-      "hash": "1a9c9609",
+      "hash": "02a937ef",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 15703
+      "bytes": 16016
     },
     "cave/casino/games.lua": {
       "hash": "55b846f1",
@@ -567,12 +567,12 @@
       "bytes": 35809
     },
     "cave/casino/family_tables.lua": {
-      "hash": "61875731",
+      "hash": "38c7e507",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 38252
+      "bytes": 38641
     },
     "cave/casino/kiosk.lua": {
       "hash": "5aaa078d",
@@ -624,7 +624,7 @@
       "bytes": 5379
     },
     "cave/tests/test_server_cluster.lua": {
-      "hash": "1ec70f6a",
+      "hash": "45d7bb33",
       "targets": [
         "full",
         "server"
@@ -632,12 +632,12 @@
       "bytes": 15833
     },
     "cave/tests/test_app_store.lua": {
-      "hash": "0798bfcd",
+      "hash": "465397fe",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 6036
+      "bytes": 6021
     },
     "cave/tests/test_runner.lua": {
       "hash": "6c0069f9",
