@@ -1135,6 +1135,44 @@ function Hub.run()
         return nil, nil
     end
 
+    local ops = {
+        sendToSession = sendToSession,
+        broadcastLobby = broadcastLobby,
+        broadcastMatch = broadcastMatch,
+        recordPhonePresence = recordPhonePresence,
+        buildGpsList = buildGpsList,
+        dmThreadId = dmThreadId,
+        canAccessThread = canAccessThread,
+        getThreadMessages = getThreadMessages,
+        buildThreadsFor = buildThreadsFor,
+        saveCoins = saveCoins,
+        saveMarket = saveMarket,
+        buildMarketList = buildMarketList,
+        findMarketListing = findMarketListing,
+        bjMakeDeck = bjMakeDeck,
+        bjValue = bjValue,
+        bjPublicState = bjPublicState,
+        getRole = getRole,
+        isOwnerSession = isOwnerSession,
+        isAdminSession = isAdminSession,
+        currentDayKey = currentDayKey,
+        ensureCoinWallet = ensureCoinWallet,
+        pushCoinTx = pushCoinTx,
+        verifyExpPasswordToken = verifyExpPasswordToken,
+        canAccessCoins = canAccessCoins,
+        buildAllThreadsForAdmin = buildAllThreadsForAdmin,
+        buildAdminPlayers = buildAdminPlayers,
+        buildAdminStatus = buildAdminStatus,
+        buildCoinsState = buildCoinsState,
+        performAdminAction = performAdminAction,
+        renderConsole = renderConsole,
+        sendReply = sendReply,
+        sendLobbyList = sendLobbyList,
+        broadcastLobbyList = broadcastLobbyList,
+        findMatchInLobbies = findMatchInLobbies,
+        pushLog = pushLog,
+    }
+
     local function handleMessage(senderID, msg)
         local valid, err = Protocol.validate(msg)
         if not valid then
@@ -1162,7 +1200,7 @@ function Hub.run()
                 }, { requestID = msg.requestID, success = false }))
                 return
             end
-            if adminState.maintenance and getRole(payload.username) == "player" then
+            if adminState.maintenance and ops.getRole(payload.username) == "player" then
                 Transport.send(senderID, Protocol.makeEnvelope("join_result", {
                     message = tostring(adminState.maintenanceMsg or "Server maintenance"),
                     code = "maintenance",
@@ -1202,7 +1240,7 @@ function Hub.run()
                     updatedAt = nowMs,
                 }
                 Storage.saveTable(config.paths.serverAccounts, accounts)
-                pushLog("Registered account: " .. payload.username)
+                ops.pushLog("Registered account: " .. payload.username)
             else
                 local okPw = Auth.verifyServer(authToken, acct.salt, acct.hash)
                 if not okPw then
@@ -1211,7 +1249,7 @@ function Hub.run()
                     local lockMs = ((config.profiles and config.profiles.lockoutSeconds) or 15) * 1000
                     if count >= maxFails then
                         loginFailures[failKey] = { count = 0, lockedUntil = nowMs + lockMs }
-                        pushLog("Login locked: " .. payload.username .. " (#" .. senderID .. ")")
+                        ops.pushLog("Login locked: " .. payload.username .. " (#" .. senderID .. ")")
                     else
                         loginFailures[failKey] = { count = count, lockedUntil = nil }
                     end
@@ -1231,12 +1269,12 @@ function Hub.run()
                 }, { requestID = msg.requestID, success = false }))
                 return
             end
-            recordPhonePresence(session.username, senderID, nowMs)
+            ops.recordPhonePresence(session.username, senderID, nowMs)
 
             local resumeSnap = nil
             local resumeLobby = nil
             if reconnected and session.activeMatchID then
-                local l, m = findMatchInLobbies(session.activeMatchID)
+                local l, m = ops.findMatchInLobbies(session.activeMatchID)
                 if l and m and m.status ~= "checkmate" and m.status ~= "stalemate" and m.status ~= "draw" and m.status ~= "resigned" and m.status ~= "abandoned" then
                     local plugin = Registry.get(m.gameID or l.gameID)
                     if plugin and plugin.onReconnect then
@@ -1246,7 +1284,7 @@ function Hub.run()
                         session.status = "IN GAME"
                         resumeSnap = plugin.getPublicSnapshot(m)
                         resumeLobby = l.id
-                        broadcastMatch(m, plugin, "position_update", session.username .. " reconnected")
+                        ops.broadcastMatch(m, plugin, "position_update", session.username .. " reconnected")
                     end
                 else
                     session.activeMatchID = nil
@@ -1261,12 +1299,12 @@ function Hub.run()
                 if session.lobbyID then
                     local prevLobby = Lobby.get(lobbies, session.lobbyID)
                     if prevLobby and (#cancelled > 0 or prevLobby.members[session.sessionID]) then
-                        broadcastLobby(prevLobby)
+                        ops.broadcastLobby(prevLobby)
                     end
                 end
             end
 
-            pushLog((reconnected and "Reconnected: " or "Joined: ") .. session.username .. " (#" .. senderID .. ")")
+            ops.pushLog((reconnected and "Reconnected: " or "Joined: ") .. session.username .. " (#" .. senderID .. ")")
             Transport.send(senderID, Protocol.makeEnvelope("join_result", {
                 sessionID = session.sessionID,
                 username = session.username,
@@ -1282,8 +1320,8 @@ function Hub.run()
             -- Push updated thread list containing the newly joined player to all other online sessions
             for _, otherSession in pairs(sessions.byId) do
                 if otherSession and otherSession.connected and otherSession.sessionID ~= session.sessionID then
-                    sendToSession(otherSession, Protocol.makeEnvelope("msg_threads", {
-                        threads = buildThreadsFor(otherSession),
+                    ops.sendToSession(otherSession, Protocol.makeEnvelope("msg_threads", {
+                        threads = ops.buildThreadsFor(otherSession),
                     }, { success = true }))
                 end
             end
@@ -1291,7 +1329,7 @@ function Hub.run()
         end
 
         if mtype == "lobby_list_request" then
-            sendLobbyList(senderID, msg.requestID)
+            ops.sendLobbyList(senderID, msg.requestID)
             return
         end
 
@@ -1315,7 +1353,7 @@ function Hub.run()
                         updatedAt = nowReg,
                     }
                     Storage.saveTable(config.paths.serverAccounts, accounts)
-                    pushLog("Registered account: " .. targetUsername)
+                    ops.pushLog("Registered account: " .. targetUsername)
                 elseif not Auth.verifyServer(tok, acct.salt, acct.hash) then
                     return
                 end
@@ -1333,7 +1371,7 @@ function Hub.run()
             z = math.floor(z * 10 + 0.5) / 10
             local lower = targetUsername:lower()
             local now = Storage.nowEpoch()
-            recordPhonePresence(targetUsername, senderID, now)
+            ops.recordPhonePresence(targetUsername, senderID, now)
             local prev = locations[lower]
             locations[lower] = {
                 username = targetUsername,
@@ -1371,16 +1409,16 @@ function Hub.run()
                         updatedAt = now,
                     }
                     Storage.saveTable(config.paths.serverAccounts, accounts)
-                    pushLog("Registered account: " .. targetUsername)
+                    ops.pushLog("Registered account: " .. targetUsername)
                 elseif not Auth.verifyServer(tok, acct.salt, acct.hash) then
                     return
                 end
             else
                 Sessions.touch(authSession, now)
             end
-            recordPhonePresence(targetUsername, senderID, now)
+            ops.recordPhonePresence(targetUsername, senderID, now)
             Transport.send(senderID, Protocol.makeEnvelope("role_update", {
-                role = getRole(targetUsername),
+                role = ops.getRole(targetUsername),
                 ownerUsername = adminState.ownerUsername,
                 expEnabled = adminState.expEnabled,
             }, { success = true }))
@@ -1407,7 +1445,7 @@ function Hub.run()
         -- Enforce spectator read-only permissions server-side.
         if session.status == "SPECTATING" and not Protocol.SPECTATOR_ALLOWED[mtype] then
             if mtype == "move_request" or mtype == "resign_request" or mtype == "draw_offer" or mtype == "draw_response" or mtype == "action_request" then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "forbidden", "Spectators have read-only access"))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "forbidden", "Spectators have read-only access"))
                 return
             end
         end
@@ -1421,7 +1459,7 @@ function Hub.run()
                 requestID = msg.requestID,
                 success = true,
             })
-            sendReply(senderID, session, msg.requestID, env)
+            ops.sendReply(senderID, session, msg.requestID, env)
             return
         end
 
@@ -1429,7 +1467,7 @@ function Hub.run()
             local oldToken = payload.oldToken
             local newToken = payload.newToken
             if type(oldToken) ~= "string" or type(newToken) ~= "string" or #newToken < 16 then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("password_change_result", {
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("password_change_result", {
                     message = "Invalid password data",
                 }, { requestID = msg.requestID, success = false }))
                 return
@@ -1437,7 +1475,7 @@ function Hub.run()
             local lowerUser = session.username:lower()
             local acct = accounts[lowerUser]
             if not acct or not Auth.verifyServer(oldToken, acct.salt, acct.hash) then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("password_change_result", {
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("password_change_result", {
                     message = "Current password incorrect",
                 }, { requestID = msg.requestID, success = false }))
                 return
@@ -1447,15 +1485,15 @@ function Hub.run()
             acct.hash = newHash
             acct.updatedAt = Storage.nowEpoch()
             Storage.saveTable(config.paths.serverAccounts, accounts)
-            pushLog("Password updated: " .. session.username)
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("password_change_result", {
+            ops.pushLog("Password updated: " .. session.username)
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("password_change_result", {
                 message = "Password updated",
             }, { requestID = msg.requestID, success = true }))
             return
         end
 
         if mtype == "chat_history_request" then
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("chat_history", {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("chat_history", {
                 messages = chatHistory,
             }, { requestID = msg.requestID, success = true }))
             return
@@ -1463,17 +1501,17 @@ function Hub.run()
 
         if mtype == "chat_send" then
             if adminState.muted[session.username:lower()] then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "muted", "You are muted"))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "muted", "You are muted"))
                 return
             end
             local text = type(payload.text) == "string" and payload.text:gsub("^%s+", ""):gsub("%s+$", "") or ""
             if text == "" then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "empty_message", "Message is empty"))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "empty_message", "Message is empty"))
                 return
             end
             local now = Storage.nowEpoch()
             if lastChatAt[session.sessionID] and (now - lastChatAt[session.sessionID]) < 500 then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "rate_limit", "Slow down a moment"))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "rate_limit", "Slow down a moment"))
                 return
             end
             lastChatAt[session.sessionID] = now
@@ -1488,9 +1526,9 @@ function Hub.run()
             Storage.saveTable(config.paths.serverChat, chatHistory)
             local broadcastEnv = Protocol.makeEnvelope("chat_message", entry, { success = true })
             for _, s in pairs(sessions.byId) do
-                if s.connected then sendToSession(s, broadcastEnv) end
+                if s.connected then ops.sendToSession(s, broadcastEnv) end
             end
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("action_result", {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("action_result", {
                 message = "Sent",
             }, { requestID = msg.requestID, success = true }))
             return
@@ -1499,7 +1537,7 @@ function Hub.run()
         if mtype == "mail_list_request" then
             local key = session.username:lower()
             local inbox = mailboxes[key] or {}
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("mail_list", {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("mail_list", {
                 messages = inbox,
             }, { requestID = msg.requestID, success = true }))
             return
@@ -1510,13 +1548,13 @@ function Hub.run()
             local body = type(payload.body) == "string" and payload.body:gsub("^%s+", ""):gsub("%s+$", "") or ""
             local validName = Storage.isValidUsername(recipient)
             if not validName then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("mail_result", {
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("mail_result", {
                     message = "Invalid username",
                 }, { requestID = msg.requestID, success = false }))
                 return
             end
             if body == "" then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("mail_result", {
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("mail_result", {
                     message = "Message is empty",
                 }, { requestID = msg.requestID, success = false }))
                 return
@@ -1533,12 +1571,12 @@ function Hub.run()
             table.insert(mailboxes[key], 1, item)
             if #mailboxes[key] > 25 then table.remove(mailboxes[key]) end
             Storage.saveTable(config.paths.serverMail, mailboxes)
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("mail_result", {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("mail_result", {
                 message = "Sent to " .. recipient,
             }, { requestID = msg.requestID, success = true }))
             local onlineTarget = Sessions.findByUsername(sessions, recipient)
             if onlineTarget and onlineTarget.connected and onlineTarget.sessionID ~= session.sessionID then
-                sendToSession(onlineTarget, Protocol.makeEnvelope("mail_result", {
+                ops.sendToSession(onlineTarget, Protocol.makeEnvelope("mail_result", {
                     message = "New mail from " .. session.username,
                 }, { success = true }))
             end
@@ -1561,15 +1599,15 @@ function Hub.run()
                     Storage.saveTable(config.paths.serverMail, mailboxes)
                 end
             end
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("mail_result", {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("mail_result", {
                 message = deleted and "Deleted" or "Not found",
             }, { requestID = msg.requestID, success = deleted }))
             return
         end
 
         if mtype == "msg_threads_request" then
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_threads", {
-                threads = buildThreadsFor(session),
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_threads", {
+                threads = ops.buildThreadsFor(session),
             }, { requestID = msg.requestID, success = true }))
             return
         end
@@ -1577,8 +1615,8 @@ function Hub.run()
         if mtype == "msg_history_request" then
             local tid = type(payload.threadID) == "string" and payload.threadID or "global"
             local lower = session.username:lower()
-            if not canAccessThread(tid, lower) then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "forbidden", "No access to chat"))
+            if not ops.canAccessThread(tid, lower) then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "forbidden", "No access to chat"))
                 return
             end
             local info = { id = tid, name = "Everyone", kind = "global" }
@@ -1616,27 +1654,27 @@ function Hub.run()
                     info.peer = dispName
                 end
             end
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_history", {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_history", {
                 thread = info,
-                messages = getThreadMessages(tid),
+                messages = ops.getThreadMessages(tid),
             }, { requestID = msg.requestID, success = true }))
             return
         end
 
         if mtype == "msg_send" then
             if adminState.muted[session.username:lower()] then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "muted", "You are muted by CaveCorp"))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "muted", "You are muted by CaveCorp"))
                 return
             end
             local tid = type(payload.threadID) == "string" and payload.threadID or "global"
             local text = type(payload.text) == "string" and payload.text:gsub("^%s+", ""):gsub("%s+$", "") or ""
             if text == "" then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "empty_message", "Message is empty"))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "empty_message", "Message is empty"))
                 return
             end
             local now = Storage.nowEpoch()
             if lastChatAt[session.sessionID] and (now - lastChatAt[session.sessionID]) < 400 then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "rate_limit", "Slow down a moment"))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "rate_limit", "Slow down a moment"))
                 return
             end
             local lower = session.username:lower()
@@ -1645,22 +1683,22 @@ function Hub.run()
             if payload.peer and type(payload.peer) == "string" then
                 local peer = payload.peer:gsub("^%s+", ""):gsub("%s+$", "")
                 if not Storage.isValidUsername(peer) then
-                    sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "bad_user", "Invalid username"))
+                    ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "bad_user", "Invalid username"))
                     return
                 end
                 if peer:lower() == lower then
-                    sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "self_dm", "Pick another player"))
+                    ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "self_dm", "Pick another player"))
                     return
                 end
-                tid = dmThreadId(session.username, peer)
+                tid = ops.dmThreadId(session.username, peer)
                 local key = tid:sub(4)
                 if not dms[key] then
                     dms[key] = { users = { [lower] = session.username, [peer:lower()] = peer }, messages = {} }
                 end
             end
 
-            if not canAccessThread(tid, lower) then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "forbidden", "Not a member of this chat"))
+            if not ops.canAccessThread(tid, lower) then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "forbidden", "Not a member of this chat"))
                 return
             end
 
@@ -1688,7 +1726,7 @@ function Hub.run()
             local function deliverNotifyToUser(userLower)
                 local ms = Sessions.findByUsername(sessions, userLower)
                 if ms and ms.connected and ms.computerID then
-                    sendToSession(ms, pushEnv)
+                    ops.sendToSession(ms, pushEnv)
                     sentComputers[ms.computerID] = true
                 end
                 local pp = phonePresence[userLower]
@@ -1702,12 +1740,12 @@ function Hub.run()
                 chatHistory[#chatHistory + 1] = entry
                 if #chatHistory > 60 then table.remove(chatHistory, 1) end
                 local sOk, sErr = Storage.saveTable(config.paths.serverChat, chatHistory)
-                if not sOk then pushLog("Chat save err: " .. tostring(sErr)) end
+                if not sOk then ops.pushLog("Chat save err: " .. tostring(sErr)) end
                 local legacyEnv = Protocol.makeEnvelope("chat_message", entry, { success = true })
                 for _, s in pairs(sessions.byId) do
                     if s.connected then
-                        sendToSession(s, pushEnv)
-                        sendToSession(s, legacyEnv)
+                        ops.sendToSession(s, pushEnv)
+                        ops.sendToSession(s, legacyEnv)
                         if s.computerID then sentComputers[s.computerID] = true end
                     end
                 end
@@ -1723,7 +1761,7 @@ function Hub.run()
                 g.messages[#g.messages + 1] = entry
                 if #g.messages > 60 then table.remove(g.messages, 1) end
                 local sOk, sErr = Storage.saveTable(config.paths.serverGroups, groups)
-                if not sOk then pushLog("Group save err: " .. tostring(sErr)) end
+                if not sOk then ops.pushLog("Group save err: " .. tostring(sErr)) end
                 for memberKey in pairs(g.members) do
                     deliverNotifyToUser(memberKey)
                 end
@@ -1739,12 +1777,12 @@ function Hub.run()
                 dms[key].messages[#dms[key].messages + 1] = entry
                 if #dms[key].messages > 60 then table.remove(dms[key].messages, 1) end
                 local sOk, sErr = Storage.saveTable(config.paths.serverDms, dms)
-                if not sOk then pushLog("DM save err: " .. tostring(sErr)) end
+                if not sOk then ops.pushLog("DM save err: " .. tostring(sErr)) end
                 deliverNotifyToUser(a)
                 if b ~= a then deliverNotifyToUser(b) end
             end
 
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("action_result", {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("action_result", {
                 message = "Sent",
                 threadID = tid,
             }, { requestID = msg.requestID, success = true }))
@@ -1754,7 +1792,7 @@ function Hub.run()
         if mtype == "msg_create_group" then
             local name = type(payload.name) == "string" and payload.name:gsub("^%s+", ""):gsub("%s+$", "") or ""
             if #name < 1 then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
                     message = "Group name required",
                 }, { requestID = msg.requestID, success = false }))
                 return
@@ -1784,18 +1822,18 @@ function Hub.run()
                 createdAt = Storage.nowEpoch(),
             }
             Storage.saveTable(config.paths.serverGroups, groups)
-            pushLog("Group created: " .. name .. " (" .. session.username .. ")")
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
+            ops.pushLog("Group created: " .. name .. " (" .. session.username .. ")")
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
                 message = "Created " .. name,
                 threadID = gid,
-                threads = buildThreadsFor(session),
+                threads = ops.buildThreadsFor(session),
             }, { requestID = msg.requestID, success = true }))
             -- Notify added online members
             for mk in pairs(members) do
                 if mk ~= session.username:lower() then
                     local ms = Sessions.findByUsername(sessions, mk)
                     if ms and ms.connected then
-                        sendToSession(ms, Protocol.makeEnvelope("msg_threads", { threads = buildThreadsFor(ms) }, { success = true }))
+                        ops.sendToSession(ms, Protocol.makeEnvelope("msg_threads", { threads = ops.buildThreadsFor(ms) }, { success = true }))
                     end
                 end
             end
@@ -1807,14 +1845,14 @@ function Hub.run()
             local g = gid and groups[gid]
             local lower = session.username:lower()
             if not g or not g.members or g.members[lower] == nil then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
                     message = "Group not found",
                 }, { requestID = msg.requestID, success = false }))
                 return
             end
             local newUser = type(payload.username) == "string" and payload.username:gsub("^%s+", ""):gsub("%s+$", "") or ""
             if not Storage.isValidUsername(newUser) then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
                     message = "Invalid username",
                 }, { requestID = msg.requestID, success = false }))
                 return
@@ -1823,9 +1861,9 @@ function Hub.run()
             Storage.saveTable(config.paths.serverGroups, groups)
             local ms = Sessions.findByUsername(sessions, newUser)
             if ms and ms.connected then
-                sendToSession(ms, Protocol.makeEnvelope("msg_threads", { threads = buildThreadsFor(ms) }, { success = true }))
+                ops.sendToSession(ms, Protocol.makeEnvelope("msg_threads", { threads = ops.buildThreadsFor(ms) }, { success = true }))
             end
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
                 message = "Added " .. newUser,
                 threadID = gid,
             }, { requestID = msg.requestID, success = true }))
@@ -1842,12 +1880,12 @@ function Hub.run()
                 for _ in pairs(g.members) do remaining = remaining + 1 end
                 if remaining == 0 then groups[gid] = nil end
                 Storage.saveTable(config.paths.serverGroups, groups)
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
                     message = "Left group",
-                    threads = buildThreadsFor(session),
+                    threads = ops.buildThreadsFor(session),
                 }, { requestID = msg.requestID, success = true }))
             else
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
                     message = "Group not found",
                 }, { requestID = msg.requestID, success = false }))
             end
@@ -1857,8 +1895,8 @@ function Hub.run()
         -- (gps_update is handled above for both session & authenticated background tracking)
 
         if mtype == "gps_list_request" then
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("gps_list", {
-                locations = buildGpsList(),
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("gps_list", {
+                locations = ops.buildGpsList(),
             }, { requestID = msg.requestID, success = true }))
             return
         end
@@ -1870,7 +1908,7 @@ function Hub.run()
                     online[#online + 1] = {
                         username = s.username,
                         status = s.status,
-                        role = getRole(s.username),
+                        role = ops.getRole(s.username),
                     }
                 end
             end
@@ -1881,7 +1919,7 @@ function Hub.run()
                 if type(stats) == "table" and stats.username then
                     leaders[#leaders + 1] = {
                         username = stats.username,
-                        role = getRole(stats.username),
+                        role = ops.getRole(stats.username),
                         wins = stats.wins or 0,
                         losses = stats.losses or 0,
                         draws = stats.draws or 0,
@@ -1895,7 +1933,7 @@ function Hub.run()
             end)
             while #leaders > 15 do table.remove(leaders) end
 
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("directory_snapshot", {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("directory_snapshot", {
                 online = online,
                 leaders = leaders,
             }, { requestID = msg.requestID, success = true }))
@@ -2030,7 +2068,7 @@ function Hub.run()
 
         if mtype == "wordle_state_request" then
             local mode = (payload.mode == "infinite") and "infinite" or "daily"
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("wordle_state", buildWordlePayload(session.username, mode), {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("wordle_state", buildWordlePayload(session.username, mode), {
                 requestID = msg.requestID,
                 success = true,
             }))
@@ -2042,7 +2080,7 @@ function Hub.run()
             local p, dayKey = ensureWordlePlayer(session.username)
             local cur = (mode == "daily") and p.daily or p.infinite
             if cur.status ~= "playing" then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("wordle_state", buildWordlePayload(session.username, mode), {
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("wordle_state", buildWordlePayload(session.username, mode), {
                     requestID = msg.requestID,
                     success = true,
                 }))
@@ -2050,7 +2088,7 @@ function Hub.run()
             end
             local okWord, cleanOrErr = Wordle.isValidGuess(payload.guess)
             if not okWord then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "invalid_word", cleanOrErr))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "invalid_word", cleanOrErr))
                 return
             end
             local word = cleanOrErr
@@ -2081,7 +2119,7 @@ function Hub.run()
                         won = true,
                         updatedAt = Storage.nowEpoch(),
                     }
-                    pushLog(session.username .. " solved Daily Wordle in " .. tostring(#cur.guesses) .. "/6")
+                    ops.pushLog(session.username .. " solved Daily Wordle in " .. tostring(#cur.guesses) .. "/6")
                 else
                     p.stats.infPlayed = (p.stats.infPlayed or 0) + 1
                     p.stats.infWins = (p.stats.infWins or 0) + 1
@@ -2112,7 +2150,7 @@ function Hub.run()
             end
 
             Storage.saveTable(config.paths.serverWordle, wordleData)
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("wordle_state", buildWordlePayload(session.username, mode), {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("wordle_state", buildWordlePayload(session.username, mode), {
                 requestID = msg.requestID,
                 success = true,
             }))
@@ -2134,7 +2172,7 @@ function Hub.run()
                 status = "playing",
             }
             Storage.saveTable(config.paths.serverWordle, wordleData)
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("wordle_state", buildWordlePayload(session.username, "infinite"), {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("wordle_state", buildWordlePayload(session.username, "infinite"), {
                 requestID = msg.requestID,
                 success = true,
             }))
@@ -2143,17 +2181,17 @@ function Hub.run()
 
         -- CaveCorp Admin Console & Owner Remote Access
         if mtype == "admin_status_request" then
-            if not isAdminSession(session) then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("admin_status", {
+            if not ops.isAdminSession(session) then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("admin_status", {
                     authorized = false,
-                    role = getRole(session.username),
+                    role = ops.getRole(session.username),
                     ownerUsername = adminState.ownerUsername,
                 }, { requestID = msg.requestID, success = false }))
                 return
             end
-            local st = buildAdminStatus(session)
+            local st = ops.buildAdminStatus(session)
             st.authorized = true
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("admin_status", st, {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("admin_status", st, {
                 requestID = msg.requestID,
                 success = true,
             }))
@@ -2161,86 +2199,86 @@ function Hub.run()
         end
 
         if mtype == "admin_players_request" then
-            if not isAdminSession(session) then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "forbidden", "Admin/Owner only"))
+            if not ops.isAdminSession(session) then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "forbidden", "Admin/Owner only"))
                 return
             end
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("admin_players", {
-                players = buildAdminPlayers(),
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("admin_players", {
+                players = ops.buildAdminPlayers(),
                 ownerUsername = adminState.ownerUsername,
             }, { requestID = msg.requestID, success = true }))
             return
         end
 
         if mtype == "admin_chat_threads_request" then
-            if not isAdminSession(session) then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "forbidden", "Admin/Owner only"))
+            if not ops.isAdminSession(session) then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "forbidden", "Admin/Owner only"))
                 return
             end
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("admin_chat_threads", {
-                threads = buildAllThreadsForAdmin(),
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("admin_chat_threads", {
+                threads = ops.buildAllThreadsForAdmin(),
             }, { requestID = msg.requestID, success = true }))
             return
         end
 
         if mtype == "admin_chat_history_request" then
-            if not isAdminSession(session) then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "forbidden", "Admin/Owner only"))
+            if not ops.isAdminSession(session) then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "forbidden", "Admin/Owner only"))
                 return
             end
             local tid = type(payload.threadID) == "string" and payload.threadID or "global"
             local tName = tid
-            for _, t in ipairs(buildAllThreadsForAdmin()) do
+            for _, t in ipairs(ops.buildAllThreadsForAdmin()) do
                 if t.id == tid then tName = t.name; break end
             end
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("admin_chat_history", {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("admin_chat_history", {
                 threadID = tid,
                 threadName = tName,
-                messages = getThreadMessages(tid),
+                messages = ops.getThreadMessages(tid),
             }, { requestID = msg.requestID, success = true }))
             return
         end
 
         if mtype == "admin_action" then
-            if not isAdminSession(session) then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("admin_result", {
+            if not ops.isAdminSession(session) then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("admin_result", {
                     message = "Admin/Owner access required",
                 }, { requestID = msg.requestID, success = false }))
                 return
             end
-            local actOk, actMsg = performAdminAction(session.username, isOwnerSession(session), tostring(payload.action or ""), payload)
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("admin_result", {
+            local actOk, actMsg = ops.performAdminAction(session.username, ops.isOwnerSession(session), tostring(payload.action or ""), payload)
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("admin_result", {
                 action = payload.action,
                 message = actMsg,
-                status = buildAdminStatus(session),
+                status = ops.buildAdminStatus(session),
             }, { requestID = msg.requestID, success = actOk }))
-            renderConsole()
+            ops.renderConsole()
             return
         end
 
         -- Password-Locked Experimental Mode (CaveCoins ONLY right now)
         if mtype == "exp_status_request" then
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("exp_status", {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("exp_status", {
                 expEnabled = adminState.expEnabled,
                 expHasPassword = (adminState.expPasswordHash ~= nil and adminState.expPasswordSalt ~= nil),
                 sessionUnlocked = (session.expUnlocked == true),
                 features = { "cavecoins", "pebblecoins" },
-                role = getRole(session.username),
+                role = ops.getRole(session.username),
             }, { requestID = msg.requestID, success = true }))
             return
         end
 
         if mtype == "exp_unlock_request" then
-            local okPw, pwErr = verifyExpPasswordToken(payload.passwordToken)
+            local okPw, pwErr = ops.verifyExpPasswordToken(payload.passwordToken)
             if okPw then
                 session.expUnlocked = true
-                pushLog("Exp unlocked by " .. session.username)
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("exp_unlock_result", {
+                ops.pushLog("Exp unlocked by " .. session.username)
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("exp_unlock_result", {
                     unlocked = true,
                     message = "Experimental mode unlocked",
                 }, { requestID = msg.requestID, success = true }))
             else
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("exp_unlock_result", {
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("exp_unlock_result", {
                     unlocked = false,
                     message = pwErr or "Wrong password",
                 }, { requestID = msg.requestID, success = false }))
@@ -2249,14 +2287,14 @@ function Hub.run()
         end
 
         if mtype == "coins_state_request" then
-            if not canAccessCoins(session) then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", {
+            if not ops.canAccessCoins(session) then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", {
                     message = "Experimental mode locked",
                     locked = true,
                 }, { requestID = msg.requestID, success = false }))
                 return
             end
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_state", buildCoinsState(session), {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_state", ops.buildCoinsState(session), {
                 requestID = msg.requestID,
                 success = true,
             }))
@@ -2264,39 +2302,39 @@ function Hub.run()
         end
 
         if mtype == "coins_claim_daily" then
-            if not canAccessCoins(session) then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", {
+            if not ops.canAccessCoins(session) then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", {
                     message = "Experimental mode locked",
                     locked = true,
                 }, { requestID = msg.requestID, success = false }))
                 return
             end
             local lower = session.username:lower()
-            local day = currentDayKey()
+            local day = ops.currentDayKey()
             if coinsState.lastDaily[lower] == day then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", {
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", {
                     message = "Daily already claimed today",
-                    state = buildCoinsState(session),
+                    state = ops.buildCoinsState(session),
                 }, { requestID = msg.requestID, success = false }))
                 return
             end
             local reward = (config.admin and config.admin.dailyCoinReward) or 25
-            local cur = ensureCoinWallet(session.username)
+            local cur = ops.ensureCoinWallet(session.username)
             coinsState.balances[lower] = cur + reward
             coinsState.lastDaily[lower] = day
             coinsState.totalMinted = (coinsState.totalMinted or 0) + reward
-            pushCoinTx("Daily", session.username, reward, "Check-in")
-            saveCoins()
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", {
+            ops.pushCoinTx("Daily", session.username, reward, "Check-in")
+            ops.saveCoins()
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", {
                 message = "Claimed +" .. reward .. " PC!",
-                state = buildCoinsState(session),
+                state = ops.buildCoinsState(session),
             }, { requestID = msg.requestID, success = true }))
             return
         end
 
         if mtype == "coins_send" then
-            if not canAccessCoins(session) then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", {
+            if not ops.canAccessCoins(session) then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", {
                     message = "Experimental mode locked",
                     locked = true,
                 }, { requestID = msg.requestID, success = false }))
@@ -2306,40 +2344,40 @@ function Hub.run()
             local amt = math.floor(tonumber(payload.amount) or 0)
             local maxTx = (config.admin and config.admin.maxCoinTx) or 1000000
             if not Storage.isValidUsername(toName) then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", { message = "Invalid recipient" }, { requestID = msg.requestID, success = false }))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", { message = "Invalid recipient" }, { requestID = msg.requestID, success = false }))
                 return
             end
             if toName:lower() == session.username:lower() then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", { message = "Pick another player" }, { requestID = msg.requestID, success = false }))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", { message = "Pick another player" }, { requestID = msg.requestID, success = false }))
                 return
             end
             if amt <= 0 or amt > maxTx then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", { message = "Invalid amount" }, { requestID = msg.requestID, success = false }))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", { message = "Invalid amount" }, { requestID = msg.requestID, success = false }))
                 return
             end
             local fromLower = session.username:lower()
             local toLower = toName:lower()
-            local fromBal = ensureCoinWallet(session.username)
+            local fromBal = ops.ensureCoinWallet(session.username)
             if fromBal < amt then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", { message = "Not enough CaveCoins" }, { requestID = msg.requestID, success = false }))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", { message = "Not enough CaveCoins" }, { requestID = msg.requestID, success = false }))
                 return
             end
-            local toBal = ensureCoinWallet(toName)
+            local toBal = ops.ensureCoinWallet(toName)
             coinsState.balances[fromLower] = fromBal - amt
             coinsState.balances[toLower] = toBal + amt
-            pushCoinTx(session.username, toName, amt, tostring(payload.note or "Transfer"):sub(1, 20))
-            saveCoins()
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", {
+            ops.pushCoinTx(session.username, toName, amt, tostring(payload.note or "Transfer"):sub(1, 20))
+            ops.saveCoins()
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", {
                 message = "Sent " .. amt .. " PC to " .. toName,
-                state = buildCoinsState(session),
+                state = ops.buildCoinsState(session),
             }, { requestID = msg.requestID, success = true }))
             return
         end
 
         -- Market & Jobs Board (WTB / WTS / SVC / JOB -- strictly listings & DMs, zero inventory access)
         if mtype == "market_list_request" then
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_list", {
-                listings = buildMarketList(payload.category),
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_list", {
+                listings = ops.buildMarketList(payload.category),
                 filter = payload.category or "ALL",
             }, { requestID = msg.requestID, success = true }))
             return
@@ -2347,7 +2385,7 @@ function Hub.run()
 
         if mtype == "market_post" then
             if adminState.muted[session.username:lower()] then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", { message = "You are muted" }, { requestID = msg.requestID, success = false }))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", { message = "You are muted" }, { requestID = msg.requestID, success = false }))
                 return
             end
             local cat = tostring(payload.category or "WTS"):upper()
@@ -2363,7 +2401,7 @@ function Hub.run()
             local price = tostring(payload.price or "Offer"):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, maxP)
             local coinPrice = math.max(0, math.floor(tonumber(payload.coinPrice) or 0))
             if title == "" then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", { message = "Title required" }, { requestID = msg.requestID, success = false }))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", { message = "Title required" }, { requestID = msg.requestID, success = false }))
                 return
             end
             local entry = {
@@ -2383,39 +2421,39 @@ function Hub.run()
             while #marketState.listings > maxL do
                 table.remove(marketState.listings, 1)
             end
-            saveMarket()
-            pushLog("Market [" .. cat .. "] " .. session.username .. ": " .. title)
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", {
+            ops.saveMarket()
+            ops.pushLog("Market [" .. cat .. "] " .. session.username .. ": " .. title)
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", {
                 message = "Posted #" .. entry.id:sub(4),
                 listing = entry,
-                listings = buildMarketList("ALL"),
+                listings = ops.buildMarketList("ALL"),
             }, { requestID = msg.requestID, success = true }))
             return
         end
 
         if mtype == "market_claim" then
             local lid = tostring(payload.id or "")
-            local item = findMarketListing(lid)
+            local item = ops.findMarketListing(lid)
             if not item or item.status == "closed" then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", { message = "Listing not found" }, { requestID = msg.requestID, success = false }))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", { message = "Listing not found" }, { requestID = msg.requestID, success = false }))
                 return
             end
             if item.author:lower() == session.username:lower() then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", { message = "That is your listing" }, { requestID = msg.requestID, success = false }))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", { message = "That is your listing" }, { requestID = msg.requestID, success = false }))
                 return
             end
             if item.status == "claimed" then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", { message = "Claimed by " .. tostring(item.claimedBy) }, { requestID = msg.requestID, success = false }))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", { message = "Claimed by " .. tostring(item.claimedBy) }, { requestID = msg.requestID, success = false }))
                 return
             end
             item.status = "claimed"
             item.claimedBy = session.username
-            saveMarket()
+            ops.saveMarket()
             -- Notify poster via live banner if online
             local aLower = item.author:lower()
             local notice = Protocol.makeEnvelope("msg_received", {
                 id = Storage.randomId("mk"),
-                threadID = dmThreadId(session.username, item.author),
+                threadID = ops.dmThreadId(session.username, item.author),
                 threadKind = "dm",
                 threadName = session.username,
                 sender = session.username,
@@ -2423,40 +2461,40 @@ function Hub.run()
                 at = Storage.nowEpoch(),
             }, { success = true })
             local aSess = Sessions.findByUsername(sessions, aLower)
-            if aSess and aSess.connected then sendToSession(aSess, notice) end
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", {
+            if aSess and aSess.connected then ops.sendToSession(aSess, notice) end
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", {
                 message = "Claimed! DM " .. item.author,
                 listing = item,
-                listings = buildMarketList("ALL"),
+                listings = ops.buildMarketList("ALL"),
             }, { requestID = msg.requestID, success = true }))
             return
         end
 
         if mtype == "market_close" then
             local lid = tostring(payload.id or "")
-            local item = findMarketListing(lid)
+            local item = ops.findMarketListing(lid)
             if not item then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", { message = "Listing not found" }, { requestID = msg.requestID, success = false }))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", { message = "Listing not found" }, { requestID = msg.requestID, success = false }))
                 return
             end
-            local isOwnerOrStaff = (item.author:lower() == session.username:lower()) or isAdminSession(session)
+            local isOwnerOrStaff = (item.author:lower() == session.username:lower()) or ops.isAdminSession(session)
             if not isOwnerOrStaff then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", { message = "Only poster/admin" }, { requestID = msg.requestID, success = false }))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", { message = "Only poster/admin" }, { requestID = msg.requestID, success = false }))
                 return
             end
             item.status = "closed"
-            saveMarket()
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", {
+            ops.saveMarket()
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", {
                 message = "Listing closed",
-                listings = buildMarketList("ALL"),
+                listings = ops.buildMarketList("ALL"),
             }, { requestID = msg.requestID, success = true }))
             return
         end
 
         -- Server-Authoritative Gambling (CaveCoins when Experimental Mode is unlocked)
         if mtype == "casino_bet_request" then
-            if not canAccessCoins(session) then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
+            if not ops.canAccessCoins(session) then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
                     locked = true,
                     message = "Coins locked (use Chips)",
                 }, { requestID = msg.requestID, success = false }))
@@ -2466,16 +2504,16 @@ function Hub.run()
             local maxBet = (config.casino and config.casino.maxBet) or 10000
             local bet = math.floor(tonumber(payload.bet) or 0)
             if bet < minBet or bet > maxBet then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
                     message = "Bet " .. minBet .. ".." .. maxBet .. " PC",
-                    balance = ensureCoinWallet(session.username),
+                    balance = ops.ensureCoinWallet(session.username),
                 }, { requestID = msg.requestID, success = false }))
                 return
             end
             local lower = session.username:lower()
-            local bal = ensureCoinWallet(session.username)
+            local bal = ops.ensureCoinWallet(session.username)
             if bal < bet then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
                     message = "Not enough PC",
                     balance = bal,
                 }, { requestID = msg.requestID, success = false }))
@@ -2537,7 +2575,7 @@ function Hub.run()
                     msgText = r1 .. " " .. r2 .. " " .. r3 .. " - No match"
                 end
             else
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
                     message = "Unknown casino game",
                     balance = bal,
                 }, { requestID = msg.requestID, success = false }))
@@ -2549,12 +2587,12 @@ function Hub.run()
             coinsState.balances[lower] = bal + delta
             if delta > 0 then
                 coinsState.totalMinted = (coinsState.totalMinted or 0) + delta
-                pushCoinTx("Casino", session.username, delta, game)
+                ops.pushCoinTx("Casino", session.username, delta, game)
             elseif delta < 0 then
-                pushCoinTx(session.username, "Casino", -delta, game)
+                ops.pushCoinTx(session.username, "Casino", -delta, game)
             end
-            saveCoins()
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
+            ops.saveCoins()
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
                 game = game,
                 bet = bet,
                 payout = payout,
@@ -2569,8 +2607,8 @@ function Hub.run()
 
         -- Server-Authoritative Blackjack (CaveCoins when Experimental Mode is unlocked)
         if mtype == "blackjack_action" then
-            if not canAccessCoins(session) then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", {
+            if not ops.canAccessCoins(session) then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", {
                     locked = true,
                     message = "Coins locked (use Chips)",
                 }, { requestID = msg.requestID, success = false }))
@@ -2588,15 +2626,15 @@ function Hub.run()
                 hand.payout = payout
                 hand.delta = payout - hand.bet
                 if payout > 0 then
-                    coinsState.balances[lower] = ensureCoinWallet(session.username) + payout
+                    coinsState.balances[lower] = ops.ensureCoinWallet(session.username) + payout
                     if hand.delta > 0 then
                         coinsState.totalMinted = (coinsState.totalMinted or 0) + hand.delta
-                        pushCoinTx("Casino", session.username, hand.delta, "blackjack")
+                        ops.pushCoinTx("Casino", session.username, hand.delta, "blackjack")
                     end
-                    saveCoins()
+                    ops.saveCoins()
                 else
-                    pushCoinTx(session.username, "Casino", hand.bet, "blackjack")
-                    saveCoins()
+                    ops.pushCoinTx(session.username, "Casino", hand.bet, "blackjack")
+                    ops.saveCoins()
                 end
             end
 
@@ -2605,23 +2643,23 @@ function Hub.run()
                 local maxBet = (config.casino and config.casino.maxBet) or 10000
                 local bet = math.floor(tonumber(payload.bet) or minBet)
                 if bet < minBet or bet > maxBet then
-                    sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", {
+                    ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", {
                         message = "Bet " .. minBet .. ".." .. maxBet .. " PC",
-                        balance = ensureCoinWallet(session.username),
+                        balance = ops.ensureCoinWallet(session.username),
                     }, { requestID = msg.requestID, success = false }))
                     return
                 end
-                local bal = ensureCoinWallet(session.username)
+                local bal = ops.ensureCoinWallet(session.username)
                 if bal < bet then
-                    sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", {
+                    ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", {
                         message = "Not enough PC",
                         balance = bal,
                     }, { requestID = msg.requestID, success = false }))
                     return
                 end
                 coinsState.balances[lower] = bal - bet
-                saveCoins()
-                local deck = bjMakeDeck()
+                ops.saveCoins()
+                local deck = ops.bjMakeDeck()
                 hand = {
                     active = true,
                     bet = bet,
@@ -2633,8 +2671,8 @@ function Hub.run()
                     message = "Your turn",
                 }
                 session.bjHand = hand
-                local pv = bjValue(hand.player)
-                local dv = bjValue(hand.dealer)
+                local pv = ops.bjValue(hand.player)
+                local dv = ops.bjValue(hand.dealer)
                 if pv == 21 and dv == 21 then
                     finishBj("push", 1, "Push! Both Blackjack")
                 elseif pv == 21 then
@@ -2642,55 +2680,55 @@ function Hub.run()
                 elseif dv == 21 then
                     finishBj("lose", 0, "Dealer Blackjack!")
                 end
-                local st = bjPublicState(hand, hand.active)
-                st.balance = ensureCoinWallet(session.username)
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", st, { requestID = msg.requestID, success = true }))
+                local st = ops.bjPublicState(hand, hand.active)
+                st.balance = ops.ensureCoinWallet(session.username)
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", st, { requestID = msg.requestID, success = true }))
                 return
             elseif act == "hit" and hand and hand.active then
                 hand.player[#hand.player + 1] = table.remove(hand.deck)
-                if bjValue(hand.player) > 21 then
+                if ops.bjValue(hand.player) > 21 then
                     finishBj("bust", 0, "Bust! Over 21")
-                elseif bjValue(hand.player) == 21 then
-                    while bjValue(hand.dealer) < 17 do
+                elseif ops.bjValue(hand.player) == 21 then
+                    while ops.bjValue(hand.dealer) < 17 do
                         hand.dealer[#hand.dealer + 1] = table.remove(hand.deck)
                     end
-                    local dv = bjValue(hand.dealer)
+                    local dv = ops.bjValue(hand.dealer)
                     if dv > 21 or dv < 21 then finishBj("win", 2, "21! You Win!")
                     else finishBj("push", 1, "Push at 21!") end
                 end
             elseif act == "double" and hand and hand.active and #hand.player == 2 and not hand.doubled then
-                local bal = ensureCoinWallet(session.username)
+                local bal = ops.ensureCoinWallet(session.username)
                 if bal < hand.bet then
-                    local st = bjPublicState(hand, true)
+                    local st = ops.bjPublicState(hand, true)
                     st.balance = bal
                     st.message = "Need " .. hand.bet .. " PC to double"
-                    sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", st, { requestID = msg.requestID, success = false }))
+                    ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", st, { requestID = msg.requestID, success = false }))
                     return
                 end
                 coinsState.balances[lower] = bal - hand.bet
                 hand.bet = hand.bet * 2
                 hand.doubled = true
-                saveCoins()
+                ops.saveCoins()
                 hand.player[#hand.player + 1] = table.remove(hand.deck)
-                if bjValue(hand.player) > 21 then
+                if ops.bjValue(hand.player) > 21 then
                     finishBj("bust", 0, "Bust on Double!")
                 else
-                    while bjValue(hand.dealer) < 17 do
+                    while ops.bjValue(hand.dealer) < 17 do
                         hand.dealer[#hand.dealer + 1] = table.remove(hand.deck)
                     end
-                    local pv = bjValue(hand.player)
-                    local dv = bjValue(hand.dealer)
+                    local pv = ops.bjValue(hand.player)
+                    local dv = ops.bjValue(hand.dealer)
                     if dv > 21 then finishBj("win", 2, "Dealer bust! Win!")
                     elseif pv > dv then finishBj("win", 2, "You beat " .. dv .. "!")
                     elseif pv < dv then finishBj("lose", 0, "Dealer " .. dv .. " wins")
                     else finishBj("push", 1, "Push!") end
                 end
             elseif act == "stand" and hand and hand.active then
-                while bjValue(hand.dealer) < 17 do
+                while ops.bjValue(hand.dealer) < 17 do
                     hand.dealer[#hand.dealer + 1] = table.remove(hand.deck)
                 end
-                local pv = bjValue(hand.player)
-                local dv = bjValue(hand.dealer)
+                local pv = ops.bjValue(hand.player)
+                local dv = ops.bjValue(hand.dealer)
                 if dv > 21 then finishBj("win", 2, "Dealer bust! Win!")
                 elseif pv > dv then finishBj("win", 2, "You beat " .. dv .. "!")
                 elseif pv < dv then finishBj("lose", 0, "Dealer " .. dv .. " wins")
@@ -2698,13 +2736,13 @@ function Hub.run()
             end
 
             if hand then
-                local st = bjPublicState(hand, hand.active)
-                st.balance = ensureCoinWallet(session.username)
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", st, { requestID = msg.requestID, success = true }))
+                local st = ops.bjPublicState(hand, hand.active)
+                st.balance = ops.ensureCoinWallet(session.username)
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", st, { requestID = msg.requestID, success = true }))
             else
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", {
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", {
                     active = false,
-                    balance = ensureCoinWallet(session.username),
+                    balance = ops.ensureCoinWallet(session.username),
                     message = "Place bet to deal",
                 }, { requestID = msg.requestID, success = true }))
             end
@@ -2713,42 +2751,42 @@ function Hub.run()
 
         if mtype == "lobby_create_request" then
             if not config.server.allowPlayerCreatedLobbies then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "disabled", "Lobby creation is disabled"))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "disabled", "Lobby creation is disabled"))
                 return
             end
             local gameID = payload.gameID or "any"
             if gameID ~= "any" and not Registry.get(gameID) then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "unknown_game", "Game not installed on server"))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "unknown_game", "Game not installed on server"))
                 return
             end
             local newLobby, lErr = Lobby.create(lobbies, { gameID = "any" })
             if not newLobby then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "lobby_error", lErr))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "lobby_error", lErr))
                 return
             end
             Cluster.assignLobby(cluster, newLobby)
             ServerPersistence.saveHubState(lobbies)
-            pushLog("Created " .. newLobby.name .. " (" .. gameID .. ")")
-            sendLobbyList(senderID, msg.requestID)
-            broadcastLobbyList()
+            ops.pushLog("Created " .. newLobby.name .. " (" .. gameID .. ")")
+            ops.sendLobbyList(senderID, msg.requestID)
+            ops.broadcastLobbyList()
             return
         end
 
         if mtype == "lobby_join_request" then
             local ok, lobbyOrErr = Lobby.join(lobbies, msg.lobbyID or payload.lobbyID, session)
             if not ok then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "lobby_error", lobbyOrErr))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "lobby_error", lobbyOrErr))
                 return
             end
             local snap = Lobby.buildSnapshot(lobbyOrErr, Registry, sessions, Sessions, challenges, Challenges)
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("lobby_snapshot", snap, {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("lobby_snapshot", snap, {
                 requestID = msg.requestID,
                 gameID = lobbyOrErr.gameID,
                 lobbyID = lobbyOrErr.id,
                 success = true,
             }))
-            broadcastLobby(lobbyOrErr)
-            broadcastLobbyList()
+            ops.broadcastLobby(lobbyOrErr)
+            ops.broadcastLobbyList()
             return
         end
 
@@ -2756,12 +2794,12 @@ function Hub.run()
             local lid = msg.lobbyID or payload.lobbyID or session.lobbyID
             Challenges.cancelFor(challenges, session.sessionID, sessions, Sessions)
             if session.spectatingMatchID then
-                local sl, sm = findMatchInLobbies(session.spectatingMatchID)
+                local sl, sm = ops.findMatchInLobbies(session.spectatingMatchID)
                 if sl and sm then
                     local spPlugin = Registry.get(sm.gameID or sl.gameID)
                     if spPlugin then
                         spPlugin.onAction(sm, session, "spectate_leave", {})
-                        broadcastMatch(sm, spPlugin, "spectator_update", session.username .. " stopped spectating")
+                        ops.broadcastMatch(sm, spPlugin, "spectator_update", session.username .. " stopped spectating")
                     end
                 end
                 session.spectatingMatchID = nil
@@ -2770,36 +2808,36 @@ function Hub.run()
                 local lobby = Lobby.get(lobbies, lid)
                 if lobby then
                     Lobby.leave(lobbies, lid, session)
-                    broadcastLobby(lobby)
+                    ops.broadcastLobby(lobby)
                 end
             end
             if session.status == "SPECTATING" or session.status == "CHALLENGED" then
                 session.status = "AVAILABLE"
             end
-            sendLobbyList(senderID, msg.requestID)
-            broadcastLobbyList()
+            ops.sendLobbyList(senderID, msg.requestID)
+            ops.broadcastLobbyList()
             return
         end
 
         if mtype == "leave_request" or mtype == "disconnect_notice" then
             Challenges.cancelFor(challenges, session.sessionID, sessions, Sessions)
             if session.activeMatchID then
-                local l, m = findMatchInLobbies(session.activeMatchID)
+                local l, m = ops.findMatchInLobbies(session.activeMatchID)
                 if l and m then
                     local plugin = Registry.get(m.gameID or l.gameID)
                     if plugin and plugin.onDisconnect then
                         plugin.onDisconnect(m, session.sessionID, Storage.nowEpoch())
-                        broadcastMatch(m, plugin, "position_update", session.username .. " disconnected")
+                        ops.broadcastMatch(m, plugin, "position_update", session.username .. " disconnected")
                     end
                 end
             end
             if session.spectatingMatchID then
-                local l, m = findMatchInLobbies(session.spectatingMatchID)
+                local l, m = ops.findMatchInLobbies(session.spectatingMatchID)
                 if l and m then
                     local plugin = Registry.get(m.gameID or l.gameID)
                     if plugin then
                         plugin.onAction(m, session, "spectate_leave", {})
-                        broadcastMatch(m, plugin, "spectator_update", session.username .. " left")
+                        ops.broadcastMatch(m, plugin, "spectator_update", session.username .. " left")
                     end
                 end
                 session.spectatingMatchID = nil
@@ -2808,36 +2846,36 @@ function Hub.run()
             if prevLobby then Lobby.leave(lobbies, prevLobby.id, session) end
             Sessions.markDisconnected(session, Storage.nowEpoch())
             if prevLobby then
-                broadcastLobby(prevLobby)
-                broadcastLobbyList()
+                ops.broadcastLobby(prevLobby)
+                ops.broadcastLobbyList()
             end
-            pushLog("Left: " .. session.username)
+            ops.pushLog("Left: " .. session.username)
             return
         end
 
         if mtype == "challenge_request" then
             local lobby = Lobby.get(lobbies, msg.lobbyID or session.lobbyID)
             if not lobby then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "no_lobby", "Join a lobby first"))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "no_lobby", "Join a lobby first"))
                 return
             end
             local target = Sessions.findByUsername(sessions, payload.target)
             if not target then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "not_found", "Player not found"))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "not_found", "Player not found"))
                 return
             end
             if target.lobbyID ~= lobby.id then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "wrong_lobby", "Player is in another lobby"))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "wrong_lobby", "Player is in another lobby"))
                 return
             end
             local requestedGame = payload.gameID or msg.gameID or ((lobby.gameID ~= "any") and lobby.gameID or "chess")
             if not Registry.get(requestedGame) then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "unknown_game", "Game not installed on server"))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "unknown_game", "Game not installed on server"))
                 return
             end
             local ch, chErr = Challenges.create(challenges, lobby.id, requestedGame, session, target)
             if not ch then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "challenge_error", chErr))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "challenge_error", chErr))
                 return
             end
             local update = Protocol.makeEnvelope("challenge_update", {
@@ -2848,22 +2886,22 @@ function Hub.run()
                 status = ch.status,
                 expiresAt = ch.expiresAt,
             }, { requestID = msg.requestID, lobbyID = lobby.id, gameID = ch.gameID, success = true })
-            sendReply(senderID, session, msg.requestID, update)
-            sendToSession(target, Protocol.makeEnvelope("challenge_received", {
+            ops.sendReply(senderID, session, msg.requestID, update)
+            ops.sendToSession(target, Protocol.makeEnvelope("challenge_received", {
                 id = ch.id,
                 challenger = ch.challengerUsername,
                 gameID = ch.gameID,
                 lobbyID = lobby.id,
                 expiresAt = ch.expiresAt,
             }, { lobbyID = lobby.id, gameID = ch.gameID }))
-            broadcastLobby(lobby)
+            ops.broadcastLobby(lobby)
             return
         end
 
         if mtype == "challenge_response" then
             local ch, cErr = Challenges.respond(challenges, payload.challengeID, session.sessionID, payload.accepted == true, sessions, Sessions)
             if not ch then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "challenge_error", cErr))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "challenge_error", cErr))
                 return
             end
             local lobby = Lobby.get(lobbies, ch.lobbyID)
@@ -2878,8 +2916,8 @@ function Hub.run()
                 status = ch.status,
                 message = cErr,
             }, { requestID = msg.requestID, lobbyID = ch.lobbyID, gameID = ch.gameID, success = cErr == nil })
-            sendReply(senderID, session, msg.requestID, updateEnv)
-            if challenger then sendToSession(challenger, updateEnv) end
+            ops.sendReply(senderID, session, msg.requestID, updateEnv)
+            if challenger then ops.sendToSession(challenger, updateEnv) end
 
             if ch.status == "accepted" and lobby and challenger and target then
                 local plugin = Registry.get(ch.gameID or lobby.gameID)
@@ -2912,37 +2950,37 @@ function Hub.run()
                         })
                     end
 
-                    pushLog("Match " .. match.id .. ": " .. whiteP.username .. " vs " .. blackP.username)
-                    broadcastMatch(match, plugin, "match_start", "Match started")
-                    broadcastLobby(lobby)
+                    ops.pushLog("Match " .. match.id .. ": " .. whiteP.username .. " vs " .. blackP.username)
+                    ops.broadcastMatch(match, plugin, "match_start", "Match started")
+                    ops.broadcastLobby(lobby)
                 end
             elseif lobby then
-                broadcastLobby(lobby)
+                ops.broadcastLobby(lobby)
             end
             return
         end
 
         if mtype == "spectate_request" then
-            local lobby, match = findMatchInLobbies(msg.matchID or payload.matchID)
+            local lobby, match = ops.findMatchInLobbies(msg.matchID or payload.matchID)
             if not lobby or not match then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "not_found", "Match not found"))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "not_found", "Match not found"))
                 return
             end
             local plugin = Registry.get(match.gameID or lobby.gameID)
             if not plugin or not plugin.supportsSpectators then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "unsupported", "Spectating unavailable"))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "unsupported", "Spectating unavailable"))
                 return
             end
             if session.activeMatchID then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "busy", "Leave your active match first"))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "busy", "Leave your active match first"))
                 return
             end
             if payload.leave then
                 plugin.onAction(match, session, "spectate_leave", {})
                 session.status = "AVAILABLE"
                 session.spectatingMatchID = nil
-                broadcastMatch(match, plugin, "spectator_update", session.username .. " stopped spectating")
-                if lobby then broadcastLobby(lobby) end
+                ops.broadcastMatch(match, plugin, "spectator_update", session.username .. " stopped spectating")
+                if lobby then ops.broadcastLobby(lobby) end
                 return
             end
             Lobby.join(lobbies, lobby.id, session)
@@ -2950,15 +2988,15 @@ function Hub.run()
             session.status = "SPECTATING"
             session.spectatingMatchID = match.id
             local snap = plugin.getPublicSnapshot(match)
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("spectator_update", snap, {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("spectator_update", snap, {
                 requestID = msg.requestID,
                 gameID = match.gameID or lobby.gameID,
                 lobbyID = lobby.id,
                 matchID = match.id,
                 success = true,
             }))
-            broadcastMatch(match, plugin, "spectator_update", session.username .. " joined as spectator")
-            broadcastLobby(lobby)
+            ops.broadcastMatch(match, plugin, "spectator_update", session.username .. " joined as spectator")
+            ops.broadcastLobby(lobby)
             return
         end
 
@@ -2966,14 +3004,14 @@ function Hub.run()
         if mtype == "move_request" or mtype == "resign_request" or mtype == "draw_offer"
             or mtype == "draw_response" or mtype == "rematch_request" or mtype == "action_request" then
             local matchID = msg.matchID or session.activeMatchID
-            local lobby, match = findMatchInLobbies(matchID)
+            local lobby, match = ops.findMatchInLobbies(matchID)
             if not lobby or not match then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "not_found", "Active match not found"))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "not_found", "Active match not found"))
                 return
             end
             local plugin = Registry.get(match.gameID or lobby.gameID)
             if not plugin then
-                sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "plugin_missing", "Game plugin unavailable"))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "plugin_missing", "Game plugin unavailable"))
                 return
             end
 
@@ -2988,14 +3026,14 @@ function Hub.run()
             local resultType = (mtype == "move_request") and "move_result" or "action_result"
 
             if not outcome.ok then
-                sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope(resultType, {
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope(resultType, {
                     message = outcome.error,
                     code = outcome.code,
                 }, { requestID = msg.requestID, lobbyID = lobby.id, matchID = match.id, success = false }))
                 return
             end
 
-            sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope(resultType, {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope(resultType, {
                 message = outcome.message or "OK",
             }, { requestID = msg.requestID, lobbyID = lobby.id, matchID = match.id, success = true }))
 
@@ -3006,9 +3044,9 @@ function Hub.run()
                 local bs = Sessions.get(sessions, newM.black.sessionID)
                 if ws then ws.activeMatchID = newM.id; ws.status = "IN GAME" end
                 if bs then bs.activeMatchID = newM.id; bs.status = "IN GAME" end
-                pushLog("Rematch " .. newM.id .. ": " .. newM.white.username .. " vs " .. newM.black.username)
-                broadcastMatch(newM, plugin, "match_start", outcome.message)
-                broadcastLobby(lobby)
+                ops.pushLog("Rematch " .. newM.id .. ": " .. newM.white.username .. " vs " .. newM.black.username)
+                ops.broadcastMatch(newM, plugin, "match_start", outcome.message)
+                ops.broadcastLobby(lobby)
                 return
             end
 
@@ -3019,12 +3057,12 @@ function Hub.run()
                 local bs = match.black and Sessions.get(sessions, match.black.sessionID) or nil
                 if ws and ws.connected then ws.status = "AVAILABLE" end
                 if bs and bs.connected then bs.status = "AVAILABLE" end
-                pushLog("Ended " .. match.id .. ": " .. tostring(match.result))
+                ops.pushLog("Ended " .. match.id .. ": " .. tostring(match.result))
             end
 
             if outcome.stateChanged then
-                broadcastMatch(match, plugin, outcome.eventType or "position_update", outcome.message)
-                broadcastLobby(lobby)
+                ops.broadcastMatch(match, plugin, outcome.eventType or "position_update", outcome.message)
+                ops.broadcastLobby(lobby)
             end
             return
         end

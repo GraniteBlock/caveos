@@ -1,9 +1,9 @@
 {
-  "version": "1.3.22",
+  "version": "1.3.23",
   "baseUrl": "https://raw.githubusercontent.com/GraniteBlock/caveos/main",
   "files": {
     "install.lua": {
-      "hash": "44c0bdf9",
+      "hash": "5c64379f",
       "targets": [
         "full",
         "server",
@@ -12,7 +12,7 @@
       "bytes": 10257
     },
     "cave/shared/config.lua": {
-      "hash": "18a922a8",
+      "hash": "0fd77d01",
       "targets": [
         "full",
         "server",
@@ -182,12 +182,12 @@
       "bytes": 11477
     },
     "cave/server/hub.lua": {
-      "hash": "02271d73",
+      "hash": "676ef310",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 158975
+      "bytes": 161497
     },
     "cave/server/worker.lua": {
       "hash": "52084371",

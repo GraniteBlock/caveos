@@ -6,7 +6,7 @@ local config = {}
 
 config.osName = "CaveOS"
 config.appName = "Cave Chess"
-config.version = "1.3.22"
+config.version = "1.3.23"
 config.protocolVersion = 1
 
 config.network = {
