@@ -1,7 +1,7 @@
 -- cave/casino/kiosk.lua
 -- Multi-monitor CaveCasino Mode runner for CaveOS.
 -- Place ONE central computer with monitors in any direction: each runs independently OR teams up!
--- Connects with Pocket Phones for BOTH CaveCoins wallets AND private hands (UNO, Table Poker).
+-- Connects with Pocket Phones for BOTH CaveCoins wallets AND private hands (UNO, Poker, Liar's Dice, Go Fish).
 -- 100% touchscreen on monitors (monitor_touch + monitor_resize). Zero keyboard buttons.
 
 local config = require("cave.shared.config")
@@ -11,6 +11,8 @@ local MonitorUI = require("cave.casino.ui")
 local CasinoGames = require("cave.casino.games")
 local CasinoPoker = require("cave.casino.poker")
 local CasinoUno = require("cave.casino.uno")
+local DiceTables = require("cave.casino.dice_tables")
+local FamilyTables = require("cave.casino.family_tables")
 
 local Kiosk = {}
 
@@ -26,6 +28,7 @@ local function makeStation(side, mon)
         h = 15,
         tier = "medium",
         scaleMode = "auto",
+        lobbyPage = 1,
         hits = {},
         code = genPairCode(),
         mode = "lobby",
@@ -42,6 +45,8 @@ local function makeStation(side, mon)
         pokerPeek = false,
         keypad = nil,
     }
+    DiceTables.initStationFields(st)
+    FamilyTables.initStationFields(st)
     MonitorUI.applyScale(st)
     return st
 end
@@ -81,6 +86,24 @@ local function pushPrivateStates(kState)
                     pcall(Transport.send, seat.phoneID, { type = "table_private", payload = snap }, tProto)
                 end
             end
+        elseif st.mode == "table_liars" and st.liars then
+            for i = 1, #(st.liars.seats or {}) do
+                local seat = st.liars.seats[i]
+                if seat.phoneID then
+                    local snap = DiceTables.buildLiarsPrivate(st.liars, seat)
+                    snap.side = st.side; snap.code = st.code
+                    pcall(Transport.send, seat.phoneID, { type = "table_private", payload = snap }, tProto)
+                end
+            end
+        elseif st.mode == "table_gofish" and st.gofish then
+            for i = 1, #(st.gofish.seats or {}) do
+                local seat = st.gofish.seats[i]
+                if seat.phoneID then
+                    local snap = FamilyTables.buildGoFishPrivate(st.gofish, seat)
+                    snap.side = st.side; snap.code = st.code
+                    pcall(Transport.send, seat.phoneID, { type = "table_private", payload = snap }, tProto)
+                end
+            end
         elseif st.mode ~= "table_poker" then
             for _, tp in ipairs(st.tablePlayers or {}) do
                 pcall(Transport.send, tp.phoneID, {
@@ -110,6 +133,18 @@ local function renderStation(st, kState, net)
     local m = st.mode
     if m == "lobby" then CasinoGames.drawLobby(st, kState)
     elseif m == "table_uno" then CasinoUno.drawMonitor(st, kState)
+    elseif m == "table_gofish" then FamilyTables.drawGoFish(st)
+    elseif m == "table_c4" then FamilyTables.drawConnect4(st)
+    elseif m == "shutbox" then FamilyTables.drawShutBox(st)
+    elseif m == "memory" then FamilyTables.drawMemory(st)
+    elseif m == "mancala" then FamilyTables.drawMancala(st)
+    elseif m == "pigdice" then FamilyTables.drawPig(st)
+    elseif m == "table_liars" then DiceTables.drawLiars(st)
+    elseif m == "craps" then DiceTables.drawCraps(st)
+    elseif m == "chuck" then DiceTables.drawChuck(st)
+    elseif m == "farkle" then DiceTables.drawFarkle(st)
+    elseif m == "yacht" then DiceTables.drawYacht(st)
+    elseif m == "poker3" then DiceTables.drawPoker3(st)
     elseif m == "blackjack" then CasinoGames.drawBlackjack(st, kState, false)
     elseif m == "table_bj" then CasinoGames.drawBlackjack(st, kState, true)
     elseif m == "roulette" then CasinoGames.drawRoulette(st)
@@ -175,6 +210,8 @@ local function removeTablePlayer(kState, phoneID)
             if st.tablePlayers[i].phoneID == phoneID then table.remove(st.tablePlayers, i) end
         end
         CasinoUno.syncPlayers(st.uno, st, kState)
+        DiceTables.syncLiarsSeats(st.liars, st)
+        FamilyTables.syncGoFishSeats(st.gofish, st)
     end
     CasinoPoker.syncLocalSeats(kState.localPoker, kState)
 end
@@ -196,6 +233,15 @@ function Kiosk.run()
     renderAll(kState, net)
     registerStationsWithHub(kState, net)
     local regTimer = os.startTimer(6)
+    local animTimers = {}
+
+    local function scheduleAnim(side, delay)
+        if delay and delay > 0 then
+            animTimers[side] = os.startTimer(delay)
+        else
+            animTimers[side] = nil
+        end
+    end
 
     while true do
         local ev, a, b, c = os.pullEvent()
@@ -203,6 +249,19 @@ function Kiosk.run()
             if not net.serverID and Transport.hasWireless() then net.serverID = discoverHubNonBlocking() end
             registerStationsWithHub(kState, net)
             regTimer = os.startTimer(6)
+        elseif ev == "timer" then
+            for side, tid in pairs(animTimers) do
+                if a == tid then
+                    animTimers[side] = nil
+                    local st = kState.stations[side]
+                    if st then
+                        local redraw, nextDelay = CasinoGames.stepRouletteAnim(st, kState)
+                        if redraw then pcall(renderStation, st, kState, net) end
+                        if nextDelay > 0 then scheduleAnim(side, nextDelay) else pcall(drawTerminalSummary, kState, net) end
+                    end
+                    break
+                end
+            end
 
         elseif ev == "peripheral" or ev == "peripheral_detach" then
             local mons = MonitorUI.scanMonitors()
@@ -228,6 +287,8 @@ function Kiosk.run()
                         removeTablePlayer(kState, sender)
                         addTablePlayer(targetSt, sender, tostring(msg.username or "Player"))
                         CasinoUno.syncPlayers(targetSt.uno, targetSt, kState)
+                        DiceTables.syncLiarsSeats(targetSt.liars, targetSt)
+                        FamilyTables.syncGoFishSeats(targetSt.gofish, targetSt)
                         CasinoPoker.syncLocalSeats(kState.localPoker, kState)
                         pcall(Transport.send, sender, {
                             type = "table_seat_joined",
@@ -250,6 +311,12 @@ function Kiosk.run()
                     elseif act:sub(1, 4) == "lpk_" then
                         CasinoPoker.handleLocalAction(st, kState, act, msg.data, sender)
                         renderAll(kState, net)
+                    elseif act:sub(1, 3) == "ld_" then
+                        DiceTables.handleAction(st, kState, net, act, msg.data, sender)
+                        renderAll(kState, net)
+                    elseif act:sub(1, 3) == "gf_" then
+                        FamilyTables.handleAction(st, kState, act, msg.data, sender)
+                        renderAll(kState, net)
                     end
                 end
             elseif type(msg) == "table" then
@@ -270,14 +337,33 @@ function Kiosk.run()
                 elseif msg.type == "casino_bet_result" and p.tableSide and kState.stations[p.tableSide] then
                     local st = kState.stations[p.tableSide]
                     if st.wallet then st.wallet.balance = math.floor(tonumber(p.balance) or st.wallet.balance or 0) end
-                    if p.game == "roulette" then st.roulette.lastNum = p.detail and p.detail.number; st.roulette.status = tostring(p.message or "")
+                    if p.game == "roulette" and p.detail then
+                        if st.roulette.spin then
+                            local sp = st.roulette.spin
+                            sp.target = p.detail.number
+                            sp.won = (p.won == true)
+                            sp.pendingMsg = tostring(p.message or "")
+                            local curNumIdx = sp.idx
+                            local tgtNumIdx = 1
+                            local ord = { 0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26 }
+                            for wi = 1, 37 do
+                                if ord[wi] == sp.target then tgtNumIdx = wi; break end
+                            end
+                            local diff = (tgtNumIdx - curNumIdx) % 37
+                            sp.step = 1
+                            sp.maxSteps = 1 + diff + (diff < 6 and 37 or 0)
+                        else
+                            st.roulette.lastNum = p.detail.number; st.roulette.status = tostring(p.message or "")
+                        end
+                    elseif p.game == "craps" and p.detail then st.craps.d1 = p.detail.d1; st.craps.d2 = p.detail.d2; st.craps.status = tostring(p.message or ""); st.craps.won = (p.won == true)
+                    elseif p.game == "chuck" and p.detail then st.chuck.dice = p.detail.dice or st.chuck.dice; st.chuck.status = tostring(p.message or ""); st.chuck.won = (p.won == true)
                     elseif st[p.game] then
                         st[p.game].status = tostring(p.message or ""); st[p.game].won = (p.won == true)
                         if p.game == "slots" and p.detail then st.slots.reels = p.detail.reels
                         elseif p.game == "dice" and p.detail then st.dice.roll = p.detail.roll
                         elseif p.game == "coinflip" and p.detail then st.coinflip.face = tostring(p.detail.landed or "HEADS"):upper() end
                     end
-                    if p.won then CasinoGames.pushFeed(kState, st, p.message) end
+                    if p.won and p.game ~= "roulette" then CasinoGames.pushFeed(kState, st, p.message) end
                     renderAll(kState, net)
                 elseif msg.type == "blackjack_state" and p.tableSide and kState.stations[p.tableSide] then
                     local st = kState.stations[p.tableSide]
@@ -306,6 +392,10 @@ function Kiosk.run()
                             CasinoPoker.sendHubPoker(st, net, "poker_leave", {}); st.onlinePoker.snap = nil
                         end
                         st.mode = "lobby"; registerStationsWithHub(kState, net); renderAll(kState, net)
+                    elseif act == "lobby_prev" then
+                        st.lobbyPage = (st.lobbyPage > 1) and (st.lobbyPage - 1) or data; renderAll(kState, net)
+                    elseif act == "lobby_next" then
+                        st.lobbyPage = (st.lobbyPage % data) + 1; renderAll(kState, net)
                     elseif act == "cycle_scale" then
                         local order = { "auto", "0.5", "1.0", "1.5" }; local idx = 1
                         for i = 1, #order do if order[i] == st.scaleMode then idx = (i % #order) + 1; break end end
@@ -323,12 +413,15 @@ function Kiosk.run()
                         st.mode = data
                         if data == "poker_online" then CasinoPoker.sendHubPoker(st, net, "poker_list_request", {}) end
                         if data == "table_uno" then CasinoUno.syncPlayers(st.uno, st, kState) end
+                        if data == "table_liars" then DiceTables.syncLiarsSeats(st.liars, st) end
+                        if data == "table_gofish" then FamilyTables.syncGoFishSeats(st.gofish, st) end
                         if data == "table_poker" then CasinoPoker.syncLocalSeats(kState.localPoker, kState) end
                         registerStationsWithHub(kState, net); renderAll(kState, net)
                     elseif act == "bet_add" or act == "bet_half" or act == "bet_dbl" or act == "bet_max" or act == "bet_clr" then
                         local targetObj = (st.mode == "table_bj") and kState.multiBj.seats[st.side] or ((st.mode == "blackjack") and st.bj or st[st.mode])
                         if targetObj and targetObj.bet ~= nil then
-                            local maxBal = (st.mode == "table_bj") and st.chips or CasinoGames.getBalance(st)
+                            local isCoinsMode = (st.mode == "slots" or st.mode == "dice" or st.mode == "coinflip" or st.mode == "craps" or st.mode == "chuck" or st.mode == "blackjack")
+                            local maxBal = isCoinsMode and CasinoGames.getBalance(st) or st.chips
                             if act == "bet_add" then targetObj.bet = math.min(math.max(1, maxBal), (targetObj.bet or 0) + data)
                             elseif act == "bet_half" then targetObj.bet = math.max(1, math.floor((targetObj.bet or 10) / 2))
                             elseif act == "bet_dbl" then targetObj.bet = math.min(math.max(1, maxBal), math.max(1, (targetObj.bet or 5) * 2))
@@ -337,8 +430,17 @@ function Kiosk.run()
                             renderAll(kState, net)
                         end
                     elseif act:sub(1, 3) == "bj_" then CasinoGames.handleBlackjackAction(st, kState, net, act, data); renderAll(kState, net)
-                    elseif act:sub(1, 3) == "rl_" then CasinoGames.handleRouletteAction(st, kState, net, act, data); renderAll(kState, net)
+                    elseif act:sub(1, 3) == "rl_" then
+                        CasinoGames.handleRouletteAction(st, kState, net, act, data)
+                        if st.roulette and st.roulette.spin and not animTimers[st.side] then
+                            scheduleAnim(st.side, 0.06)
+                        end
+                        renderAll(kState, net)
                     elseif act:sub(1, 4) == "uno_" then CasinoUno.handleAction(st.uno, st, kState, act, data, nil); renderAll(kState, net)
+                    elseif act:sub(1, 3) == "ld_" or act:sub(1, 3) == "cr_" or act:sub(1, 3) == "ck_" or act:sub(1, 3) == "fk_" or act:sub(1, 3) == "yt_" or act:sub(1, 3) == "p3_" then
+                        DiceTables.handleAction(st, kState, net, act, data, nil); renderAll(kState, net)
+                    elseif act:sub(1, 3) == "gf_" or act:sub(1, 3) == "c4_" or act:sub(1, 3) == "sb_" or act:sub(1, 3) == "mm_" or act:sub(1, 3) == "mc_" or act:sub(1, 3) == "pg_" then
+                        FamilyTables.handleAction(st, kState, act, data, nil); renderAll(kState, net)
                     elseif act == "spin_slots" or act == "roll_dice" or act == "flip_coin" then CasinoGames.handleSimpleAction(st, kState, net, act, data); renderAll(kState, net)
                     elseif act == "pk_toggle_peek" then st.pokerPeek = not st.pokerPeek; renderAll(kState, net)
                     elseif act == "lpk_bet_custom" then

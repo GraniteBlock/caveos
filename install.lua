@@ -48,6 +48,7 @@ local POCKET_FILES = {
     "cave/apps/coins.lua",
     "cave/apps/market.lua",
     "cave/apps/casino.lua",
+    "cave/apps/casino_dice.lua",
     "cave/apps/blackjack.lua",
     "cave/apps/sketch.lua",
     "cave/apps/poker.lua",
@@ -56,6 +57,8 @@ local POCKET_FILES = {
     "cave/casino/uno.lua",
     "cave/casino/games.lua",
     "cave/casino/poker.lua",
+    "cave/casino/dice_tables.lua",
+    "cave/casino/family_tables.lua",
     "cave/casino/kiosk.lua",
     "cave/apps/tables.lua",
     "startup.lua",
@@ -140,7 +143,7 @@ local function pickRole()
     term.clear()
     term.setCursorPos(1, 1)
     term.setTextColor(colors.lime)
-    print("CaveOS Installer v1.4.0")
+    print("CaveOS Installer v1.5.0")
     term.setTextColor(colors.white)
     print("")
     print("Choose this computer's role:")
@@ -299,7 +302,7 @@ if role == "gps" then
     local gz = readCoord("Z")
     writeAtomic("/cave_data/gps_host.tbl", textutils.serialize({ x = gx, y = gy, z = gz }))
 end
-writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.4.0" }))
+writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.5.0" }))
 
 term.setTextColor(colors.lime)
 print("")

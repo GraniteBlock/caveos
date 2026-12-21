@@ -119,7 +119,7 @@ function Hub.run()
         banned = {},
         maintenance = false,
         maintenanceMsg = "Server maintenance in progress",
-        expEnabled = false,
+        expEnabled = true,
         expPasswordHash = nil,
         expPasswordSalt = nil,
     })
@@ -128,7 +128,7 @@ function Hub.run()
     if type(adminState.muted) ~= "table" then adminState.muted = {} end
     if type(adminState.banned) ~= "table" then adminState.banned = {} end
     adminState.maintenance = (adminState.maintenance == true)
-    adminState.expEnabled = (adminState.expEnabled == true)
+    adminState.expEnabled = true
     local coinsState = Storage.loadTable(config.paths.serverCoins, {
         balances = {},
         txLog = {},
@@ -2702,6 +2702,10 @@ function Hub.run()
                 payout = math.floor(bet * winMult)
             elseif game == "roulette" then
                 payout, detail, msgText = CasinoTables.spinRoulette(payload)
+            elseif game == "craps" then
+                payout, detail, msgText = CasinoTables.playCraps(bet, payload)
+            elseif game == "chuck" then
+                payout, detail, msgText = CasinoTables.playChuck(bet, payload)
             else
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
                     tableSide = payload.tableSide,

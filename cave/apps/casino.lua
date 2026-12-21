@@ -406,9 +406,10 @@ function CasinoApp.run(settings, theme)
         writePad(9,  " [3] Lucky Slots (15x!)", theme.interface.text, theme.interface.background)
         writePad(11, " [4] Blackjack   (3:2)", theme.interface.accent, theme.interface.background)
         writePad(12, " [5] Poker      (Multi)", colors.lime, theme.interface.background)
-        writePad(14, " [B] Bet:" .. ctx.bet .. "  [C] Custom", theme.interface.muted, theme.interface.background)
+        writePad(13, " [6] Dice & Family >", colors.cyan, theme.interface.background)
+        writePad(15, " [B] Bet:" .. ctx.bet .. "  [C] Custom", theme.interface.muted, theme.interface.background)
         if not useCoins and chipData.chips < 10 then
-            writePad(16, " [R] Free +100 Chips!", colors.lime, theme.interface.background)
+            writePad(17, " [R] Free +100 Chips!", colors.lime, theme.interface.background)
         end
         if status ~= "" then writePad(h - 1, " " .. status, colors.lime, theme.interface.background) end
         writePad(h, " [B]Bet [C]Cust [Q]Exit", theme.interface.text, theme.interface.panel)
@@ -430,6 +431,9 @@ function CasinoApp.run(settings, theme)
                 local okP, PokerApp = pcall(require, "cave.apps.poker")
                 if okP and PokerApp then PokerApp.run(settings, theme) end
                 return
+            elseif ch == "6" then
+                local okD, DiceApp = pcall(require, "cave.apps.casino_dice")
+                if okD and DiceApp then DiceApp.run(ctx, theme, chipData, saveChips) end
             elseif ch == "b" then ctx.cycleBet()
             elseif ch == "c" then ctx.customBet()
             elseif ch == "r" and not useCoins and chipData.chips < 10 then
@@ -458,9 +462,12 @@ function CasinoApp.run(settings, theme)
                 local okP, PokerApp = pcall(require, "cave.apps.poker")
                 if okP and PokerApp then PokerApp.run(settings, theme) end
                 return
-            elseif c == 14 then
+            elseif c == 13 then
+                local okD, DiceApp = pcall(require, "cave.apps.casino_dice")
+                if okD and DiceApp then DiceApp.run(ctx, theme, chipData, saveChips) end
+            elseif c == 15 then
                 if b <= 13 then ctx.cycleBet() else ctx.customBet() end
-            elseif c == 16 and not useCoins and chipData.chips < 10 then
+            elseif c == 17 and not useCoins and chipData.chips < 10 then
                 chipData.chips = chipData.chips + 100; saveChips(chipData); status = "Refilled +100 CH!"
             elseif c == h then
                 if b <= 7 then ctx.cycleBet()

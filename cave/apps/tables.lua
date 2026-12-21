@@ -65,6 +65,8 @@ function TablesApp.run(settings, theme)
     local priv = nil
     local cursor = 1
     local unoScroll = 1
+    local liarQty, liarFace = 1, 2
+    local gfScroll, gfRankIdx = 1, 1
     local status = ""
 
     local function sendTableAct(action, data)
@@ -246,6 +248,58 @@ function TablesApp.run(settings, theme)
                 writePad(14, " Turn: " .. tostring(priv.turnName or "Waiting..."), colors.lightGray, theme.interface.background)
             end
             writePad(h, " [D]Disconnect [Q]Back", theme.interface.text, theme.interface.panel)
+        elseif g == "table_liars" then
+            writePad(1, " Liar's Dice Cup #" .. tostring(priv.code or ""), colors.black, colors.purple)
+            local bStr = ((priv.bidQty or 0) > 0) and (priv.bidQty .. " x [" .. priv.bidFace .. "]s (1s Wild)") or "Opening Bid"
+            writePad(2, " Bid: " .. bStr, colors.yellow, colors.black)
+            writePad(3, " " .. tostring(priv.lastAction or ""):sub(1, w - 2), theme.interface.muted, theme.interface.background)
+            writePad(5, " YOUR SECRET CUP (" .. tostring(priv.diceCount or 0) .. " dice):", colors.white, theme.interface.background)
+            local dLine = "   "
+            for _, d in ipairs(priv.dice or {}) do dLine = dLine .. "[" .. tostring(d) .. "] " end
+            writePad(7, (#(priv.dice or {}) > 0) and dLine or "   (No dice rolled)", colors.black, colors.white)
+            if not priv.started then
+                writePad(10, priv.winner and (" WINNER: " .. priv.winner .. "!") or " Waiting to start...", colors.lime, theme.interface.background)
+                writePad(12, "  [S] START ROLL!", colors.black, colors.lime)
+            elseif priv.isMyTurn then
+                writePad(10, " >>> YOUR TURN! <<<", colors.black, colors.yellow)
+                writePad(12, string.format(" Draft: %d x [%d]s", liarQty, liarFace), colors.lime, theme.interface.background)
+                writePad(14, " [-]QTY-  [+]QTY+  [F]FACE", colors.white, colors.gray)
+                writePad(16, ((priv.bidQty or 0) > 0) and "   [B] BID!     [L] LIAR!" or "        [B] OPEN BID!", colors.black, colors.lime)
+            else
+                writePad(12, " Turn: " .. tostring(priv.turnName or "Waiting..."), colors.lightGray, theme.interface.background)
+            end
+            writePad(h, " [D]Disconnect [Q]Back", theme.interface.text, theme.interface.panel)
+        elseif g == "table_gofish" then
+            writePad(1, " Go Fish Hand #" .. tostring(priv.code or ""), colors.black, colors.lightBlue)
+            local bkStr = (#(priv.books or {}) > 0) and table.concat(priv.books, ",") or "None"
+            writePad(2, " Books:" .. bkStr .. " | Pond:" .. tostring(priv.deckLeft or 0), colors.yellow, colors.black)
+            writePad(3, " " .. tostring(priv.lastAction or ""):sub(1, w - 2), theme.interface.muted, theme.interface.background)
+            if not priv.started then
+                writePad(7, priv.winner and (" WINNER: " .. priv.winner .. "!") or " Seated at Go Fish Pond!", colors.lime, theme.interface.background)
+                writePad(10, "  [S] DEAL GO FISH!", colors.black, colors.lime)
+            else
+                writePad(4, " Ask -> " .. tostring(priv.targetName or "?") .. "  [T]Switch", colors.cyan, theme.interface.background)
+                local rks = priv.ranks or {}
+                if gfRankIdx > math.max(1, #rks) then gfRankIdx = 1 end
+                if gfScroll > math.max(1, #rks) then gfScroll = 1 end
+                for idx = 0, 8 do
+                    local ri = gfScroll + idx
+                    local item = rks[ri]
+                    local rowY = 6 + idx
+                    if item then
+                        local sel = (ri == gfRankIdx)
+                        writePad(rowY, string.format("%s [%s] x%d card(s)", sel and ">" or " ", item.rank, item.count),
+                            sel and colors.black or theme.interface.text, sel and colors.yellow or theme.interface.background)
+                    else
+                        writePad(rowY, "", theme.interface.text, theme.interface.background)
+                    end
+                end
+                writePad(15, " [<]Prev [>]Next (" .. #(priv.hand or {}) .. " cards)", theme.interface.muted, theme.interface.panel)
+                local selR = rks[gfRankIdx] and rks[gfRankIdx].rank or "?"
+                local btnLbl = priv.isMyTurn and ("  [A] ASK FOR " .. selR .. "!") or ("  Wait: " .. tostring(priv.turnName or ""))
+                writePad(17, btnLbl, colors.black, priv.isMyTurn and colors.lime or colors.gray)
+            end
+            writePad(h, " [D]Disconnect [Q]Back", theme.interface.text, theme.interface.panel)
         else
             writePad(1, " Wallet Linked to Table", colors.black, colors.lime)
             writePad(3, " Table: #" .. tostring(activeLink.kioskID) .. " (" .. tostring(activeLink.side) .. ")", theme.interface.text, theme.interface.background)
@@ -296,6 +350,18 @@ function TablesApp.run(settings, theme)
         elseif ev == "rednet_message" then
             if c == tProto and type(b) == "table" and b.type == "table_private" then
                 priv = b.payload
+                if priv and priv.game == "table_liars" then
+                    local bq = math.floor(tonumber(priv.bidQty) or 0)
+                    local bf = math.floor(tonumber(priv.bidFace) or 2)
+                    if bq == 0 then
+                        if liarQty < 1 then liarQty = 1 end
+                    elseif liarQty < bq then
+                        liarQty = bq
+                        liarFace = (bf < 6) and (bf + 1) or 6
+                    elseif liarQty == bq and liarFace <= bf then
+                        if bf < 6 then liarFace = bf + 1 else liarQty = bq + 1; liarFace = 2 end
+                    end
+                end
             elseif hubOk and a == net.serverID and type(b) == "table" and b.type == "casino_table_wallet" and b.payload then
                 local p = b.payload
                 if p.linked then
@@ -337,6 +403,25 @@ function TablesApp.run(settings, theme)
                             local potAmt = math.max(minT, math.floor((priv.pot or 20) / 2))
                             sendTableAct("lpk_bet", potAmt)
                         elseif ch == "4" then sendTableAct("lpk_allin") end
+                    end
+                elseif g == "table_liars" then
+                    if ch == "s" and not priv.started then sendTableAct("ld_start")
+                    elseif priv.isMyTurn then
+                        if ch == "-" or ch == "z" then liarQty = math.max(math.max(1, priv.bidQty or 1), liarQty - 1)
+                        elseif ch == "+" or ch == "=" or ch == "x" then liarQty = math.min(40, liarQty + 1)
+                        elseif ch == "f" then liarFace = (liarFace % 6) + 1
+                        elseif ch == "b" then sendTableAct("ld_bid", { qty = liarQty, face = liarFace })
+                        elseif ch == "l" and (priv.bidQty or 0) > 0 then sendTableAct("ld_liar") end
+                    end
+                elseif g == "table_gofish" then
+                    if ch == "s" and not priv.started then sendTableAct("gf_start")
+                    elseif priv.started then
+                        local rks = priv.ranks or {}
+                        if ch == "t" then sendTableAct("gf_tgt")
+                        elseif ch == "w" and #rks > 0 then gfRankIdx = gfRankIdx > 1 and gfRankIdx - 1 or #rks
+                        elseif ch == "a" and priv.isMyTurn and rks[gfRankIdx] then
+                            sendTableAct("gf_ask", { rank = rks[gfRankIdx].rank, targetIdx = priv.targetIdx })
+                        end
                     end
                 end
             else
@@ -392,6 +477,33 @@ function TablesApp.run(settings, theme)
                             local potAmt = math.max(minT, math.floor((priv.pot or 20) / 2))
                             sendTableAct("lpk_bet", potAmt)
                         else sendTableAct("lpk_allin") end
+                    end
+                elseif g == "table_liars" then
+                    if not priv.started and c == 12 then sendTableAct("ld_start")
+                    elseif priv.isMyTurn then
+                        if c == 14 then
+                            if b <= 9 then liarQty = math.max(math.max(1, priv.bidQty or 1), liarQty - 1)
+                            elseif b <= 17 then liarQty = math.min(40, liarQty + 1)
+                            else liarFace = (liarFace % 6) + 1 end
+                        elseif c == 16 then
+                            if (priv.bidQty or 0) > 0 and b > 14 then sendTableAct("ld_liar")
+                            else sendTableAct("ld_bid", { qty = liarQty, face = liarFace }) end
+                        end
+                    end
+                elseif g == "table_gofish" then
+                    if not priv.started and c == 10 then sendTableAct("gf_start")
+                    elseif priv.started then
+                        local rks = priv.ranks or {}
+                        if c == 4 then sendTableAct("gf_tgt")
+                        elseif c >= 6 and c <= 14 then
+                            local ri = gfScroll + (c - 6)
+                            if rks[ri] then gfRankIdx = ri end
+                        elseif c == 15 then
+                            if b <= 9 and gfScroll > 1 then gfScroll = math.max(1, gfScroll - 9)
+                            elseif b > 9 and gfScroll + 9 <= #rks then gfScroll = gfScroll + 9 end
+                        elseif c == 17 and priv.isMyTurn and rks[gfRankIdx] then
+                            sendTableAct("gf_ask", { rank = rks[gfRankIdx].rank, targetIdx = priv.targetIdx })
+                        end
                     end
                 elseif c == 16 then
                     doUnlink()

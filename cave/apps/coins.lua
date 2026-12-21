@@ -84,45 +84,6 @@ function CoinsApp.run(settings, theme)
         Storage.waitAnyKey(); return
     end
 
-    ClientNet.send(net, "exp_status_request", {})
-    local expResp = waitReply(net, { "exp_status" }, 4)
-    local exp = (expResp and expResp.payload) or {}
-
-    if not exp.expEnabled and not exp.sessionUnlocked then
-        local lockMsg = exp.expHasPassword and "Enter password to test" or "Set pw in Hub [5] Exp"
-        while true do
-            term.setBackgroundColor(theme.interface.background); term.clear()
-            writePad(1, " Experimental Locked", colors.white, colors.orange)
-            writePad(4, " CaveCoins is inside", theme.interface.text, theme.interface.background)
-            writePad(5, " Experimental Mode.", theme.interface.text, theme.interface.background)
-            writePad(8, " " .. lockMsg, colors.yellow, theme.interface.background)
-            if exp.expHasPassword then
-                writePad(11, " [Enter] Unlock w/ Pw", colors.lime, theme.interface.background)
-            end
-            writePad(20, " [Q] Back to Home", theme.interface.text, theme.interface.panel)
-            local ev, a, b, c = os.pullEvent()
-            if ev == "char" and tostring(a):lower() == "q" then
-                ClientNet.disconnect(net); return
-            elseif ev == "key" and a == keys.escape then
-                ClientNet.disconnect(net); return
-            elseif exp.expHasPassword and ((ev == "key" and a == keys.enter) or (ev == "mouse_click" and c == 11)) then
-                local pw = askInput("Experimental Mode", "Password:", theme, "CaveCoins preview", true)
-                if pw then
-                    local tok = Auth.deriveClientToken("cave_exp", pw)
-                    ClientNet.send(net, "exp_unlock_request", { passwordToken = tok })
-                    local uResp = waitReply(net, { "exp_unlock_result" }, 3.5)
-                    if uResp and uResp.success then
-                        break
-                    else
-                        lockMsg = (uResp and uResp.payload and uResp.payload.message) or "Wrong password"
-                    end
-                end
-            elseif ev == "mouse_click" and c == 20 then
-                ClientNet.disconnect(net); return
-            end
-        end
-    end
-
     local tab = "wallet" -- "wallet" | "ranks" | "log"
     local state = { balance = 0, totalMinted = 0, dailyReady = false, dailyAmount = 25, leaderboard = {}, txLog = {} }
     local status = ""

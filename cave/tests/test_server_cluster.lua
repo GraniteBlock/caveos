@@ -178,11 +178,11 @@ function ServerTests.run(assertFn)
         assertFn(nmFlush == "Str Flush" and nmPair == "Pair" and scFlush > scPair, "Poker 7-card evaluator ranks Straight Flush above Pair")
     end
 
-    -- CaveCasino multi-monitor tables & Roulette payout tests (v1.4.0)
+    -- CaveCasino multi-monitor tables, Dice & Animated Roulette tests (v1.5.0)
     assertFn(Protocol.TYPES["casino_table_register"] == true and Protocol.TYPES["casino_link_table"] == true and Protocol.SPECTATOR_ALLOWED["casino_table_list_request"] == true, "CaveCasino monitor table pairing protocol enabled")
     local okCT, CasinoTables = pcall(require, "cave.server.casino_tables")
     if okCT and CasinoTables then
-        local ts = CasinoTables.new()
+        local ts = CasinoTables.newState()
         CasinoTables.registerKiosk(ts, 42, {
             name = "MainFloor",
             stations = {
@@ -192,16 +192,42 @@ function ServerTests.run(assertFn)
         }, 1000)
         local tList = CasinoTables.listTables(ts, 1100)
         assertFn(#tList == 2, "Hub tracks multiple directional monitor stations per computer")
-        local grant = CasinoTables.linkPhone(ts, "Alice", 42, "right", "5678", 1200)
-        assertFn(grant ~= nil and type(grant.grantToken) == "string", "Phone links to monitor station by side & code")
-        local rSession = CasinoTables.resolveDelegatedSession(ts, 42, grant.grantToken, "right")
+        local linkReply = nil
+        local mockOps = {
+            canAccessCoins = function() return true end,
+            ensureCoinWallet = function() return 500 end,
+            sendReply = function(_, _, _, env) linkReply = env end,
+            sendNet = function() end,
+            pushLog = function() end,
+        }
+        CasinoTables.linkPhone(ts, 99, { username = "Alice" }, { kioskID = 42, side = "right", code = "5678" }, { requestID = "req1" }, mockOps, 1200)
+        local grantTok = linkReply and linkReply.payload and linkReply.payload.grantToken
+        assertFn(linkReply ~= nil and linkReply.payload.linked == true and type(grantTok) == "string", "Phone links to monitor station by side & code")
+        local rSession = CasinoTables.resolveDelegatedSession(ts, 42, { tableGrant = grantTok, tableSide = "right" })
         assertFn(rSession ~= nil and rSession.username == "Alice" and type(rSession.recentReqMap) == "table", "Monitor resolves delegated session with dedup map")
         local stake, betErr = CasinoTables.computeRouletteStake({
             bets = { { kind = "red", bet = 10 }, { kind = "straight", pick = 17, bet = 5 } },
-        }, 1000)
+        }, 1, 1000)
         assertFn(stake == 15 and betErr == nil, "Roulette validates multi-bet stake total")
-        local num, won, ret, col = CasinoTables.spinRoulette({ bets = { { kind = "straight", pick = 0, bet = 5 } } })
-        assertFn(num >= 0 and num <= 36 and type(won) == "boolean" and type(ret) == "number" and (col == "G" or col == "R" or col == "B"), "Roulette spin returns valid 0-36 outcome")
+        local pay, rDet, rMsg = CasinoTables.spinRoulette({ bets = { { kind = "straight", pick = 0, bet = 5 } } })
+        assertFn(type(pay) == "number" and rDet and rDet.number >= 0 and rDet.number <= 36 and (rDet.color == "green" or rDet.color == "red" or rDet.color == "black") and type(rMsg) == "string", "Roulette spin returns valid 0-36 outcome")
+        local cPay, cDet = CasinoTables.playCraps(10, { mode = "pass" })
+        assertFn(type(cPay) == "number" and cDet and cDet.sum >= 2 and cDet.sum <= 12, "Craps roll resolves 2d6 outcome")
+        local kPay, kDet = CasinoTables.playChuck(10, { mode = "high" })
+        assertFn(type(kPay) == "number" and kDet and #(kDet.dice or {}) == 3, "Chuck-a-Luck resolves 3d6 outcome")
+    end
+    local okDT, DiceTables = pcall(require, "cave.casino.dice_tables")
+    if okDT and DiceTables then
+        local fScore, fUsed = DiceTables.scoreFarkleSet({ 1, 1, 1, 5 })
+        assertFn(fScore == 1050 and fUsed == 4, "Farkle scores triple 1s + 5 cleanly")
+        local yLarge = DiceTables.scoreYachtCat({ 2, 3, 4, 5, 6 }, "lg_str")
+        local yYacht = DiceTables.scoreYachtCat({ 4, 4, 4, 4, 4 }, "yacht")
+        assertFn(yLarge == 40 and yYacht == 50, "Yacht scores straights and 5-of-a-kind accurately")
+    end
+    local okFT, FamilyTables = pcall(require, "cave.casino.family_tables")
+    if okFT and FamilyTables then
+        assertFn(FamilyTables.hasShutBoxMove({ true, true, false, false, false, false, false, false, false }, 3) == true, "Shut the Box finds 1+2 sum for 3")
+        assertFn(FamilyTables.hasShutBoxMove({ false, false, false, false, false, false, false, false, false }, 7) == false, "Shut the Box detects zero valid moves cleanly")
     end
 end
 

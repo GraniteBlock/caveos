@@ -367,21 +367,25 @@ function CasinoUno.drawMonitor(st, kState)
     local centerY = (#seats > 4) and 7 or 6
     MonitorUI.centerAt(st, 1, centerY, w, string.format("ACTIVE: %s   DIR: %s", colTxt, dirStr), colors.white, colors.green)
 
-    local cardW = (st.tier == "large") and 11 or ((st.tier == "medium") and 8 or 5)
-    local cardH = (st.tier == "large") and 5 or ((st.tier == "medium") and 3 or 2)
+    local cardW = (st.tier == "large") and 12 or ((st.tier == "medium") and 9 or 6)
+    local cardH = (st.tier == "large") and 5 or ((st.tier == "medium") and 3 or 3)
     local pileY = centerY + 1
-    local leftX = math.max(2, math.floor(w / 2) - cardW - 1)
-    local rightX = leftX + cardW + 2
+    local leftX = math.max(2, math.floor(w / 2) - cardW - 2)
+    local rightX = leftX + cardW + 3
 
-    MonitorUI.addBtn(st, leftX, pileY, cardW, cardH, colors.black, colors.lightBlue, "DRAW", "uno_draw", nil)
+    MonitorUI.fillRect(st, leftX, pileY, cardW, cardH, colors.blue)
+    MonitorUI.drawBox(st, leftX, pileY, cardW, cardH, colors.lightBlue)
+    MonitorUI.centerAt(st, leftX, pileY + math.floor(cardH / 2), cardW, "DECK", colors.white, colors.blue)
     if top then
         local cBg = COLOR_BG[uno.activeColor] or COLOR_BG[top.c] or colors.black
         local cFg = COLOR_FG[uno.activeColor] or colors.white
         MonitorUI.fillRect(st, rightX, pileY, cardW, cardH, cBg)
-        MonitorUI.centerAt(st, rightX, pileY + math.floor((cardH - 1) / 2), cardW, tostring(top.v), cFg, cBg)
+        MonitorUI.drawBox(st, rightX, pileY, cardW, cardH, cFg)
+        MonitorUI.centerAt(st, rightX, pileY + math.floor(cardH / 2), cardW, tostring(top.v), cFg, cBg)
     else
         MonitorUI.fillRect(st, rightX, pileY, cardW, cardH, colors.gray)
-        MonitorUI.centerAt(st, rightX, pileY + math.floor((cardH - 1) / 2), cardW, "UNO", colors.white, colors.gray)
+        MonitorUI.drawBox(st, rightX, pileY, cardW, cardH, colors.white)
+        MonitorUI.centerAt(st, rightX, pileY + math.floor(cardH / 2), cardW, "UNO", colors.white, colors.gray)
     end
 
     local statY = math.min(h - 2, pileY + cardH + 1)

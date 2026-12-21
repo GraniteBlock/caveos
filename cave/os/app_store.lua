@@ -15,14 +15,8 @@ AppStore.PROTECTED = {
 }
 
 -- New Store-exclusive apps start OFF until flipped ON in App Store.
-AppStore.DEFAULT_OFF = {
-    market = true,
-    casino = true,
-    blackjack = true,
-    sketch = true,
-}
+AppStore.DEFAULT_OFF = {}
 
--- Complete built-in CaveOS app catalog (every app except Store & Set is toggleable ON/OFF).
 AppStore.FEATURED_APPS = {
     { id = "market", name = "Market", label = "Market", version = config.version, description = "WTB/WTS/SVC/JOB board & DMs", category = "Social", module = "cave.apps.market", builtin = true },
     { id = "casino", name = "Casino", label = "Casino", version = config.version, description = "CoinFlip, Dice, Slots", category = "Games", module = "cave.apps.casino", builtin = true },
@@ -57,29 +51,7 @@ AppStore.ALL_APPS = {
     { id = "settings", name = "Settings", category = "System", description = "Always ON (prefs/pass)" },
 }
 
-function AppStore.loadToggles()
-    local path = (config.paths and config.paths.appToggles) or "/cave_data/app_toggles.tbl"
-    return Storage.loadTable(path, {})
-end
-
-function AppStore.saveToggles(toggles)
-    local path = (config.paths and config.paths.appToggles) or "/cave_data/app_toggles.tbl"
-    return Storage.saveTable(path, toggles)
-end
-
 function AppStore.isAppEnabled(appId)
-    if AppStore.PROTECTED[appId] then return true end
-    local toggles = AppStore.loadToggles()
-    if toggles[appId] ~= nil then
-        return toggles[appId] == true
-    end
-    local installed = AppStore.loadInstalled()
-    if installed[appId] ~= nil then
-        return true
-    end
-    if AppStore.DEFAULT_OFF[appId] then
-        return false
-    end
     return true
 end
 

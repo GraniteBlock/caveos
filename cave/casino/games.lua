@@ -13,6 +13,14 @@ local RED_NUMS = {
     [14] = true, [16] = true, [18] = true, [19] = true, [21] = true, [23] = true,
     [25] = true, [27] = true, [30] = true, [32] = true, [34] = true, [36] = true,
 }
+local WHEEL_ORDER = {
+    0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10,
+    5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26,
+}
+local function wheelIndexOf(num)
+    for i = 1, #WHEEL_ORDER do if WHEEL_ORDER[i] == num then return i end end
+    return 1
+end
 local SLOT_REEL = {
     "7", "D",
     "G", "G", "C", "C",
@@ -99,15 +107,27 @@ function CasinoGames.drawLobby(st, kState)
 
     local tiles = {
         { id = "table_uno", title = "TABLE UNO", sub = "Phone Hands!", bg = colors.red, fg = colors.yellow },
+        { id = "table_gofish", title = "GO FISH", sub = "Phone Hands!", bg = colors.lightBlue, fg = colors.black },
+        { id = "table_liars", title = "LIARS DICE", sub = "Phone Cups!", bg = colors.purple, fg = colors.yellow },
         { id = "table_poker", title = "TABLE POKER", sub = "Phone + Monitors", bg = colors.blue, fg = colors.white },
-        { id = "roulette", title = "ROULETTE", sub = "0-36 Felt Table", bg = colors.orange, fg = colors.black },
+        { id = "table_c4", title = "CONNECT 4", sub = "2P or vs Bot", bg = colors.red, fg = colors.white },
+        { id = "shutbox", title = "SHUT THE BOX", sub = "1-9 Dice Tiles", bg = colors.brown, fg = colors.yellow },
+        { id = "memory", title = "MEMORY MATCH", sub = "4x4 Card Pairs", bg = colors.magenta, fg = colors.white },
+        { id = "mancala", title = "MANCALA", sub = "Sow Seeds", bg = colors.orange, fg = colors.black },
+        { id = "pigdice", title = "PIG DICE 100", sub = "Race to 100", bg = colors.lime, fg = colors.black },
+        { id = "farkle", title = "FARKLE 6d6", sub = "Lock & Bank", bg = colors.cyan, fg = colors.black },
+        { id = "yacht", title = "YACHT 5d6", sub = "5-Dice Card", bg = colors.lightBlue, fg = colors.black },
+        { id = "craps", title = "CRAPS 2d6", sub = "Pass/Field/7", bg = colors.orange, fg = colors.black },
+        { id = "chuck", title = "CHUCK 3d6", sub = "Triple Cage", bg = colors.brown, fg = colors.yellow },
+        { id = "poker3", title = "3-CARD PK", sub = "vs Dealer", bg = colors.gray, fg = colors.white },
+        { id = "roulette", title = "ROULETTE", sub = "0-36 Felt Table", bg = colors.red, fg = colors.white },
         { id = "blackjack", title = "BLACKJACK", sub = "Beat 21 (3:2)", bg = colors.black, fg = colors.white },
-        { id = "table_bj", title = "SHARED 21", sub = monCount > 1 and (monCount .. " Mon Shoe") or "Multi-Mon Shoe", bg = colors.brown, fg = colors.yellow },
-        { id = "poker_online", title = "HUB POKER", sub = "World CC/CH", bg = colors.cyan, fg = colors.black },
-        { id = "slots", title = "SLOTS", sub = "777 = 15x Win", bg = colors.purple, fg = colors.yellow },
-        { id = "dice", title = "DICE HI-LO", sub = "1d8 (2x / 5x)", bg = colors.lightBlue, fg = colors.black },
+        { id = "table_bj", title = "SHARED 21", sub = monCount > 1 and (monCount .. " Mon Shoe") or "Multi-Mon Shoe", bg = colors.brown, fg = colors.white },
+        { id = "poker_online", title = "HUB POKER", sub = "World CC/CH", bg = colors.blue, fg = colors.yellow },
+        { id = "slots", title = "SLOTS", sub = "777 = 15x Win", bg = colors.magenta, fg = colors.yellow },
+        { id = "dice", title = "DICE HI-LO", sub = "1d8 (2x / 5x)", bg = colors.lightGray, fg = colors.black },
         { id = "coinflip", title = "COIN FLIP", sub = "Heads / Tails", bg = colors.yellow, fg = colors.black },
-        { id = "marquee", title = "MARQUEE", sub = "Live Board/Feed", bg = colors.lightGray, fg = colors.black },
+        { id = "marquee", title = "MARQUEE", sub = "Live Board/Feed", bg = colors.white, fg = colors.black },
     }
 
     local bannerY = 3
@@ -118,29 +138,42 @@ function CasinoGames.drawLobby(st, kState)
         MonitorUI.centerAt(st, 1, bannerY, w, string.format("Phone: CaveOS > Tables > #%s", tostring(st.code)), colors.yellow, colors.green)
     end
 
-    local cols = (w >= 54) and 3 or ((w >= 26) and 2 or 1)
-    local rows = math.ceil(#tiles / cols)
+    local cols = (w >= 54) and 4 or ((w >= 34) and 3 or ((w >= 22) and 2 or 1))
     local topY = 5
-    local availH = math.max(4, h - topY)
-    local bh = math.max(1, math.min(3, math.floor((availH - (rows - 1)) / rows)))
-    if (rows * bh + (rows - 1)) > availH then bh = 1 end
+    local bh = (h >= 22) and 3 or ((h >= 15) and 2 or 1)
+    local rowStep = bh + (bh >= 2 and 1 or 0)
+    local maxRows = math.max(1, math.floor((h - topY - 1 + (bh >= 2 and 1 or 0)) / rowStep))
+    local perPage = math.max(1, cols * maxRows)
+    local totalPages = math.max(1, math.ceil(#tiles / perPage))
+    local page = math.max(1, math.min(totalPages, tonumber(st.lobbyPage) or 1))
+    st.lobbyPage = page
+
+    local startIdx = (page - 1) * perPage + 1
+    local endIdx = math.min(#tiles, startIdx + perPage - 1)
     local gapX = (w >= 40) and 2 or 1
     local bw = math.max(8, math.floor((w - 2 - (cols - 1) * gapX) / cols))
     local gridW = cols * bw + (cols - 1) * gapX
     local startX = math.max(1, math.floor((w - gridW) / 2) + 1)
 
-    for idx = 1, #tiles do
+    for idx = startIdx, endIdx do
+        local slot = idx - startIdx
         local t = tiles[idx]
-        local col = (idx - 1) % cols
-        local row = math.floor((idx - 1) / cols)
+        local col = slot % cols
+        local row = math.floor(slot / cols)
         local x = startX + col * (bw + gapX)
-        local y = topY + row * (bh + (bh >= 2 and 1 or 0))
-        if y + bh - 1 <= h then
+        local y = topY + row * rowStep
+        if y + bh - 1 <= h - (totalPages > 1 and 1 or 0) then
             MonitorUI.addBtn(st, x, y, bw, bh, t.bg, t.fg, t.title, "pick_game", t.id)
             if bh >= 3 and bw >= 12 then
                 MonitorUI.centerAt(st, x, y + 2, bw, t.sub, colors.lightGray, t.bg)
             end
         end
+    end
+
+    if totalPages > 1 then
+        local half = math.max(6, math.floor((w - 5) / 2))
+        MonitorUI.addBtn(st, 2, h, half, 1, colors.gray, colors.white, "<< PREV", "lobby_prev", totalPages)
+        MonitorUI.addBtn(st, 3 + half, h, w - (3 + half), 1, colors.yellow, colors.black, string.format("MORE (%d/%d) >>", page, totalPages), "lobby_next", totalPages)
     end
 end
 
@@ -345,44 +378,71 @@ function CasinoGames.drawRoulette(st)
     local cur = CasinoGames.getCurrencyTag(st)
 
     local resBg = colors.black
-    if rl.lastNum ~= nil then
-        resBg = (rl.lastNum == 0) and colors.lime or (RED_NUMS[rl.lastNum] and colors.red or colors.black)
+    local activeNum = rl.spin and WHEEL_ORDER[rl.spin.idx] or rl.lastNum
+    if activeNum ~= nil then
+        resBg = (activeNum == 0) and colors.lime or (RED_NUMS[activeNum] and colors.red or colors.black)
     end
     local resFg = (resBg == colors.lime) and colors.black or colors.white
     MonitorUI.fillRect(st, 1, 3, w, 1, resBg)
-    MonitorUI.centerAt(st, 1, 3, w, rl.status or "Tap spots to bet, then SPIN", resFg, resBg)
+    if rl.spin then
+        local sp = rl.spin
+        local spinStatus = string.format("WHEEL SPINNING >> [ %d ] <<", WHEEL_ORDER[sp.idx] or 0)
+        MonitorUI.centerAt(st, 1, 3, w, spinStatus, resFg, resBg)
+    else
+        MonitorUI.centerAt(st, 1, 3, w, rl.status or "Tap spots to bet, then SPIN", resFg, resBg)
+    end
 
-    local gridBottom = 4
-    if w >= 42 and h >= 18 then
+    -- Animated Wheel Strip on row 4 when spinning or when room allows
+    local slotsVis = (w >= 44) and 9 or ((w >= 30) and 7 or 5)
+    local halfV = math.floor(slotsVis / 2)
+    local centerIdx = rl.spin and rl.spin.idx or wheelIndexOf(rl.lastNum or 0)
+    local slotW = (w >= 40) and 4 or 3
+    local stripW = slotsVis * slotW
+    local sx0 = math.max(1, math.floor((w - stripW) / 2) + 1)
+    for k = -halfV, halfV do
+        local wi = ((centerIdx - 1 + k) % #WHEEL_ORDER) + 1
+        local pNum = WHEEL_ORDER[wi]
+        local pBg = (pNum == 0) and colors.lime or (RED_NUMS[pNum] and colors.red or colors.black)
+        local pFg = (k == 0) and colors.yellow or ((pBg == colors.lime) and colors.black or colors.white)
+        local lbl = (k == 0) and ("*" .. tostring(pNum) .. "*") or tostring(pNum)
+        MonitorUI.fillRect(st, sx0 + (k + halfV) * slotW, 4, slotW, 1, pBg)
+        MonitorUI.centerAt(st, sx0 + (k + halfV) * slotW, 4, slotW, lbl, pFg, pBg)
+    end
+
+    local gridBottom = 5
+    if w >= 42 and h >= 19 then
         local gy = 5
         local cellW = (w >= 58) and 4 or 3
         local gx0 = math.max(2, math.floor((w - (3 + 12 * cellW)) / 2) + 1)
-        MonitorUI.addBtn(st, gx0, gy, 3, 3, colors.lime, colors.black, "0", "rl_add", { kind = "straight", pick = 0 })
+        MonitorUI.addBtn(st, gx0, gy, 3, 3, colors.lime, colors.black, "0", rl.spin and nil or "rl_add", { kind = "straight", pick = 0 })
         for col = 0, 11 do
             for row = 0, 2 do
                 local n = col * 3 + (3 - row)
                 local nx = gx0 + 3 + col * cellW
                 local ny = gy + row
                 local bg = RED_NUMS[n] and colors.red or colors.black
-                local tag = tostring(n)
-                for b = 1, #rl.bets do
-                    if rl.bets[b].kind == "straight" and rl.bets[b].pick == n then tag = "*" .. n; break end
+                local isHit = (rl.spin == nil and rl.lastNum == n) or (rl.spin and WHEEL_ORDER[rl.spin.idx] == n)
+                local tag = isHit and (">" .. n) or tostring(n)
+                if not isHit then
+                    for b = 1, #rl.bets do
+                        if rl.bets[b].kind == "straight" and rl.bets[b].pick == n then tag = "*" .. n; break end
+                    end
                 end
-                MonitorUI.addBtn(st, nx, ny, cellW, 1, bg, colors.white, tag, "rl_add", { kind = "straight", pick = n })
+                MonitorUI.addBtn(st, nx, ny, cellW, 1, isHit and colors.yellow or bg, isHit and colors.black or colors.white, tag, rl.spin and nil or "rl_add", { kind = "straight", pick = n })
             end
         end
         local dy = gy + 3
         local dw = math.floor((12 * cellW) / 3)
-        MonitorUI.addBtn(st, gx0 + 3, dy, dw, 1, colors.gray, colors.white, "1-12(3x)", "rl_add", { kind = "dozen1" })
-        MonitorUI.addBtn(st, gx0 + 3 + dw, dy, dw, 1, colors.gray, colors.white, "13-24", "rl_add", { kind = "dozen2" })
-        MonitorUI.addBtn(st, gx0 + 3 + dw * 2, dy, (12 * cellW) - dw * 2, 1, colors.gray, colors.white, "25-36", "rl_add", { kind = "dozen3" })
+        MonitorUI.addBtn(st, gx0 + 3, dy, dw, 1, colors.gray, colors.white, "1-12(3x)", rl.spin and nil or "rl_add", { kind = "dozen1" })
+        MonitorUI.addBtn(st, gx0 + 3 + dw, dy, dw, 1, colors.gray, colors.white, "13-24", rl.spin and nil or "rl_add", { kind = "dozen2" })
+        MonitorUI.addBtn(st, gx0 + 3 + dw * 2, dy, (12 * cellW) - dw * 2, 1, colors.gray, colors.white, "25-36", rl.spin and nil or "rl_add", { kind = "dozen3" })
         gridBottom = dy + 1
     else
         local cy = 5
         local dw = math.max(5, math.floor((w - 5) / 3))
-        MonitorUI.addBtn(st, 2, cy, dw, 1, colors.gray, colors.white, "1-12", "rl_add", { kind = "dozen1" })
-        MonitorUI.addBtn(st, 3 + dw, cy, dw, 1, colors.gray, colors.white, "13-24", "rl_add", { kind = "dozen2" })
-        MonitorUI.addBtn(st, 4 + dw * 2, cy, w - (4 + dw * 2), 1, colors.gray, colors.white, "25-36", "rl_add", { kind = "dozen3" })
+        MonitorUI.addBtn(st, 2, cy, dw, 1, colors.gray, colors.white, "1-12", rl.spin and nil or "rl_add", { kind = "dozen1" })
+        MonitorUI.addBtn(st, 3 + dw, cy, dw, 1, colors.gray, colors.white, "13-24", rl.spin and nil or "rl_add", { kind = "dozen2" })
+        MonitorUI.addBtn(st, 4 + dw * 2, cy, w - (4 + dw * 2), 1, colors.gray, colors.white, "25-36", rl.spin and nil or "rl_add", { kind = "dozen3" })
         gridBottom = cy + 1
     end
 
@@ -399,7 +459,7 @@ function CasinoGames.drawRoulette(st)
     local ox = math.max(1, math.floor((w - (#outs * ow + #outs - 1)) / 2) + 1)
     for i = 1, #outs do
         local o = outs[i]
-        MonitorUI.addBtn(st, ox, outY, ow, (st.tier == "large") and 2 or 1, o.bg, o.fg, o.l, "rl_add", { kind = o.k })
+        MonitorUI.addBtn(st, ox, outY, ow, (st.tier == "large") and 2 or 1, o.bg, o.fg, o.l, rl.spin and nil or "rl_add", { kind = o.k })
         ox = ox + ow + 1
     end
 
@@ -411,7 +471,7 @@ function CasinoGames.drawRoulette(st)
         local u = units[i]
         local sel = (rl.chip == u)
         if ux + uw <= w then
-            MonitorUI.addBtn(st, ux, chipY, uw, 1, sel and colors.yellow or colors.gray, sel and colors.black or colors.white, tostring(u), "rl_chip", u)
+            MonitorUI.addBtn(st, ux, chipY, uw, 1, sel and colors.yellow or colors.gray, sel and colors.black or colors.white, tostring(u), rl.spin and nil or "rl_chip", u)
         end
         ux = ux + uw + 1
     end
@@ -419,13 +479,40 @@ function CasinoGames.drawRoulette(st)
     MonitorUI.writeAt(st, math.min(w - 10, ux + 1), chipY, string.format("Bet:%d%s", total, cur), colors.yellow, colors.green)
 
     local third = math.max(4, math.floor((w - 4) / 3))
-    MonitorUI.addBtn(st, 2, h, third, 1, colors.orange, colors.black, "CLEAR", "rl_clear", nil)
-    MonitorUI.addBtn(st, 3 + third, h, third, 1, colors.cyan, colors.black, "REBET", "rl_rebet", nil)
-    MonitorUI.addBtn(st, 4 + third * 2, h, w - (4 + third * 2), 1, colors.lime, colors.black, "SPIN!", "rl_spin", nil)
+    MonitorUI.addBtn(st, 2, h, third, 1, colors.orange, colors.black, "CLEAR", rl.spin and nil or "rl_clear", nil)
+    MonitorUI.addBtn(st, 3 + third, h, third, 1, colors.cyan, colors.black, "REBET", rl.spin and nil or "rl_rebet", nil)
+    MonitorUI.addBtn(st, 4 + third * 2, h, w - (4 + third * 2), 1, rl.spin and colors.gray or colors.lime, colors.black, rl.spin and "SPIN..." or "SPIN!", rl.spin and nil or "rl_spin", nil)
+end
+
+function CasinoGames.stepRouletteAnim(st, kState)
+    local rl = st.roulette
+    local sp = rl and rl.spin
+    if not sp then return false, 0 end
+    if sp.target ~= nil and sp.step >= sp.maxSteps then
+        rl.spin = nil
+        rl.lastNum = sp.target
+        if not sp.isCoins and sp.pendingPay and sp.pendingPay > 0 then
+            st.chips = st.chips + sp.pendingPay
+        end
+        rl.status = tostring(sp.pendingMsg or "")
+        if sp.won then CasinoGames.pushFeed(kState, st, rl.status) end
+        return true, 0
+    end
+    sp.step = sp.step + 1
+    sp.idx = (sp.idx % #WHEEL_ORDER) + 1
+    if sp.target == nil and sp.step > 14 then
+        sp.step = 10 -- keep coasting smoothly until hub result lands
+    end
+    local delay = 0.06
+    if sp.step >= sp.maxSteps - 2 then delay = 0.22
+    elseif sp.step >= sp.maxSteps - 6 then delay = 0.14
+    elseif sp.step >= sp.maxSteps - 11 then delay = 0.09 end
+    return true, delay
 end
 
 function CasinoGames.handleRouletteAction(st, kState, net, action, data)
     local rl = st.roulette
+    if rl.spin then return end
     if action == "rl_chip" then
         rl.chip = data
     elseif action == "rl_clear" then
@@ -457,18 +544,27 @@ function CasinoGames.handleRouletteAction(st, kState, net, action, data)
             Transport.send(net.serverID, Protocol.makeEnvelope("casino_bet_request", {
                 game = "roulette", bets = rl.bets, tableGrant = st.wallet.grantToken, tableSide = st.side,
             }))
+            rl.spin = { target = nil, idx = wheelIndexOf(rl.lastNum or 0), step = 0, maxSteps = 22, isCoins = true }
             rl.status = "Spinning wheel..."; return
         end
         st.chips = st.chips - total
-        local n = math.random(0, 36); rl.lastNum = n
+        local n = math.random(0, 36)
         local col = (n == 0) and "GREEN" or (RED_NUMS[n] and "RED" or "BLACK")
         local pay = 0
         for i = 1, #rl.bets do pay = pay + math.floor(rl.bets[i].bet * evalRouletteBet(rl.bets[i].kind, rl.bets[i].pick, n)) end
-        st.chips = st.chips + pay
         local delta = pay - total
-        if delta > 0 then rl.status = n .. " " .. col .. "! +" .. delta .. " CH"; CasinoGames.pushFeed(kState, st, "Roulette " .. n .. " +" .. delta)
-        elseif pay > 0 then rl.status = n .. " " .. col .. " (Even)"
-        else rl.status = n .. " " .. col .. " - House" end
+        local finalMsg
+        if delta > 0 then finalMsg = n .. " " .. col .. "! +" .. delta .. " CH"
+        elseif pay > 0 then finalMsg = n .. " " .. col .. " (Even)"
+        else finalMsg = n .. " " .. col .. " - House" end
+        local steps = 20
+        local tIdx = wheelIndexOf(n)
+        local sIdx = ((tIdx - 1 - steps) % #WHEEL_ORDER) + 1
+        rl.spin = {
+            target = n, idx = sIdx, step = 0, maxSteps = steps,
+            isCoins = false, pendingPay = pay, won = (delta > 0), pendingMsg = finalMsg,
+        }
+        rl.status = "Spinning wheel..."
     end
 end
 

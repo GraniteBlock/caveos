@@ -119,6 +119,142 @@ function CasinoTables.spinRoulette(payload)
     }, msgText
 end
 
+function CasinoTables.playCraps(bet, payload)
+    local mode = tostring(payload and payload.mode or "pass"):lower()
+    local d1, d2 = math.random(1, 6), math.random(1, 6)
+    local sum = d1 + d2
+    local rolls = { { d1, d2 } }
+    local mult = 0
+    local msgText = ""
+
+    if mode == "pass" or mode == "dont_pass" then
+        if sum == 7 or sum == 11 then
+            if mode == "pass" then
+                mult = 2
+                msgText = "Natural " .. sum .. "! Pass wins +" .. bet .. " CC"
+            else
+                msgText = "Natural " .. sum .. " - Don't Pass loses"
+            end
+        elseif sum == 2 or sum == 3 or sum == 12 then
+            if mode == "pass" then
+                msgText = "Craps " .. sum .. "! Pass loses"
+            elseif sum == 12 then
+                mult = 1
+                msgText = "Boxcars 12 Push! Returned"
+            else
+                mult = 2
+                msgText = "Craps " .. sum .. "! Don't Pass +" .. bet .. " CC"
+            end
+        else
+            local point = sum
+            while #rolls < 40 do
+                local r1, r2 = math.random(1, 6), math.random(1, 6)
+                rolls[#rolls + 1] = { r1, r2 }
+                local rs = r1 + r2
+                d1, d2, sum = r1, r2, rs
+                if rs == point then
+                    if mode == "pass" then
+                        mult = 2
+                        msgText = "Hit Pt " .. point .. " in " .. #rolls .. "r! +" .. bet .. " CC"
+                    else
+                        msgText = "Pt " .. point .. " made - Don't Pass loses"
+                    end
+                    break
+                elseif rs == 7 then
+                    if mode == "dont_pass" then
+                        mult = 2
+                        msgText = "Seven-Out! Don't Pass +" .. bet .. " CC"
+                    else
+                        msgText = "Seven-Out off Pt " .. point .. " - Lost"
+                    end
+                    break
+                end
+            end
+        end
+    elseif mode == "field" then
+        if sum == 2 or sum == 12 then
+            mult = 3
+            msgText = "FIELD " .. sum .. "! 3x +" .. (bet * 2) .. " CC"
+        elseif sum == 3 or sum == 4 or sum == 9 or sum == 10 or sum == 11 then
+            mult = 2
+            msgText = "FIELD " .. sum .. "! +" .. bet .. " CC"
+        else
+            msgText = "Rolled " .. sum .. " - Field loses"
+        end
+    elseif mode == "seven" then
+        if sum == 7 then
+            mult = 5
+            msgText = "LUCKY 7! 5x +" .. (bet * 4) .. " CC"
+        else
+            msgText = "Rolled " .. sum .. " - Not 7"
+        end
+    elseif mode == "any_craps" then
+        if sum == 2 or sum == 3 or sum == 12 then
+            mult = 8
+            msgText = "CRAPS " .. sum .. "! 8x +" .. (bet * 7) .. " CC"
+        else
+            msgText = "Rolled " .. sum .. " - No Craps"
+        end
+    elseif mode == "doubles" then
+        if d1 == d2 then
+            mult = 6
+            msgText = "HARD " .. d1 .. "+" .. d2 .. "! 6x +" .. (bet * 5) .. " CC"
+        else
+            msgText = d1 .. "+" .. d2 .. " - Not doubles"
+        end
+    elseif mode == "low" then
+        if sum <= 6 then mult = 2; msgText = "UNDER 7 (" .. sum .. ")! +" .. bet .. " CC"
+        else msgText = "Rolled " .. sum .. " - Lost" end
+    elseif mode == "high" then
+        if sum >= 8 then mult = 2; msgText = "OVER 7 (" .. sum .. ")! +" .. bet .. " CC"
+        else msgText = "Rolled " .. sum .. " - Lost" end
+    elseif mode == "exact" then
+        local pick = math.floor(tonumber(payload and payload.pick) or 7)
+        if sum == pick then
+            local exMult = (pick == 2 or pick == 12) and 30 or ((pick == 3 or pick == 11) and 15 or ((pick == 4 or pick == 10) and 10 or ((pick == 5 or pick == 9) and 8 or ((pick == 6 or pick == 8) and 6 or 5))))
+            mult = exMult
+            msgText = "EXACT " .. sum .. "! " .. exMult .. "x +" .. (bet * (exMult - 1)) .. " CC"
+        else
+            msgText = "Rolled " .. sum .. " - Wanted " .. pick
+        end
+    end
+
+    return math.floor(bet * mult), {
+        d1 = d1, d2 = d2, sum = sum, mode = mode, rolls = rolls,
+    }, msgText
+end
+
+function CasinoTables.playChuck(bet, payload)
+    local mode = tostring(payload and payload.mode or "num"):lower()
+    local pick = math.max(1, math.min(6, math.floor(tonumber(payload and payload.pick) or 6)))
+    local d1, d2, d3 = math.random(1, 6), math.random(1, 6), math.random(1, 6)
+    local sum = d1 + d2 + d3
+    local isTriple = (d1 == d2 and d2 == d3)
+    local mult = 0
+    local msgText = ""
+
+    if mode == "num" then
+        local hits = (d1 == pick and 1 or 0) + (d2 == pick and 1 or 0) + (d3 == pick and 1 or 0)
+        if hits == 3 then mult = 6; msgText = "TRIPLE " .. pick .. "s! 6x +" .. (bet * 5) .. " CC"
+        elseif hits == 2 then mult = 3; msgText = "TWO " .. pick .. "s! 3x +" .. (bet * 2) .. " CC"
+        elseif hits == 1 then mult = 2; msgText = "ONE " .. pick .. "! 2x +" .. bet .. " CC"
+        else msgText = d1 .. "-" .. d2 .. "-" .. d3 .. " No " .. pick .. "s" end
+    elseif mode == "triple" then
+        if isTriple then mult = 20; msgText = "TRIPLE " .. d1 .. "! 20x +" .. (bet * 19) .. " CC"
+        else msgText = d1 .. "-" .. d2 .. "-" .. d3 .. " No triple" end
+    elseif mode == "low" then
+        if (not isTriple) and sum <= 10 then mult = 2; msgText = "LOW " .. sum .. "! +" .. bet .. " CC"
+        else msgText = "Sum " .. sum .. (isTriple and " (Triple!)" or "") .. " - Lost" end
+    elseif mode == "high" then
+        if (not isTriple) and sum >= 11 then mult = 2; msgText = "HIGH " .. sum .. "! +" .. bet .. " CC"
+        else msgText = "Sum " .. sum .. (isTriple and " (Triple!)" or "") .. " - Lost" end
+    end
+
+    return math.floor(bet * mult), {
+        dice = { d1, d2, d3 }, sum = sum, mode = mode, pick = pick,
+    }, msgText
+end
+
 function CasinoTables.newState()
     return {
         kiosks = {},       -- kioskID -> { kioskID, name, stations = { [side] = {...} }, updatedAt }
