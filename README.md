@@ -1,33 +1,36 @@
-# PebbleOS, Home Server & Online Suite v1.3.14 (CC:Tweaked)
+# CaveOS, Home Server & Online Suite v1.3.22 (CC:Tweaked)
 
 A complete, modular **CC:Tweaked Lua** suite for Minecraft:
 
-- **PebbleOS v1.3.14** — smartphone-style OS for **26x20 Advanced Pocket Computers** with a **3x2 colored app icon grid**, swipeable pages, persistent bottom dock (`MSGS | GPS | SET | <PG>`), status bar (clock, signal, GPS indicator), **live message pop-up notifications** across Home Screen and apps, **password-protected accounts** (login once per device unless reinstalled), **automatic OTA updates on launch**, themes, and a built-in **App Store**.
-- **New Games Suite** — featuring multiplayer **Battleship**, classic **Checkers**, **Daily & Infinite Wordle**, **Chess**, **Connect 4**, **Tic-Tac-Toe**, and single-player **Minesweeper**.
-- **Unified Messages (WhatsApp-style)** — combines **Everyone** (shared group chat), **custom Group Chats** (create, add members, leave), and persistent offline **1-on-1 DMs** with left/right chat bubbles.
-- **Always-On GPS Radar & 4-Tower Host Setup** — continuous background location tracking on every phone, top-down zoomable radar & distance list, **[G] GPS** operator view on the Hub, and **Role 4** auto-booting GPS Tower Hosts.
-- **Pebble Home Server Hub** — **single** dedicated **Advanced Computer with an Ender Modem** (enforces only one Hub on the Rednet network) running **3 default universal lobbies** (`Lobby 1`, `Lobby 2`, `Lobby 3`, expandable up to 12 with **L**) where **Chess, Connect 4, Tic-Tac-Toe, and future plugins** can all be played in any lobby.
-- **Optional Wired Worker Cluster** — wire extra computers together with **Wired Modems + Network Cables** to offload lobbies with automatic failover back to the Hub.
+- **CaveOS v1.3.22**  --  smartphone-style OS for **26x20 Advanced Pocket Computers** with a **3x2 colored app icon grid**, swipeable pages, persistent bottom dock (`MSGS | GPS | SET | <PG>`), status bar (clock, signal, GPS indicator), **live message & broadcast pop-up notifications**, **password-protected accounts**, **automatic OTA updates on launch**, themes, and a built-in **App Store** where **all apps can be toggled ON/OFF** (Store & Settings stay protected so you never lock yourself out).
+- **Featured App Store Apps**  --  install or remove **Market & Jobs** (`WTB / WTS / SVC / JOB` zero-trust listings with direct DM links), **Cave Casino** (Coin Flip, Dice Hi-Lo, 3-Reel Slots), **Blackjack** (classic 21 with 3:2 payout, Hit/Stand/Double), and **Pixel Sketchpad** (12x8 16-color drawing app that sends live doodles into Messages).
+- **CaveCorp Admin Console & Owner Phone**  --  full **5-tab Hub Admin Console** (`1:Lob | 2:Ply | 3:Chat | 4:GPS | 5:Exp`) with **Owner** (default `Granite`, editable) and **selected Admin** roles managed directly from the **Owner phone** (`[A] Manage Admins`), **full chat message inspector** (Everyone, Groups, and DMs), player moderation (**kick/mute/ban/password reset**), maintenance mode, server-wide broadcasts, and a remote **Admin** app visible **only** on the Owner and selected Admin phones.
+- **Password-Locked Experimental Mode**  --  currently gates **CaveCoins** (wallet, transfers, daily check-in, leaderboard, ledger, plus real-coin Casino/Blackjack betting when unlocked; Practice Chips automatically when locked/offline) behind a salted Hub password.
+- **New Games Suite**  --  featuring multiplayer **Battleship**, classic **Checkers**, **Daily & Infinite Wordle**, **Chess**, **Connect 4**, **Tic-Tac-Toe**, and single-player **Minesweeper**.
+- **Unified Messages (WhatsApp-style)**  --  combines **Everyone** (shared group chat), **custom Group Chats** (create, add members, leave), and persistent offline **1-on-1 DMs** with left/right chat bubbles.
+- **Always-On GPS Radar & 4-Tower Host Setup**  --  continuous background location tracking on every phone, top-down zoomable radar & distance list, **[G] GPS** operator view on the Hub, and **Role 4** auto-booting GPS Tower Hosts.
+- **Cave Home Server Hub**  --  **single** dedicated **Advanced Computer with an Ender Modem** (enforces only one Hub on the Rednet network) running **3 default universal lobbies** (`Lobby 1`, `Lobby 2`, `Lobby 3`, expandable up to 12 with **L**) where **Chess, Connect 4, Tic-Tac-Toe, and future plugins** can all be played in any lobby.
+- **Optional Wired Worker Cluster**  --  wire extra computers together with **Wired Modems + Network Cables** to offload lobbies with automatic failover back to the Hub.
 
 ---
 
 ## 1. Easy Installation (Pick Either Method)
 
-### Option A — One-command HTTP install (easiest)
+### Option A  --  One-command HTTP install (easiest)
 1. Upload the extracted bundle contents to a GitHub repository (or Gist host).
 2. On any Minecraft computer or pocket computer, run:
    ```
-   wget run https://raw.githubusercontent.com/GraniteBlock/pebbleos/main/install.lua
+   wget run https://raw.githubusercontent.com/GraniteBlock/caveos/main/install.lua
    ```
 3. Enter your raw base URL when prompted (or paste it into `DEFAULT_BASE_URL` inside `install.lua`).
 4. Pick the computer's role:
-   - `1` — **PebbleOS (Pocket Player)**
-   - `2` — **Home Server Hub (Ender Modem, only 1)**
-   - `3` — **Wired Worker Node**
-   - `4` — **GPS Tower Host (need 4)**
+   - `1`  --  **CaveOS (Pocket Player)**
+   - `2`  --  **Home Server Hub (Ender Modem, only 1)**
+   - `3`  --  **Wired Worker Node**
+   - `4`  --  **GPS Tower Host (need 4)**
 5. Press **Y** to reboot. Every role installs `/startup.lua` so it **loads automatically on every startup or chunk reload**.
 
-### Option B — Offline floppy disk install
+### Option B  --  Offline floppy disk install
 1. Put a Floppy Disk in a Disk Drive next to your computer and extract this ZIP into the disk folder.
 2. Run:
    ```
@@ -36,11 +39,11 @@ A complete, modular **CC:Tweaked Lua** suite for Minecraft:
 3. No HTTP API required!
 
 ### Automatic updates (sell a phone once, update everyone automatically)
-Once phones and the Hub are on **v1.1.0+**, every PebbleOS launch silently checks `version.json` on GitHub, downloads **only changed or missing files**, verifies checksums, writes atomically with `.bak` backups, keeps `/pebble_data/` untouched, and reboots automatically. If a phone is offline, it skips quietly without stalling.
+Once phones and the Hub are on **v1.1.0+**, every CaveOS launch silently checks `version.json` on GitHub, downloads **only changed or missing files**, verifies checksums, writes atomically with `.bak` backups, keeps `/cave_data/` untouched, and reboots automatically. If a phone is offline, it skips quietly without stalling.
 
-- **Manual check on Pocket**: **Settings → Check Updates** or **Apps → Server Status → [U] Update OS**.
+- **Manual check on Pocket**: **Settings -> Check Updates** or **Apps -> Server Status -> [U] Update OS**.
 - **Manual check on Hub**: press **U** on the Home Server console.
-- **Pushing a release**: upload the updated Lua files plus the new `version.json` to GitHub — no player needs to re-run `install.lua` again.
+- **Pushing a release**: upload the updated Lua files plus the new `version.json` to GitHub  --  no player needs to re-run `install.lua` again.
 
 ### Safe Boot Recovery
 When any computer boots, a brief **1.2 second** screen shows `Press Esc for CraftOS shell`. Press **Esc** to exit safely to CraftOS shell anytime.
@@ -52,14 +55,14 @@ When any computer boots, a brief **1.2 second** screen shows `Press Esc for Craf
 1. Place an **Advanced Computer** in your base (chunk-load it if players play far away).
 2. Attach an **Ender Modem** to any side (preferably `back` or `top`).
 3. Optional: attach an **Advanced Monitor** to mirror the live server dashboard.
-4. Run `install.lua` → choose `2. Home Server Hub`.
+4. Run `install.lua` -> choose `2. Home Server Hub`.
 5. Reboot. The Hub automatically:
-   - Calls `rednet.host("pebble_hub", "pebble_home_server")` and broadcasts announcements every 8s.
+   - Calls `rednet.host("cave_hub", "cave_home_server")` and broadcasts announcements every 8s.
    - Opens **3 universal lobbies** by default (`Lobby 1`, `Lobby 2`, `Lobby 3`; press **L** or click **New Lobby** in-game for up to 12). Any game can run in any lobby.
    - Tracks sessions, heartbeats (7s / 25s timeout), challenges (30s expiry), and reconnects (60s window).
    - Enforces read-only spectator permissions and saves stats & match archives atomically with `.bak` backups.
 
-**Operator keys on Hub:** `L` Add Lobby · `G` Toggle GPS View · `U` Check Updates · `R` Refresh · `Q` Stop Server.
+**Operator keys on Hub:** `L` Add Lobby | `G` Toggle GPS View | `U` Check Updates | `R` Refresh | `Q` Stop Server.
 
 ### Setting Up 4 GPS Tower Hosts (Optional for GPS Radar)
 Build 4 chunk-loaded computers with **Ender Modems** in the same dimension, spread in 3D so all 4 are **not** on the same flat height:
@@ -75,8 +78,8 @@ On each tower, run `install.lua` -> choose `4. GPS Tower Host`, enter its exact 
 ## 3. Optional: Wiring Multiple Server Computers Together
 
 Want a multi-computer server rack?
-1. Attach a **Wired Modem** to the Hub computer and connect **Network Cables** to extra Advanced Computers (each with its own **Wired Modem**—right-click every modem so its ring turns **red**).
-2. On each extra computer, run `install.lua` → choose `3. Wired Worker Node`.
+1. Attach a **Wired Modem** to the Hub computer and connect **Network Cables** to extra Advanced Computers (each with its own **Wired Modem** -- right-click every modem so its ring turns **red**).
+2. On each extra computer, run `install.lua` -> choose `3. Wired Worker Node`.
 3. Reboot. Workers communicate solely over the **private wired channel (`48210`)**, never colliding with the Ender Modem.
 4. The Hub auto-discovers workers, balances lobbies across them, and **automatically fails over back to the Hub** if a worker loses power or gets broken.
 
@@ -87,27 +90,27 @@ Want a multi-computer server rack?
 ## 4. Setting Up Advanced Pocket Computers (Players)
 
 1. Craft an **Advanced Pocket Computer** with an **Ender Modem** (wireless crafting).
-2. Run `install.lua` → choose `1. PebbleOS (Pocket Player)`.
-3. Reboot. On first launch, choose a username (3–16 chars: letters, numbers, underscores).
+2. Run `install.lua` -> choose `1. CaveOS (Pocket Player)`.
+3. Reboot. On first launch, choose a username (3-16 chars: letters, numbers, underscores).
 4. Tap icons on the home screen (or dock) to open **Messages** (Everyone, Groups, DMs), **GPS**, **Chess**, **Connect 4**, **Tic-Tac-Toe**, **People**, **Store**, **Hub**, **Themes**, **Files**, and **Settings**.
 5. Inside any lobby, press **Q** / **Esc** or tap **[Q]Leave** on the bottom bar to leave cleanly anytime.
 
-> **Online-only:** If an Ender Modem is missing or the Home Server is offline, Pebble Chess shows a clear notice with **[R] Retry**—there is no local pass-and-play mode.
+> **Online-only:** If an Ender Modem is missing or the Home Server is offline, Cave Chess shows a clear notice with **[R] Retry** -- there is no local pass-and-play mode.
 
 ### Player Controls (Touch & Keyboard Fallback)
 - **Board**: Tap a piece to see legal moves (`.` empty, `x` capture), tap destination to move.
-- **Keyboard**: `WASD` / `Arrows` move cursor · `Enter` select · `Esc` cancel.
-- **Match actions**: `H` Move history · `O` Flip board · `U` Toggle **Letters / Unicode** pieces · `R` Resign (confirm) · `D` Offer draw (confirm) · `Y`/`N` Accept/decline draw or challenge · `Q` Leave.
+- **Keyboard**: `WASD` / `Arrows` move cursor | `Enter` select | `Esc` cancel.
+- **Match actions**: `H` Move history | `O` Flip board | `U` Toggle **Letters / Unicode** pieces | `R` Resign (confirm) | `D` Offer draw (confirm) | `Y`/`N` Accept/decline draw or challenge | `Q` Leave.
 - **Promotion**: Choose `Q`, `R`, `B`, or `N` (`Esc` cancels safely without spending your turn).
 
 ---
 
-## 5. Adding Apps to PebbleOS (GitHub / Gist / Pastebin)
+## 5. Adding Apps to CaveOS (GitHub / Gist / Pastebin)
 
 1. Edit `apps.json` (included in this bundle) and host it on GitHub or a Gist.
-2. In PebbleOS, open **Get Apps → Set Registry URL** and paste the raw `apps.json` URL.
+2. In CaveOS, open **Get Apps -> Set Registry URL** and paste the raw `apps.json` URL.
 3. Players can then browse, confirm, install, update, and remove apps right from their Pocket Computer.
-4. You can also install a single script directly via **Get Apps → Install URL/Code** using:
+4. You can also install a single script directly via **Get Apps -> Install URL/Code** using:
    - a Pastebin code (e.g. `AbCd1234`)
    - `github:user/repo/branch/path.lua`
    - `gist:user/gist_id/raw/file.lua`
@@ -119,9 +122,9 @@ Want a multi-computer server rack?
 
 ## 6. Expanding the Home Server with New Games
 
-1. Copy `/pebble/server/games/_template.lua` to e.g. `/pebble/server/games/connect4.lua`.
+1. Copy `/cave/server/games/_template.lua` to e.g. `/cave/server/games/connect4.lua`.
 2. Implement `createRoom`, `onAction`, `getPublicSnapshot`, and `getLobbySummary`.
-3. Restart the Home Server Hub (and any wired Workers). The plugin registry **auto-loads it**—no Hub or cluster edits needed!
+3. Restart the Home Server Hub (and any wired Workers). The plugin registry **auto-loads it** -- no Hub or cluster edits needed!
 
 ---
 
@@ -129,7 +132,7 @@ Want a multi-computer server rack?
 
 In the CC:Tweaked shell (or standalone Lua 5.2+):
 ```
-pebble/tests/test_runner.lua
+cave/tests/test_runner.lua
 ```
 Runs:
 - Chess rules, Fool's Mate, stalemate, castling, rook-capture rights, en passant & pins, promotion, insufficient material, 50-move rule, threefold repetition, SAN, draw agreement, resignation.
@@ -141,6 +144,6 @@ Runs:
 
 ## 8. Notes & CC:Tweaked Limitations
 
-- **Piece font**: Default CC:Tweaked font does **not** include Unicode chess glyphs (`♔♕♖♗♘♙`). Pebble Chess defaults to crisp **high-contrast letters** (`K Q R B N P`) and lets you toggle Unicode anytime in Settings or with `U`.
-- **Security model**: Usernames are protected by salted iterative hashes stored on the Hub (`/pebble_data/server/accounts.tbl`), and only the derived token is sent over Rednet (login stays saved on each device until PebbleOS is reinstalled). Rednet sender IDs bind sessions, and received messages are strictly validated (never passed to `load()`). Only one Home Server Hub is allowed on the Rednet network.
-- **Palette remapping**: *Classic*, *Ocean*, and *Forest* use `setPaletteColor` for richer colors and automatically restore original CraftOS colors when closing PebbleOS. You can disable palette remapping inside **Settings → Palette**.
+- **Piece font**: Default CC:Tweaked font does **not** include Unicode chess glyphs (``). Cave Chess defaults to crisp **high-contrast letters** (`K Q R B N P`) and lets you toggle Unicode anytime in Settings or with `U`.
+- **Security model**: Usernames are protected by salted iterative hashes stored on the Hub (`/cave_data/server/accounts.tbl`), and only the derived token is sent over Rednet (login stays saved on each device until CaveOS is reinstalled). Rednet sender IDs bind sessions, and received messages are strictly validated (never passed to `load()`). Only one Home Server Hub is allowed on the Rednet network.
+- **Palette remapping**: *Classic*, *Ocean*, and *Forest* use `setPaletteColor` for richer colors and automatically restore original CraftOS colors when closing CaveOS. You can disable palette remapping inside **Settings -> Palette**.

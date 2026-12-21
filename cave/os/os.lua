@@ -1,0 +1,1006 @@
+-- cave/os/os.lua
+-- CaveOS Smartphone UI for CC:Tweaked Advanced Pocket Computers (26x20).
+-- Visual 3x2 colored app icon grid, swipeable pages, persistent dock bar,
+-- top status bar with clock/signal/GPS dot, lock/password setup, OTA updates,
+-- and xpcall app isolation with safe palette restoration.
+
+local config = require("cave.shared.config")
+local Storage = require("cave.shared.storage")
+local Transport = require("cave.shared.transport")
+local Palette = require("cave.shared.palette")
+local Settings = require("cave.os.settings")
+local Themes = require("cave.os.themes")
+local SettingsUI = require("cave.os.settings_ui")
+local ThemeEditor = require("cave.os.theme_editor")
+local AppStore = require("cave.os.app_store")
+local FilesApp = require("cave.os.files_app")
+local Updater = require("cave.os.updater")
+local GpsClient = require("cave.os.gps_client")
+local Notify = require("cave.os.notify")
+
+local CaveOS = {}
+
+local function writePad(y, text, fg, bg)
+    local w = term.getSize()
+    term.setCursorPos(1, y)
+    term.setTextColor(fg)
+    term.setBackgroundColor(bg)
+    local s = tostring(text or "")
+    if #s > w then s = s:sub(1, w) else s = s .. string.rep(" ", w - #s) end
+    term.write(s)
+end
+
+local function formatClock()
+    if textutils and textutils.formatTime and os.time then
+        local ok, s = pcall(textutils.formatTime, os.time(), true)
+        if ok then return s end
+    end
+    return "--:--"
+end
+
+local function runSandboxed(name, fn, theme)
+    local ok, err = xpcall(fn, function(e)
+        return tostring(e)
+    end)
+    term.setCursorBlink(false)
+    if not ok then
+        Storage.log("ERROR", "App crashed [" .. tostring(name) .. "]: " .. tostring(err))
+        local w, h = term.getSize()
+        term.setBackgroundColor(theme.interface.background)
+        term.clear()
+        writePad(1, " App Error", theme.interface.text, theme.interface.error)
+        writePad(3, " " .. tostring(name) .. " stopped.", theme.interface.text, theme.interface.background)
+        local msg = tostring(err)
+        local row = 5
+        local pos = 1
+        local maxCols = math.max(10, w - 2)
+        while pos <= #msg and row < h do
+            writePad(row, " " .. msg:sub(pos, pos + maxCols - 1), theme.interface.muted, theme.interface.background)
+            pos = pos + maxCols
+            row = row + 1
+        end
+        writePad(h, " Press any key...", theme.interface.text, theme.interface.panel)
+        Storage.waitAnyKey()
+    end
+end
+
+-- Exact 3x2 icon tile layout for 26x20 Pocket Computer:
+-- 3 columns at x = 3, 11, 19 (each tile 6 wide x 3 tall + 1 label row below)
+-- 2 rows at y = 4, 10
+local TILE_XS = { 3, 11, 19 }
+local TILE_YS = { 4, 10 }
+local TILE_W = 6
+local TILE_H = 3
+local PER_PAGE = 6
+
+local function buildIconList(role)
+    local isStaff = (role == "owner" or role == "admin")
+    local items = {
+        {
+            id = "messages",
+            label = "Msgs",
+            hint = "Groups & DMs",
+            bg = colors.green,
+            fg = colors.white,
+            art = {
+                "............",
+                "..########..",
+                ".##########.",
+                ".##########.",
+                ".##########.",
+                ".##########.",
+                "..########..",
+                "..##........",
+                "............",
+            },
+        },
+        {
+            id = "gps",
+            label = "GPS",
+            hint = "Radar & players",
+            bg = colors.cyan,
+            fg = colors.white,
+            art = {
+                "....####....",
+                "..########..",
+                "..###..###..",
+                "..###..###..",
+                "..########..",
+                "...######...",
+                "....####....",
+                ".....##.....",
+                "............",
+            },
+        },
+        {
+            id = "chess",
+            label = "Chess",
+            hint = "Online 8x8",
+            bg = colors.brown,
+            fg = colors.white,
+            art = {
+                ".....##.....",
+                "....####....",
+                ".....##.....",
+                "..########..",
+                "..########..",
+                "...######...",
+                "...######...",
+                "..########..",
+                "............",
+            },
+        },
+        {
+            id = "connect4",
+            label = "C4",
+            hint = "Connect 4",
+            bg = colors.blue,
+            fg = colors.yellow,
+            art = {
+                ".........##.",
+                ".........##.",
+                "......##....",
+                "......##....",
+                "...##.......",
+                "...##.......",
+                ".##.........",
+                ".##.........",
+                "............",
+            },
+        },
+        {
+            id = "tictactoe",
+            label = "TTT",
+            hint = "Tic-Tac-Toe",
+            bg = colors.purple,
+            fg = colors.white,
+            art = {
+                "...##..##...",
+                "...##..##...",
+                ".##########.",
+                "...##..##...",
+                "...##..##...",
+                ".##########.",
+                "...##..##...",
+                "...##..##...",
+                "............",
+            },
+        },
+        {
+            id = "wordle",
+            label = "Wordle",
+            hint = "Daily & Inf",
+            bg = colors.green,
+            fg = colors.lime,
+            art = {
+                ".###.##.###.",
+                ".###.##.###.",
+                "............",
+                ".###.##.###.",
+                ".###.##.###.",
+                "............",
+                ".###.##.###.",
+                ".###.##.###.",
+                "............",
+            },
+        },
+        {
+            id = "battleship",
+            label = "Ship",
+            hint = "Battleship",
+            bg = colors.blue,
+            fg = colors.white,
+            art = {
+                ".....##.....",
+                "....####....",
+                "...######...",
+                "..########..",
+                ".##########.",
+                "............",
+                "...######...",
+                "............",
+                "............",
+            },
+        },
+        {
+            id = "checkers",
+            label = "Check",
+            hint = "Checkers",
+            bg = colors.brown,
+            fg = colors.white,
+            art = {
+                ".##..##..##.",
+                "..##..##..##",
+                ".##..##..##.",
+                "..##..##..##",
+                ".##..##..##.",
+                "..##..##..##",
+                ".##..##..##.",
+                "..##..##..##",
+                "............",
+            },
+        },
+        {
+            id = "minesweeper",
+            label = "Mines",
+            hint = "Minesweeper",
+            bg = colors.gray,
+            fg = colors.red,
+            art = {
+                "...#..#.....",
+                "....##......",
+                "..######....",
+                "....##......",
+                "...#..#.....",
+                "............",
+                ".##########.",
+                ".##########.",
+                "............",
+            },
+        },
+        {
+            id = "directory",
+            label = "People",
+            hint = "Online & ranks",
+            bg = colors.orange,
+            fg = colors.white,
+            art = {
+                "............",
+                "....####....",
+                "....####....",
+                "....####....",
+                "............",
+                "..########..",
+                ".##########.",
+                ".##########.",
+                "............",
+            },
+        },
+        {
+            id = "store",
+            label = "Store",
+            hint = "Get more apps",
+            bg = colors.lime,
+            fg = colors.black,
+            art = {
+                "....####....",
+                "...##..##...",
+                "..########..",
+                "..########..",
+                "..###..###..",
+                "..#......#..",
+                "..########..",
+                "..########..",
+                "............",
+            },
+        },
+        {
+            id = "status",
+            label = "Hub",
+            hint = "Status & update",
+            bg = colors.lightBlue,
+            fg = colors.black,
+            art = {
+                "............",
+                ".##########.",
+                ".##......##.",
+                ".##########.",
+                "............",
+                ".##########.",
+                ".##......##.",
+                ".##########.",
+                "............",
+            },
+        },
+        {
+            id = "coins",
+            label = "Coins",
+            hint = "EXP: CaveCoins",
+            bg = colors.yellow,
+            fg = colors.orange,
+            art = {
+                "............",
+                "...######...",
+                "..##.##.##..",
+                ".##..##..##.",
+                ".##.####.##.",
+                ".##..##..##.",
+                "..##.##.##..",
+                "...######...",
+                "............",
+            },
+        },
+        {
+            id = "themes",
+            label = "Themes",
+            hint = "Colors & style",
+            bg = colors.magenta,
+            fg = colors.white,
+            art = {
+                "............",
+                "..###..###..",
+                "..###..###..",
+                "..###..###..",
+                "............",
+                "..###..###..",
+                "..###..###..",
+                "..###..###..",
+                "............",
+            },
+        },
+        {
+            id = "files",
+            label = "Files",
+            hint = "Browse storage",
+            bg = colors.yellow,
+            fg = colors.black,
+            art = {
+                "............",
+                ".#####......",
+                ".##########.",
+                ".##########.",
+                ".##########.",
+                ".##########.",
+                ".##########.",
+                ".##########.",
+                "............",
+            },
+        },
+        {
+            id = "settings",
+            label = "Set",
+            hint = "Prefs & pass",
+            bg = colors.lightGray,
+            fg = colors.black,
+            art = {
+                ".....##.....",
+                "..#.####.#..",
+                "...######...",
+                ".###....###.",
+                ".###....###.",
+                "...######...",
+                "..#.####.#..",
+                ".....##.....",
+                "............",
+            },
+        },
+        {
+            id = "shell",
+            label = "Shell",
+            hint = "CraftOS CLI",
+            bg = colors.gray,
+            fg = colors.lime,
+            art = {
+                "............",
+                "..##........",
+                "....##......",
+                "......##....",
+                "....##......",
+                "..##........",
+                "......####..",
+                "............",
+                "............",
+            },
+        },
+    }
+    if isStaff then
+        items[#items + 1] = {
+            id = "admin",
+            label = "Admin",
+            hint = role == "owner" and "Owner Hub" or "Admin Hub",
+            bg = colors.red,
+            fg = colors.yellow,
+            art = {
+                "............",
+                ".##..##..##.",
+                ".##..##..##.",
+                ".##########.",
+                ".##########.",
+                "..########..",
+                "...######...",
+                "............",
+                "............",
+            },
+        }
+    end
+    local BUILTIN_EXTRAS = {
+        {
+            id = "market",
+            module = "cave.apps.market",
+            label = "Market",
+            hint = "Jobs & Trading",
+            bg = colors.lime,
+            fg = colors.black,
+            art = {
+                "............",
+                ".##########.",
+                "############",
+                ".#..#..#..#.",
+                ".##########.",
+                ".##..##..##.",
+                ".##..##..##.",
+                ".##########.",
+                "............",
+            },
+        },
+        {
+            id = "casino",
+            module = "cave.apps.casino",
+            label = "Casino",
+            hint = "Flip, Dice, Slot",
+            bg = colors.yellow,
+            fg = colors.red,
+            art = {
+                "............",
+                "..########..",
+                ".##..##..##.",
+                ".##.####.##.",
+                ".##..##..##.",
+                ".##.####.##.",
+                ".##..##..##.",
+                "..########..",
+                "............",
+            },
+        },
+        {
+            id = "blackjack",
+            module = "cave.apps.blackjack",
+            label = "Cards",
+            hint = "Blackjack 21",
+            bg = colors.white,
+            fg = colors.red,
+            art = {
+                "..########..",
+                "..#......#..",
+                "..#.#..#.#..",
+                "..#.####.#..",
+                "..#.####.#..",
+                "..#..##..#..",
+                "..#......#..",
+                "..########..",
+                "............",
+            },
+        },
+        {
+            id = "sketch",
+            module = "cave.apps.sketch",
+            label = "Sketch",
+            hint = "Draw & Doodle",
+            bg = colors.magenta,
+            fg = colors.white,
+            art = {
+                "........##..",
+                ".......####.",
+                "......####..",
+                ".....####...",
+                "....####....",
+                "...####.....",
+                "..###.......",
+                "..##........",
+                "............",
+            },
+        },
+    }
+    for i = 1, #BUILTIN_EXTRAS do
+        items[#items + 1] = BUILTIN_EXTRAS[i]
+    end
+    local installed = AppStore.loadInstalled()
+    local extraIds = {}
+    for id in pairs(installed) do
+        if type(installed[id]) == "table" and not installed[id].builtin then
+            extraIds[#extraIds + 1] = id
+        end
+    end
+    table.sort(extraIds)
+    for _, id in ipairs(extraIds) do
+        local a = installed[id]
+        items[#items + 1] = {
+            id = "app:" .. id,
+            label = tostring(a.name):sub(1, 6),
+            hint = "v" .. tostring(a.version),
+            entry = a.entry,
+            bg = colors.teal or colors.cyan,
+            fg = colors.white,
+            art = {
+                "....####....",
+                "...######...",
+                "..########..",
+                "..###..###..",
+                "..###..###..",
+                "..########..",
+                "...######...",
+                "....####....",
+                "............",
+            },
+        }
+    end
+    local visible = {}
+    for i = 1, #items do
+        if AppStore.isAppEnabled(items[i].id) then
+            visible[#visible + 1] = items[i]
+        end
+    end
+    return visible
+end
+
+-- Renders 12x9 pixel art cleanly into a 6x3 CC:Tweaked tile using teletext chars (128..159).
+local function drawPixelTile(x, y, fg, bg, art)
+    for ty = 0, TILE_H - 1 do
+        local py0 = ty * 3 + 1
+        local r1 = (art and art[py0]) or "............"
+        local r2 = (art and art[py0 + 1]) or "............"
+        local r3 = (art and art[py0 + 2]) or "............"
+        for tx = 0, TILE_W - 1 do
+            local px0 = tx * 2 + 1
+            local mask = 0
+            if r1:sub(px0, px0) == "#" then mask = mask + 1 end
+            if r1:sub(px0 + 1, px0 + 1) == "#" then mask = mask + 2 end
+            if r2:sub(px0, px0) == "#" then mask = mask + 4 end
+            if r2:sub(px0 + 1, px0 + 1) == "#" then mask = mask + 8 end
+            if r3:sub(px0, px0) == "#" then mask = mask + 16 end
+            if r3:sub(px0 + 1, px0 + 1) == "#" then mask = mask + 32 end
+
+            term.setCursorPos(x + tx, y + ty)
+            if mask >= 32 then
+                term.setTextColor(bg)
+                term.setBackgroundColor(fg)
+                term.write(string.char(128 + (63 - mask)))
+            else
+                term.setTextColor(fg)
+                term.setBackgroundColor(bg)
+                term.write(string.char(128 + mask))
+            end
+        end
+    end
+end
+
+local function centerText(s, width)
+    s = tostring(s or "")
+    if #s >= width then return s:sub(1, width) end
+    local left = math.floor((width - #s) / 2)
+    return string.rep(" ", left) .. s .. string.rep(" ", width - #s - left)
+end
+
+local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, hasGps)
+    local w, h = term.getSize()
+    term.setBackgroundColor(theme.interface.background)
+    term.clear()
+
+    local unread = Notify.getUnreadCount()
+
+    -- Top phone status bar (row 1)
+    term.setCursorPos(1, 1)
+    term.setBackgroundColor(theme.interface.panel)
+    term.setTextColor(theme.interface.text)
+    local clk = formatClock()
+    term.write(" " .. clk .. " ")
+    term.setTextColor(Transport.hasWireless() and colors.lime or colors.red)
+    term.write(Transport.hasWireless() and "SIG" or "OFF")
+    term.setTextColor(theme.interface.muted)
+    term.write(" ")
+    term.setTextColor(hasGps and colors.lightBlue or colors.lightGray)
+    term.write(hasGps and "GPS" or "---")
+
+    local badgeTxt = ""
+    if unread > 0 then
+        badgeTxt = unread > 9 and " [!]" or (" [" .. unread .. "]")
+        term.setBackgroundColor(colors.red)
+        term.setTextColor(colors.white)
+        term.write(badgeTxt)
+        term.setBackgroundColor(theme.interface.panel)
+    end
+    local usedLeft = 14 + #badgeTxt
+    local nameTag = tostring(settings.username or ""):sub(1, math.max(0, w - usedLeft - 2))
+    local pad = math.max(1, w - usedLeft - #nameTag)
+    term.setTextColor(theme.interface.text)
+    term.write(string.rep(" ", pad) .. nameTag .. " ")
+
+    -- Subtle OS line on row 2
+    writePad(2, " CaveOS " .. config.version:sub(1, 5), theme.interface.muted, theme.interface.background)
+
+    -- Draw 3x2 visual pixel-art icon grid for current page
+    local startIdx = (page - 1) * PER_PAGE + 1
+    for slot = 0, PER_PAGE - 1 do
+        local idx = startIdx + slot
+        local app = icons[idx]
+        if not app then break end
+        local col = slot % 3
+        local row = math.floor(slot / 3)
+        local x = TILE_XS[col + 1]
+        local y = TILE_YS[row + 1]
+        local isSel = (idx == selIdx)
+
+        drawPixelTile(x, y, app.fg, app.bg, app.art)
+
+        -- Subtle top-left / top-right corner notch when selected, plus clean label bar underneath
+        if isSel then
+            term.setBackgroundColor(theme.interface.background)
+            term.setTextColor(theme.interface.accent)
+            term.setCursorPos(x - 1, y + 1)
+            term.write(">")
+            term.setCursorPos(x + TILE_W, y + 1)
+            term.write("<")
+        end
+
+        -- Red notification badge on top-right corner of Messages app tile
+        if app.id == "messages" and unread > 0 then
+            local bStr = unread > 9 and "9+" or tostring(unread)
+            term.setCursorPos(x + TILE_W - #bStr, y)
+            term.setBackgroundColor(colors.red)
+            term.setTextColor(colors.white)
+            term.write(bStr)
+        end
+
+        -- App label right under icon tile
+        term.setCursorPos(x - 1, y + TILE_H)
+        term.setBackgroundColor(isSel and theme.interface.accent or theme.interface.background)
+        term.setTextColor(isSel and colors.black or theme.interface.text)
+        term.write(centerText(app.label, TILE_W + 2))
+    end
+
+    -- Page indicator dots (row 16)
+    local dots = ""
+    for p = 1, totalPages do
+        dots = dots .. (p == page and "*" or "o") .. (p < totalPages and " " or "")
+    end
+    writePad(16, centerText(dots, w), theme.interface.accent, theme.interface.background)
+
+    -- Selected app subtitle (row 18)
+    local sel = icons[selIdx]
+    if sel then
+        writePad(18, centerText(sel.hint, w), theme.interface.muted, theme.interface.background)
+    end
+
+    -- Persistent Smartphone Dock Bar (rows 19-20)
+    term.setBackgroundColor(theme.interface.panel)
+    term.setCursorPos(1, 19)
+    term.write(string.rep(" ", w))
+    local msgsLabel = " MSGS "
+    local msgsFg = colors.lime
+    local msgsBg = theme.interface.panel
+    if unread > 0 then
+        msgsLabel = unread > 9 and "MSG[+]" or ("MSG[" .. unread .. "]")
+        msgsFg = colors.white
+        msgsBg = colors.red
+    end
+    local dock = {
+        { label = msgsLabel, fg = msgsFg, bg = msgsBg },
+        { label = " GPS  ", fg = colors.lightBlue },
+        { label = " SET  ", fg = colors.white },
+        { label = " <PG> ", fg = theme.interface.accent },
+    }
+    term.setCursorPos(2, 19)
+    for i = 1, #dock do
+        term.setBackgroundColor(dock[i].bg or theme.interface.panel)
+        term.setTextColor(dock[i].fg)
+        term.write(dock[i].label)
+    end
+    writePad(20, "  Tap icon or Ent  Q=Off", theme.interface.muted, theme.interface.panel)
+    Notify.drawBanner(term, theme)
+end
+
+local function hitTestGrid(bx, by, page, totalIcons)
+    local startIdx = (page - 1) * PER_PAGE + 1
+    for slot = 0, PER_PAGE - 1 do
+        local idx = startIdx + slot
+        if idx > totalIcons then break end
+        local col = slot % 3
+        local row = math.floor(slot / 3)
+        local x = TILE_XS[col + 1]
+        local y = TILE_YS[row + 1]
+        if bx >= x - 1 and bx <= x + TILE_W and by >= y - 1 and by <= y + TILE_H then
+            return idx
+        end
+    end
+    return nil
+end
+
+function CaveOS.run()
+    local settings = Settings.load()
+    local myLower = tostring(settings.username or ""):lower()
+    local roleMatchesUser = (tostring(settings.cachedRoleUser or ""):lower() == myLower)
+    local currentRole = (roleMatchesUser and (settings.cachedRole == "owner" or settings.cachedRole == "admin")) and settings.cachedRole or "player"
+    local theme = Themes.load(settings.themeName)
+    Themes.apply(term, theme, settings.paletteRemapping)
+
+    -- Zero-config first-run setup: ask for username + password once per device.
+    if not settings.firstRunDone or settings.username == "" then
+        SettingsUI.promptUsername(settings, theme, "Welcome to CaveOS")
+    end
+    if not settings.authToken or settings.authToken == "" then
+        SettingsUI.promptPassword(settings, theme, "Set Password", "Protects " .. settings.username)
+    end
+
+    Transport.openWireless()
+    -- Boot GPS & message notification presence immediately on phone startup.
+    pcall(GpsClient.pingPresence, settings)
+    pcall(GpsClient.pushBackgroundFix, settings, 1.0)
+
+    if settings.autoUpdate ~= false then
+        pcall(Updater.autoCheckAndUpdate, "pocket", false)
+        Themes.apply(term, theme, settings.paletteRemapping)
+    end
+
+    local function runModule(title, modName, fn)
+        runSandboxed(title, function()
+            local mod = require(modName)
+            fn(mod)
+        end, theme)
+        theme = Themes.load(settings.themeName)
+        Themes.apply(term, theme, settings.paletteRemapping)
+    end
+
+    local function launchApp(app)
+        if not app then return false end
+        if app.id == "messages" then
+            runModule("Messages", "cave.apps.messages", function(m) m.run(settings, theme) end)
+        elseif app.id == "gps" then
+            runModule("GPS Radar", "cave.apps.gps", function(m) m.run(settings, theme) end)
+        elseif app.id == "chess" then
+            runModule("Cave Chess", "cave.chess.screens", function(m) m.run(settings, theme) end)
+        elseif app.id == "connect4" then
+            runModule("Connect 4", "cave.games.connect4_ui", function(m) m.run(settings, theme) end)
+        elseif app.id == "tictactoe" then
+            runModule("Tic-Tac-Toe", "cave.games.tictactoe_ui", function(m) m.run(settings, theme) end)
+        elseif app.id == "wordle" then
+            runModule("Wordle", "cave.games.wordle_ui", function(m) m.run(settings, theme) end)
+        elseif app.id == "battleship" then
+            runModule("Battleship", "cave.games.battleship_ui", function(m) m.run(settings, theme) end)
+        elseif app.id == "checkers" then
+            runModule("Checkers", "cave.games.checkers_ui", function(m) m.run(settings, theme) end)
+        elseif app.id == "minesweeper" then
+            runModule("Minesweeper", "cave.games.minesweeper_ui", function(m) m.run(settings, theme) end)
+        elseif app.id == "directory" then
+            runModule("People Online", "cave.apps.directory", function(m) m.run(settings, theme) end)
+        elseif app.id == "status" then
+            runModule("Server Status", "cave.apps.server_status", function(m) m.run(settings, theme) end)
+        elseif app.id == "admin" then
+            if currentRole == "owner" or currentRole == "admin" then
+                runModule("CaveCorp Admin", "cave.apps.admin", function(m) m.run(settings, theme) end)
+            end
+        elseif app.id == "coins" then
+            runModule("CaveCoins", "cave.apps.coins", function(m) m.run(settings, theme) end)
+        elseif app.id == "store" then
+            runSandboxed("App Store", function() AppStore.runUI(settings, theme) end, theme)
+        elseif app.id == "themes" then
+            runSandboxed("Theme Editor", function() theme = ThemeEditor.run(settings) or theme end, theme)
+        elseif app.id == "settings" then
+            runSandboxed("Settings", function() theme = SettingsUI.run(settings, theme) or theme end, theme)
+        elseif app.id == "files" then
+            runSandboxed("Files", function() FilesApp.run(theme) end, theme)
+        elseif app.id == "shell" then
+            return true
+        elseif app.module then
+            runModule(app.label, app.module, function(m) m.run(settings, theme) end)
+        elseif app.entry then
+            runSandboxed(app.label, function()
+                if fs.exists(app.entry) then
+                    local ok, err = shell.run(app.entry)
+                    if not ok then error(err or "App exited with error") end
+                else
+                    error("Missing entry: " .. app.entry)
+                end
+            end, theme)
+            Themes.apply(term, theme, settings.paletteRemapping)
+        end
+        return false
+    end
+
+    local icons = buildIconList(currentRole)
+    local page = 1
+    local selIdx = 1
+    local hasGps = (GpsClient.getLastFix() ~= nil)
+    local shouldExit = false
+
+    local function osMainLoop()
+        while not shouldExit do
+            icons = buildIconList(currentRole)
+            local totalPages = math.max(1, math.ceil(#icons / PER_PAGE))
+            if page > totalPages then page = totalPages end
+            if selIdx > #icons then selIdx = #icons end
+            if selIdx < 1 then selIdx = 1 end
+
+            local chosenApp = nil
+            local clockTimer = os.startTimer(10)
+            while true do
+                drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, hasGps)
+                local ev, a, b, c = os.pullEvent()
+                if ev == "timer" and a == clockTimer then
+                    clockTimer = os.startTimer(10)
+                elseif ev == "cave_gps_refreshed" then
+                    hasGps = (GpsClient.getLastFix() ~= nil)
+                elseif ev == "cave_role_changed" then
+                    icons = buildIconList(currentRole)
+                    totalPages = math.max(1, math.ceil(#icons / PER_PAGE))
+                    if page > totalPages then page = totalPages end
+                    if selIdx > #icons then selIdx = #icons end
+                elseif ev == "cave_notify" or ev == "cave_notify_expire" then
+                    -- Redraws Home Screen with active/cleared notification banner
+                elseif ev == "char" then
+                    local startIdx = (page - 1) * PER_PAGE + 1
+                    local ch = tostring(a):lower()
+                    if ch == "d" then
+                        if selIdx < #icons then
+                            selIdx = selIdx + 1
+                            page = math.ceil(selIdx / PER_PAGE)
+                        else
+                            selIdx = 1; page = 1
+                        end
+                    elseif ch == "a" then
+                        if selIdx > 1 then
+                            selIdx = selIdx - 1
+                            page = math.ceil(selIdx / PER_PAGE)
+                        else
+                            selIdx = #icons; page = totalPages
+                        end
+                    elseif ch == "s" then
+                        local target = selIdx + 3
+                        if target <= math.min(#icons, startIdx + PER_PAGE - 1) then
+                            selIdx = target
+                        end
+                    elseif ch == "w" then
+                        local target = selIdx - 3
+                        if target >= startIdx then
+                            selIdx = target
+                        end
+                    elseif ch == "q" then
+                        shouldExit = true
+                        return
+                    end
+                elseif ev == "key" then
+                    local startIdx = (page - 1) * PER_PAGE + 1
+                    if a == keys.right then
+                        if selIdx < #icons then
+                            selIdx = selIdx + 1
+                            page = math.ceil(selIdx / PER_PAGE)
+                        else
+                            selIdx = 1; page = 1
+                        end
+                    elseif a == keys.left then
+                        if selIdx > 1 then
+                            selIdx = selIdx - 1
+                            page = math.ceil(selIdx / PER_PAGE)
+                        else
+                            selIdx = #icons; page = totalPages
+                        end
+                    elseif a == keys.down then
+                        local target = selIdx + 3
+                        if target <= math.min(#icons, startIdx + PER_PAGE - 1) then
+                            selIdx = target
+                        end
+                    elseif a == keys.up then
+                        local target = selIdx - 3
+                        if target >= startIdx then
+                            selIdx = target
+                        end
+                    elseif a == keys.tab then
+                        page = (page % totalPages) + 1
+                        selIdx = (page - 1) * PER_PAGE + 1
+                    elseif a == keys.enter then
+                        chosenApp = icons[selIdx]
+                        break
+                    end
+                elseif ev == "mouse_click" then
+                    local sw = term.getSize()
+                    local nAct, nInfo = Notify.handleClick(b, c, sw)
+                    if nAct == "open" and nInfo then
+                        Notify.setPendingOpenThread(nInfo)
+                        chosenApp = { id = "messages", label = "Msgs" }
+                        break
+                    elseif nAct == "dismissed" then
+                        -- Banner dismissed cleanly
+                    elseif c == 19 then
+                        local function findIcon(id)
+                            for idx = 1, #icons do
+                                if icons[idx].id == id then return icons[idx] end
+                            end
+                            return nil
+                        end
+                        -- Dock bar taps
+                        if b >= 2 and b <= 7 then
+                            chosenApp = findIcon("messages")
+                            break
+                        elseif b >= 8 and b <= 13 then
+                            chosenApp = findIcon("gps")
+                            break
+                        elseif b >= 14 and b <= 19 then
+                            chosenApp = findIcon("settings")
+                            break
+                        elseif b >= 20 then
+                            page = (page % totalPages) + 1
+                            selIdx = (page - 1) * PER_PAGE + 1
+                        end
+                    elseif c == 16 and totalPages > 1 then
+                        page = (page % totalPages) + 1
+                        selIdx = (page - 1) * PER_PAGE + 1
+                    elseif c == 20 and b >= 19 then
+                        shouldExit = true
+                        return
+                    else
+                        local hit = hitTestGrid(b, c, page, #icons)
+                        if hit then
+                            selIdx = hit
+                            chosenApp = icons[hit]
+                            break
+                        end
+                    end
+                elseif ev == "terminate" then
+                    shouldExit = true
+                    return
+                end
+            end
+
+            if chosenApp then
+                shouldExit = launchApp(chosenApp)
+                hasGps = (GpsClient.getLastFix() ~= nil)
+            end
+        end
+    end
+
+    -- Keep always-on GPS tracking & live message push notifications active across Home Screen and all apps.
+    parallel.waitForAny(
+        osMainLoop,
+        function()
+            while not shouldExit do
+                if not Transport.hasWireless() then
+                    if Transport.openWireless() then
+                        os.queueEvent("cave_gps_refreshed")
+                    end
+                end
+                if Transport.hasWireless() then
+                    pcall(GpsClient.pingPresence, settings)
+                    pcall(GpsClient.pushBackgroundFix, settings, 1.0)
+                    os.queueEvent("cave_gps_refreshed")
+                end
+                os.sleep(10)
+            end
+        end,
+        function()
+            local expireTimer = nil
+            while not shouldExit do
+                local nev, na, nb, nc = os.pullEvent()
+                if nev == "rednet_message" then
+                    if (nc == config.network.hubProtocol or nc == config.network.legacyProtocol)
+                        and type(nb) == "table" then
+                        if nb.type == "msg_received" then
+                            local pushed = Notify.pushFromEnvelope(nb, settings.username)
+                            if pushed then
+                                expireTimer = os.startTimer(5.2)
+                            end
+                        elseif nb.type == "admin_broadcast" then
+                            local pushed = Notify.pushBroadcast(nb)
+                            if pushed then
+                                expireTimer = os.startTimer(7.7)
+                            end
+                        elseif nb.type == "role_update" and type(nb.payload) == "table" then
+                            local newRole = tostring(nb.payload.role or "player")
+                            if newRole ~= "owner" and newRole ~= "admin" then newRole = "player" end
+                            local uLower = tostring(settings.username or ""):lower()
+                            if newRole ~= currentRole or settings.cachedRoleUser ~= uLower then
+                                currentRole = newRole
+                                settings.cachedRole = newRole
+                                settings.cachedRoleUser = uLower
+                                pcall(Settings.save, settings)
+                                os.queueEvent("cave_role_changed")
+                            end
+                        end
+                    end
+                elseif nev == "timer" and expireTimer and na == expireTimer then
+                    expireTimer = nil
+                    if not Notify.getActive() then
+                        os.queueEvent("cave_notify_expire")
+                    end
+                end
+            end
+        end
+    )
+
+    Palette.restoreAll()
+    term.setBackgroundColor(colors.black)
+    term.setTextColor(colors.white)
+    term.clear()
+    term.setCursorPos(1, 1)
+    print(config.osName .. " closed. Run 'startup' to reopen.")
+end
+
+return CaveOS

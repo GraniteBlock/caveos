@@ -1,88 +1,94 @@
 -- install.lua
--- One-command guided installer & updater for PebbleOS, Home Server Hub, and Wired Workers.
+-- One-command guided installer & updater for CaveOS, Home Server Hub, and Wired Workers.
 -- Supports BOTH:
 --   1. HTTP install (GitHub raw / Gist / custom host):  wget run <BASE_URL>/install.lua
 --   2. Offline floppy disk install:                    disk/install.lua
--- Preserves /pebble_data/ (settings, themes, profiles, matches) on updates.
+-- Preserves /cave_data/ (settings, themes, profiles, matches) on updates.
 -- Backs up any existing /startup.lua to /startup.lua.bak and enables auto-boot.
 
-local DEFAULT_BASE_URL = "https://raw.githubusercontent.com/GraniteBlock/pebbleos/main"
+local DEFAULT_BASE_URL = "https://raw.githubusercontent.com/GraniteBlock/caveos/main"
 
 local POCKET_FILES = {
-    "pebble/shared/config.lua",
-    "pebble/shared/storage.lua",
-    "pebble/shared/auth.lua",
-    "pebble/shared/palette.lua",
-    "pebble/shared/protocol.lua",
-    "pebble/shared/transport.lua",
-    "pebble/shared/wordle.lua",
-    "pebble/core/board.lua",
-    "pebble/core/chess.lua",
-    "pebble/core/notation.lua",
-    "pebble/os/themes.lua",
-    "pebble/os/settings.lua",
-    "pebble/os/gps_client.lua",
-    "pebble/os/notify.lua",
-    "pebble/os/theme_editor.lua",
-    "pebble/os/app_store.lua",
-    "pebble/os/files_app.lua",
-    "pebble/os/settings_ui.lua",
-    "pebble/os/os.lua",
-    "pebble/chess/client_net.lua",
-    "pebble/chess/board_ui.lua",
-    "pebble/chess/screens.lua",
-    "pebble/os/updater.lua",
-    "pebble/games/connect4_ui.lua",
-    "pebble/games/tictactoe_ui.lua",
-    "pebble/apps/messages.lua",
-    "pebble/apps/gps.lua",
-    "pebble/apps/chat.lua",
-    "pebble/apps/mail.lua",
-    "pebble/apps/directory.lua",
-    "pebble/apps/server_status.lua",
-    "pebble/games/wordle_ui.lua",
-    "pebble/games/battleship_ui.lua",
-    "pebble/games/checkers_ui.lua",
-    "pebble/games/minesweeper_ui.lua",
+    "cave/shared/config.lua",
+    "cave/shared/storage.lua",
+    "cave/shared/auth.lua",
+    "cave/shared/palette.lua",
+    "cave/shared/protocol.lua",
+    "cave/shared/transport.lua",
+    "cave/shared/wordle.lua",
+    "cave/core/board.lua",
+    "cave/core/chess.lua",
+    "cave/core/notation.lua",
+    "cave/os/themes.lua",
+    "cave/os/settings.lua",
+    "cave/os/gps_client.lua",
+    "cave/os/notify.lua",
+    "cave/os/theme_editor.lua",
+    "cave/os/app_store.lua",
+    "cave/os/files_app.lua",
+    "cave/os/settings_ui.lua",
+    "cave/os/os.lua",
+    "cave/chess/client_net.lua",
+    "cave/chess/board_ui.lua",
+    "cave/chess/screens.lua",
+    "cave/os/updater.lua",
+    "cave/games/connect4_ui.lua",
+    "cave/games/tictactoe_ui.lua",
+    "cave/apps/messages.lua",
+    "cave/apps/gps.lua",
+    "cave/apps/chat.lua",
+    "cave/apps/mail.lua",
+    "cave/apps/directory.lua",
+    "cave/apps/server_status.lua",
+    "cave/games/wordle_ui.lua",
+    "cave/games/battleship_ui.lua",
+    "cave/games/checkers_ui.lua",
+    "cave/games/minesweeper_ui.lua",
+    "cave/apps/admin.lua",
+    "cave/apps/coins.lua",
+    "cave/apps/market.lua",
+    "cave/apps/casino.lua",
+    "cave/apps/blackjack.lua",
+    "cave/apps/sketch.lua",
     "startup.lua",
-    "pebble/tests/test_app_store.lua",
-    "pebble/tests/test_runner.lua",
+    "cave/tests/test_app_store.lua",
+    "cave/tests/test_runner.lua",
 }
 
 local SERVER_FILES = {
-    "pebble/shared/config.lua",
-    "pebble/shared/storage.lua",
-    "pebble/shared/auth.lua",
-    "pebble/shared/palette.lua",
-    "pebble/shared/protocol.lua",
-    "pebble/shared/transport.lua",
-    "pebble/shared/wordle.lua",
-    "pebble/core/board.lua",
-    "pebble/core/chess.lua",
-    "pebble/core/notation.lua",
-    "pebble/core/match.lua",
-    "pebble/server/games/plugin_registry.lua",
-    "pebble/server/games/chess.lua",
-    "pebble/server/games/_template.lua",
-    "pebble/server/sessions.lua",
-    "pebble/server/challenges.lua",
-    "pebble/server/lobby.lua",
-    "pebble/server/cluster.lua",
-    "pebble/server/persistence.lua",
-    "pebble/server/console.lua",
-    "pebble/server/hub.lua",
-    "pebble/server/worker.lua",
-    "pebble/server/gps_host.lua",
-    "pebble/os/updater.lua",
-    "pebble/server/games/connect4.lua",
-    "pebble/server/games/tictactoe.lua",
-    "pebble/server/games/battleship.lua",
-    "pebble/server/games/checkers.lua",
+    "cave/shared/config.lua",
+    "cave/shared/storage.lua",
+    "cave/shared/auth.lua",
+    "cave/shared/palette.lua",
+    "cave/shared/protocol.lua",
+    "cave/shared/transport.lua",
+    "cave/shared/wordle.lua",
+    "cave/core/board.lua",
+    "cave/core/chess.lua",
+    "cave/core/notation.lua",
+    "cave/core/match.lua",
+    "cave/server/games/plugin_registry.lua",
+    "cave/server/games/chess.lua",
+    "cave/server/games/_template.lua",
+    "cave/server/sessions.lua",
+    "cave/server/challenges.lua",
+    "cave/server/lobby.lua",
+    "cave/server/cluster.lua",
+    "cave/server/persistence.lua",
+    "cave/server/console.lua",
+    "cave/server/hub.lua",
+    "cave/server/worker.lua",
+    "cave/server/gps_host.lua",
+    "cave/os/updater.lua",
+    "cave/server/games/connect4.lua",
+    "cave/server/games/tictactoe.lua",
+    "cave/server/games/battleship.lua",
+    "cave/server/games/checkers.lua",
     "startup.lua",
-    "pebble/tests/test_perft.lua",
-    "pebble/tests/test_chess.lua",
-    "pebble/tests/test_server_cluster.lua",
-    "pebble/tests/test_runner.lua",
+    "cave/tests/test_perft.lua",
+    "cave/tests/test_chess.lua",
+    "cave/tests/test_server_cluster.lua",
+    "cave/tests/test_runner.lua",
 }
 
 local args = { ... }
@@ -112,7 +118,8 @@ local function writeAtomic(path, content)
 end
 
 local function detectLocalDisk()
-    if fs.exists("/disk/pebble/shared/config.lua") then return "/disk" end
+    if fs.exists("/disk/cave/shared/config.lua") or fs.exists("/disk/pebble/shared/config.lua") then return "/disk" end
+    if fs.exists("/cave_bundle/cave/shared/config.lua") then return "/cave_bundle" end
     if fs.exists("/pebble_bundle/pebble/shared/config.lua") then return "/pebble_bundle" end
     return nil
 end
@@ -123,11 +130,11 @@ local function pickRole()
     term.clear()
     term.setCursorPos(1, 1)
     term.setTextColor(colors.lime)
-    print("PebbleOS Installer v1.3.14")
+    print("CaveOS Installer v1.3.22")
     term.setTextColor(colors.white)
     print("")
     print("Choose this computer's role:")
-    print("  1. PebbleOS (Pocket Player)" .. (recommended == 1 and "  [rec]" or ""))
+    print("  1. CaveOS (Pocket Player)" .. (recommended == 1 and "  [rec]" or ""))
     print("  2. Home Server Hub (only 1)" .. (recommended == 2 and "  [rec]" or ""))
     print("  3. Wired Worker Node")
     print("  4. GPS Tower Host (need 4)")
@@ -178,7 +185,7 @@ if not localSource and (not baseUrl or baseUrl == "") then
     print("")
     print("No floppy bundle found at /disk.")
     print("Enter the raw URL folder containing these files:")
-    print("(Example: https://raw.githubusercontent.com/user/pebble/main)")
+    print("(Example: https://raw.githubusercontent.com/user/cave/main)")
     write("> ")
     local entered = read()
     if not entered or entered == "" then
@@ -190,7 +197,7 @@ end
 
 print("")
 print("Installing " .. role .. " (" .. tostring(#files) .. " files)...")
-print("User data in /pebble_data/ will be preserved.")
+print("User data in /cave_data/ will be preserved.")
 print("")
 
 local okCount = 0
@@ -231,16 +238,36 @@ end
 
 -- Save chosen boot role without overwriting existing player settings/themes/stats.
 -- On a Pocket Computer reinstall, clear the saved login token so the next launch asks for the password once.
-ensureDir("/pebble_data")
-if role == "pocket" and fs.exists("/pebble_data/settings.tbl") then
-    local sfh = fs.open("/pebble_data/settings.tbl", "r")
+local function migrateLegacyInstallData(src, dst)
+    if not fs or not fs.exists or not fs.list or not fs.isDir then return end
+    if not fs.exists(src) or not fs.isDir(src) then return end
+    local function copyRec(s, d)
+        if not fs.exists(s) then return end
+        if fs.isDir(s) then
+            ensureDir(d)
+            local ok, list = pcall(fs.list, s)
+            if ok and type(list) == "table" then
+                for i = 1, #list do copyRec(s .. "/" .. list[i], d .. "/" .. list[i]) end
+            end
+        elseif not fs.exists(d) then
+            ensureDir(getDir(d))
+            pcall(fs.copy, s, d)
+        end
+    end
+    pcall(copyRec, src, dst)
+end
+
+ensureDir("/cave_data")
+migrateLegacyInstallData("/pebble_data", "/cave_data")
+if role == "pocket" and fs.exists("/cave_data/settings.tbl") then
+    local sfh = fs.open("/cave_data/settings.tbl", "r")
     if sfh then
         local raw = sfh.readAll()
         sfh.close()
         local ok, data = pcall(textutils.unserialize, raw)
         if ok and type(data) == "table" then
             data.authToken = ""
-            writeAtomic("/pebble_data/settings.tbl", textutils.serialize(data))
+            writeAtomic("/cave_data/settings.tbl", textutils.serialize(data))
         end
     end
 end
@@ -258,9 +285,9 @@ if role == "gps" then
     local gx = readCoord("X")
     local gy = readCoord("Y")
     local gz = readCoord("Z")
-    writeAtomic("/pebble_data/gps_host.tbl", textutils.serialize({ x = gx, y = gy, z = gz }))
+    writeAtomic("/cave_data/gps_host.tbl", textutils.serialize({ x = gx, y = gy, z = gz }))
 end
-writeAtomic("/pebble_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.3.14" }))
+writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.3.22" }))
 
 term.setTextColor(colors.lime)
 print("")

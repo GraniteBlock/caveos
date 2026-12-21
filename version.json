@@ -1,500 +1,548 @@
 {
-  "version": "1.3.14",
-  "baseUrl": "https://raw.githubusercontent.com/GraniteBlock/pebbleos/main",
+  "version": "1.3.22",
+  "baseUrl": "https://raw.githubusercontent.com/GraniteBlock/caveos/main",
   "files": {
     "install.lua": {
-      "hash": "6061cbce",
+      "hash": "44c0bdf9",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 9385
+      "bytes": 10257
     },
-    "pebble/shared/config.lua": {
-      "hash": "57166ccd",
+    "cave/shared/config.lua": {
+      "hash": "18a922a8",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 3678
+      "bytes": 4236
     },
-    "pebble/shared/storage.lua": {
-      "hash": "34fa0b43",
+    "cave/shared/storage.lua": {
+      "hash": "59feba13",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 8775
+      "bytes": 10028
     },
-    "pebble/shared/auth.lua": {
-      "hash": "2a6641e7",
+    "cave/shared/auth.lua": {
+      "hash": "3c8fb766",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 3799
+      "bytes": 4038
     },
-    "pebble/shared/palette.lua": {
-      "hash": "77baec6a",
+    "cave/shared/palette.lua": {
+      "hash": "39dd9799",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 2137
+      "bytes": 2135
     },
-    "pebble/shared/protocol.lua": {
-      "hash": "739a35dd",
+    "cave/shared/protocol.lua": {
+      "hash": "2cb33496",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 6841
+      "bytes": 8433
     },
-    "pebble/shared/transport.lua": {
-      "hash": "6c820eec",
+    "cave/shared/transport.lua": {
+      "hash": "5140179d",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 7809
+      "bytes": 7805
     },
-    "pebble/shared/wordle.lua": {
-      "hash": "7ce96061",
+    "cave/shared/wordle.lua": {
+      "hash": "64ea3b67",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 12282
+      "bytes": 35328
     },
-    "pebble/core/board.lua": {
-      "hash": "29198ae0",
+    "cave/core/board.lua": {
+      "hash": "3337a6c1",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 2832
+      "bytes": 2830
     },
-    "pebble/core/chess.lua": {
-      "hash": "56b69d12",
+    "cave/core/chess.lua": {
+      "hash": "74288f6b",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 28127
+      "bytes": 28123
     },
-    "pebble/core/notation.lua": {
-      "hash": "5ba24be8",
+    "cave/core/notation.lua": {
+      "hash": "1995e439",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 3150
+      "bytes": 3144
     },
-    "pebble/core/match.lua": {
-      "hash": "4762a817",
+    "cave/core/match.lua": {
+      "hash": "65a5cb79",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 9096
+      "bytes": 9086
     },
-    "pebble/server/games/plugin_registry.lua": {
-      "hash": "2ebbfbd4",
+    "cave/server/games/plugin_registry.lua": {
+      "hash": "7551d607",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 3797
+      "bytes": 3781
     },
-    "pebble/server/games/chess.lua": {
-      "hash": "698c0a4b",
+    "cave/server/games/chess.lua": {
+      "hash": "3b778edd",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 6632
+      "bytes": 6622
     },
-    "pebble/server/games/_template.lua": {
-      "hash": "66e75521",
+    "cave/server/games/_template.lua": {
+      "hash": "4ed218c6",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 2946
+      "bytes": 2938
     },
-    "pebble/server/sessions.lua": {
-      "hash": "5fa7797b",
+    "cave/server/sessions.lua": {
+      "hash": "3259d629",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 6354
+      "bytes": 6348
     },
-    "pebble/server/challenges.lua": {
-      "hash": "3dd5a0e8",
+    "cave/server/challenges.lua": {
+      "hash": "6e6c5f77",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 5205
+      "bytes": 5199
     },
-    "pebble/server/lobby.lua": {
-      "hash": "06094012",
+    "cave/server/lobby.lua": {
+      "hash": "309a6125",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 5549
+      "bytes": 5543
     },
-    "pebble/server/cluster.lua": {
-      "hash": "5b771193",
+    "cave/server/cluster.lua": {
+      "hash": "26d0b23a",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 4965
+      "bytes": 4955
     },
-    "pebble/server/persistence.lua": {
-      "hash": "6b21b5d4",
+    "cave/server/persistence.lua": {
+      "hash": "39c8af4f",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 2948
+      "bytes": 2942
     },
-    "pebble/server/console.lua": {
-      "hash": "46c974b1",
+    "cave/server/console.lua": {
+      "hash": "7d29fa69",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 4345
+      "bytes": 11477
     },
-    "pebble/server/hub.lua": {
-      "hash": "6b77881b",
+    "cave/server/hub.lua": {
+      "hash": "02271d73",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 87834
+      "bytes": 158975
     },
-    "pebble/server/worker.lua": {
-      "hash": "2f484da4",
+    "cave/server/worker.lua": {
+      "hash": "52084371",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 4673
+      "bytes": 4655
     },
-    "pebble/server/gps_host.lua": {
-      "hash": "43a1c513",
+    "cave/server/gps_host.lua": {
+      "hash": "1ef4a5ac",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 2025
+      "bytes": 2013
     },
-    "pebble/os/themes.lua": {
-      "hash": "03dabda7",
+    "cave/os/themes.lua": {
+      "hash": "33649a57",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 7522
+      "bytes": 7514
     },
-    "pebble/os/settings.lua": {
-      "hash": "0581df1d",
+    "cave/os/settings.lua": {
+      "hash": "1e687c46",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 1482
+      "bytes": 1474
     },
-    "pebble/os/gps_client.lua": {
-      "hash": "1d469508",
+    "cave/os/gps_client.lua": {
+      "hash": "248991dd",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 4045
+      "bytes": 4035
     },
-    "pebble/os/notify.lua": {
-      "hash": "176b5c87",
+    "cave/os/notify.lua": {
+      "hash": "4eb3b3b2",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 4476
+      "bytes": 5562
     },
-    "pebble/os/theme_editor.lua": {
-      "hash": "314e2b49",
+    "cave/os/theme_editor.lua": {
+      "hash": "57544e34",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 12565
+      "bytes": 12551
     },
-    "pebble/os/app_store.lua": {
-      "hash": "78294e05",
+    "cave/os/app_store.lua": {
+      "hash": "42e236b4",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 17350
+      "bytes": 28045
     },
-    "pebble/os/files_app.lua": {
-      "hash": "6474420a",
+    "cave/os/files_app.lua": {
+      "hash": "2d07097b",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 3135
+      "bytes": 3129
     },
-    "pebble/os/settings_ui.lua": {
-      "hash": "305fd9e2",
+    "cave/os/settings_ui.lua": {
+      "hash": "5870ce6d",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 12245
+      "bytes": 12225
     },
-    "pebble/os/os.lua": {
-      "hash": "56c8aa28",
+    "cave/os/os.lua": {
+      "hash": "60b03e6f",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 30501
+      "bytes": 36396
     },
-    "pebble/chess/client_net.lua": {
-      "hash": "3285a0cf",
+    "cave/chess/client_net.lua": {
+      "hash": "0b2a8672",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 7529
+      "bytes": 7813
     },
-    "pebble/chess/board_ui.lua": {
-      "hash": "55680c14",
+    "cave/chess/board_ui.lua": {
+      "hash": "4448c6f7",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 10316
+      "bytes": 10310
     },
-    "pebble/chess/screens.lua": {
-      "hash": "754152ff",
+    "cave/chess/screens.lua": {
+      "hash": "2c4e522e",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 38761
+      "bytes": 38721
     },
-    "pebble/os/updater.lua": {
-      "hash": "3d7faa70",
+    "cave/os/updater.lua": {
+      "hash": "5647ab61",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 9836
+      "bytes": 9824
     },
-    "pebble/server/games/connect4.lua": {
-      "hash": "5f4319d3",
+    "cave/server/games/connect4.lua": {
+      "hash": "00a825d0",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 8163
+      "bytes": 8157
     },
-    "pebble/server/games/tictactoe.lua": {
-      "hash": "573ff1fc",
+    "cave/server/games/tictactoe.lua": {
+      "hash": "2757720b",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 6748
+      "bytes": 6742
     },
-    "pebble/games/connect4_ui.lua": {
-      "hash": "3cd52726",
+    "cave/games/connect4_ui.lua": {
+      "hash": "4fe189ab",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 21034
+      "bytes": 21012
     },
-    "pebble/games/tictactoe_ui.lua": {
-      "hash": "2a10049b",
+    "cave/games/tictactoe_ui.lua": {
+      "hash": "0fbccbd3",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 20847
+      "bytes": 20827
     },
-    "pebble/apps/messages.lua": {
-      "hash": "0447e1c7",
+    "cave/apps/messages.lua": {
+      "hash": "26e486d9",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 26343
+      "bytes": 33283
     },
-    "pebble/apps/gps.lua": {
-      "hash": "0de1fd5b",
+    "cave/apps/gps.lua": {
+      "hash": "41b16fd1",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 12171
+      "bytes": 12155
     },
-    "pebble/apps/chat.lua": {
-      "hash": "0d930816",
+    "cave/apps/chat.lua": {
+      "hash": "2fd7fa1b",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 168
+      "bytes": 164
     },
-    "pebble/apps/mail.lua": {
-      "hash": "2de80793",
+    "cave/apps/mail.lua": {
+      "hash": "078eb5ef",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 168
+      "bytes": 164
     },
-    "pebble/apps/directory.lua": {
-      "hash": "0a216bd8",
+    "cave/apps/directory.lua": {
+      "hash": "0c48618e",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 4750
+      "bytes": 4997
     },
-    "pebble/apps/server_status.lua": {
-      "hash": "11bccd4a",
+    "cave/apps/server_status.lua": {
+      "hash": "5775af91",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 3206
+      "bytes": 3190
     },
-    "pebble/games/wordle_ui.lua": {
-      "hash": "792f821a",
+    "cave/games/wordle_ui.lua": {
+      "hash": "4a7468d9",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 18971
+      "bytes": 18957
     },
-    "pebble/server/games/battleship.lua": {
-      "hash": "04e21901",
+    "cave/server/games/battleship.lua": {
+      "hash": "306ec34a",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 3299
+      "bytes": 3293
     },
-    "pebble/games/battleship_ui.lua": {
-      "hash": "05c7611a",
+    "cave/games/battleship_ui.lua": {
+      "hash": "61bc3810",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 679
+      "bytes": 673
     },
-    "pebble/server/games/checkers.lua": {
-      "hash": "0e5bfae7",
+    "cave/server/games/checkers.lua": {
+      "hash": "26dd7ab3",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 1486
+      "bytes": 1480
     },
-    "pebble/games/checkers_ui.lua": {
-      "hash": "1df6b7f2",
+    "cave/games/checkers_ui.lua": {
+      "hash": "0cd54da4",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 670
+      "bytes": 664
     },
-    "pebble/games/minesweeper_ui.lua": {
-      "hash": "19c30368",
+    "cave/games/minesweeper_ui.lua": {
+      "hash": "5826aa06",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 4385
+      "bytes": 4379
+    },
+    "cave/apps/admin.lua": {
+      "hash": "30349a12",
+      "targets": [
+        "full",
+        "pocket"
+      ],
+      "bytes": 29776
+    },
+    "cave/apps/coins.lua": {
+      "hash": "66e63d78",
+      "targets": [
+        "full",
+        "pocket"
+      ],
+      "bytes": 12085
+    },
+    "cave/apps/market.lua": {
+      "hash": "148734f5",
+      "targets": [
+        "full",
+        "pocket"
+      ],
+      "bytes": 19119
+    },
+    "cave/apps/casino.lua": {
+      "hash": "4370179e",
+      "targets": [
+        "full",
+        "pocket"
+      ],
+      "bytes": 18033
+    },
+    "cave/apps/blackjack.lua": {
+      "hash": "2436bd2c",
+      "targets": [
+        "full",
+        "pocket"
+      ],
+      "bytes": 13352
+    },
+    "cave/apps/sketch.lua": {
+      "hash": "620009f6",
+      "targets": [
+        "full",
+        "pocket"
+      ],
+      "bytes": 13672
     },
     "startup.lua": {
-      "hash": "35d73a68",
+      "hash": "1be983ae",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 2428
+      "bytes": 3266
     },
     "apps.json": {
-      "hash": "74cc30f6",
+      "hash": "79b5692d",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 585
+      "bytes": 577
     },
-    "pebble/tests/test_perft.lua": {
-      "hash": "1a2a98b3",
+    "cave/tests/test_perft.lua": {
+      "hash": "3d38dad6",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 1994
+      "bytes": 1990
     },
-    "pebble/tests/test_chess.lua": {
-      "hash": "00085045",
+    "cave/tests/test_chess.lua": {
+      "hash": "510984c9",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 5389
+      "bytes": 5379
     },
-    "pebble/tests/test_server_cluster.lua": {
-      "hash": "7888aba9",
+    "cave/tests/test_server_cluster.lua": {
+      "hash": "1492526d",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 10015
+      "bytes": 11223
     },
-    "pebble/tests/test_app_store.lua": {
-      "hash": "6080dc33",
+    "cave/tests/test_app_store.lua": {
+      "hash": "0798bfcd",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 4331
+      "bytes": 6036
     },
-    "pebble/tests/test_runner.lua": {
-      "hash": "23172664",
+    "cave/tests/test_runner.lua": {
+      "hash": "6c0069f9",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 1383
+      "bytes": 1367
     }
   }
 }
