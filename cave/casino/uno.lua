@@ -89,13 +89,11 @@ end
 
 function CasinoUno.syncPlayers(uno, st, kState)
     if uno.started then return end
-    -- Merge phones connected to this monitor + local multi-monitor seats (if other monitors set to table_uno)
-    local kept = {}
-    local seenId = {}
+    local kept, seen = {}, {}
     for _, tp in ipairs(st.tablePlayers or {}) do
         local key = "p:" .. tostring(tp.phoneID)
-        if not seenId[key] then
-            seenId[key] = true
+        if not seen[key] then
+            seen[key] = true
             local prev = findSeatByActor(uno, tp.phoneID, nil)
             kept[#kept + 1] = {
                 id = key,
@@ -103,19 +101,14 @@ function CasinoUno.syncPlayers(uno, st, kState)
                 phoneID = tp.phoneID,
                 side = st.side,
                 hand = prev and prev.hand or {},
-                saidUno = false,
+                saidUno = prev and prev.saidUno or false,
             }
         end
     end
-    for mSide, mSt in pairs(kState.stations or {}) do
-        if mSt.mode == "table_uno" and (#(mSt.tablePlayers or {}) == 0 or mSide ~= st.side) then
-            -- Allow computer-monitor guests to sit right on any UNO monitor
-            for _, s in ipairs(uno.seats) do
-                if s.side == mSide and not s.phoneID and not seenId[s.id] then
-                    seenId[s.id] = true
-                    kept[#kept + 1] = s
-                end
-            end
+    for _, s in ipairs(uno.seats or {}) do
+        if not s.phoneID and not seen[s.id] then
+            seen[s.id] = true
+            kept[#kept + 1] = s
         end
     end
     uno.seats = kept

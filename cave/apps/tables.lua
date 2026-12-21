@@ -204,21 +204,20 @@ function TablesApp.run(settings, theme)
                 writePad(13, " [4] BLUE", colors.white, colors.blue)
             else
                 local hand = priv.hand or {}
-                local perPage = 8
+                local perPage = 3
                 if unoScroll > math.max(1, #hand) then unoScroll = 1 end
                 for idx = 0, perPage - 1 do
                     local hi = unoScroll + idx
                     local card = hand[hi]
-                    local rowY = 5 + idx
-                    if card then
+                    local startY = 5 + (idx * 3)
+                    if card and startY + 2 <= h - 2 then
                         local okPlay = (priv.playable and priv.playable[hi])
                         local bg = UNO_BG[card.c] or colors.gray
                         local fg = UNO_FG[card.c] or colors.white
-                        local playBadge = okPlay and " [PLAY]" or ""
-                        local cardStr = string.format(" [%s] %-5s%s ", tostring(card.c), tostring(card.v), playBadge)
-                        writePad(rowY, cardStr, fg, bg)
-                    else
-                        writePad(rowY, "", theme.interface.text, theme.interface.background)
+                        local bCol = okPlay and colors.yellow or colors.white
+                        writePad(startY,     string.format(" +-------+ "), bCol, bg)
+                        writePad(startY + 1, string.format(" | %s %-3s | %s", tostring(card.c), tostring(card.v), okPlay and "<PLAY>" or ""), fg, bg)
+                        writePad(startY + 2, string.format(" +-------+ "), bCol, bg)
                     end
                 end
                 writePad(14, " [<]Prev [>]Next (" .. #hand .. " cards)", theme.interface.muted, theme.interface.panel)

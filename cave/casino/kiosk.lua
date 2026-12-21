@@ -286,6 +286,7 @@ function Kiosk.run()
                     if targetSt then
                         removeTablePlayer(kState, sender)
                         addTablePlayer(targetSt, sender, tostring(msg.username or "Player"))
+                        targetSt.uno.lastAction = tostring(msg.username or "Player") .. " took seat!"
                         CasinoUno.syncPlayers(targetSt.uno, targetSt, kState)
                         DiceTables.syncLiarsSeats(targetSt.liars, targetSt)
                         FamilyTables.syncGoFishSeats(targetSt.gofish, targetSt)
