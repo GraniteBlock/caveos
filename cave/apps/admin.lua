@@ -137,8 +137,11 @@ local function playerActionMenu(net, p, isOwner, expEnabled, theme, hbRef)
             label = (p.role == "admin") and "Remove Admin" or "Make Admin",
         }
         acts[#acts + 1] = { id = "reset_password", label = "Reset Password" }
-        acts[#acts + 1] = { id = "coins_mint", label = "Mint Coins (+PC)" }
-        acts[#acts + 1] = { id = "coins_set", label = "Set Coins (=PC)" }
+        acts[#acts + 1] = { id = "coins_mint", label = "Mint Coins (+CC)" }
+        acts[#acts + 1] = { id = "coins_set", label = "Set Coins (=CC)" }
+    end
+    if p.role ~= "owner" and (isOwner or p.role ~= "admin") then
+        acts[#acts + 1] = { id = "delete_account", label = "Delete Account" }
     end
 
     local cursor = 1
@@ -149,18 +152,47 @@ local function playerActionMenu(net, p, isOwner, expEnabled, theme, hbRef)
         term.clear()
         local rTag = p.role == "owner" and "OWN" or (p.role == "admin" and "ADM" or "PLY")
         writePad(1, " " .. tostring(p.username):sub(1, 14) .. " [" .. rTag .. "]", colors.black, colors.yellow)
-        writePad(2, string.format(" %s | %d PC", p.online and "ONLINE" or "OFFLINE", math.floor(p.coins or 0)), theme.interface.muted, theme.interface.background)
+        writePad(2, string.format(" %s | %d CC", p.online and "ONLINE" or "OFFLINE", math.floor(p.coins or 0)), theme.interface.muted, theme.interface.background)
         if p.banned then writePad(3, " Status: BANNED", colors.red, theme.interface.background)
         elseif p.muted then writePad(3, " Status: MUTED", colors.orange, theme.interface.background) end
 
         for i = 1, #acts do
             local sel = (i == cursor)
-            writePad(4 + i, (sel and "> " or "  ") .. acts[i].label, sel and colors.black or theme.interface.text, sel and theme.interface.accent or theme.interface.background)
+            local fg = sel and colors.black or (acts[i].id == "delete_account" and colors.red or theme.interface.text)
+            writePad(4 + i, (sel and "> " or "  ") .. acts[i].label, fg, sel and theme.interface.accent or theme.interface.background)
         end
         if status ~= "" then
             writePad(h - 1, " " .. status, colors.lime, theme.interface.background)
         end
         writePad(h, " Ent=Do  [Q]Back", theme.interface.text, theme.interface.panel)
+
+        local function runSelected()
+            local act = acts[cursor]
+            local payload = { action = act.id, username = p.username }
+            if act.id == "coins_mint" or act.id == "coins_set" then
+                local rawAmt = askInput(act.label, "Amount of CC:", theme, expEnabled and "CaveCoins active" or "EXP mode (pre-adjust)", false)
+                local n = tonumber(rawAmt)
+                if not n then return end
+                payload.amount = math.floor(n)
+            elseif act.id == "delete_account" then
+                local confirm = askInput("Delete Account?", "Type YES to delete:", theme, "Removes " .. tostring(p.username), false)
+                if not confirm or confirm:upper() ~= "YES" then
+                    status = "Cancelled"
+                    return
+                end
+            end
+            ClientNet.send(net, "admin_action", payload)
+            local res = waitReply(net, "admin_result", 3.5)
+            if res and res.payload then
+                status = tostring(res.payload.message or "Done")
+                if act.id == "delete_account" and res.success then
+                    return true
+                end
+            else
+                status = "No reply from Hub"
+            end
+            return false
+        end
 
         local ev, a, b, c = os.pullEvent()
         if ev == "timer" and a == hbRef.id then
@@ -176,26 +208,17 @@ local function playerActionMenu(net, p, isOwner, expEnabled, theme, hbRef)
             elseif a == keys.down then cursor = cursor < #acts and cursor + 1 or 1
             elseif a == keys.escape then return
             elseif a == keys.enter then
-                local act = acts[cursor]
-                local payload = { action = act.id, username = p.username }
-                if act.id == "coins_mint" or act.id == "coins_set" then
-                    local rawAmt = askInput(act.label, "Amount of CC:", theme, expEnabled and "CaveCoins active" or "EXP mode (pre-adjust)", false)
-                    local n = tonumber(rawAmt)
-                    if not n then return end
-                    payload.amount = math.floor(n)
-                end
-                ClientNet.send(net, "admin_action", payload)
-                local res = waitReply(net, "admin_result", 3.5)
-                if res and res.payload then
-                    status = tostring(res.payload.message or "Done")
-                else
-                    status = "No reply from Hub"
-                end
+                if runSelected() then return end
             end
         elseif ev == "mouse_click" then
             if c == h then return
             elseif c >= 5 and c < 5 + #acts then
-                cursor = c - 4
+                local picked = c - 4
+                if cursor == picked then
+                    if runSelected() then return end
+                else
+                    cursor = picked
+                end
             end
         end
     end

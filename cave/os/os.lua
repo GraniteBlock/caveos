@@ -462,6 +462,62 @@ local function buildIconList(role)
             },
         },
         {
+            id = "poker",
+            module = "cave.apps.poker",
+            label = "Poker",
+            hint = "Texas Hold'em",
+            bg = colors.green,
+            fg = colors.white,
+            art = {
+                ".....##.....",
+                "...######...",
+                "..########..",
+                ".##########.",
+                ".##########.",
+                "..##.##.##..",
+                ".....##.....",
+                "....####....",
+                "............",
+            },
+        },
+        {
+            id = "solitaire",
+            label = "Solitr",
+            hint = "Draw-1 Klondike",
+            bg = colors.white,
+            fg = colors.black,
+            art = {
+                "..########..",
+                "..#......#..",
+                "..#..##..#..",
+                "..#.####.#..",
+                "..#.####.#..",
+                "..#..##..#..",
+                "..#......#..",
+                "..########..",
+                "............",
+            },
+        },
+        {
+            id = "tables",
+            module = "cave.apps.tables",
+            label = "Tables",
+            hint = "Casino Phone Link",
+            bg = colors.orange,
+            fg = colors.black,
+            art = {
+                "............",
+                ".##########.",
+                ".#........#.",
+                ".#.######.#.",
+                ".#.#....#.#.",
+                ".#.######.#.",
+                ".#........#.",
+                ".##########.",
+                "............",
+            },
+        },
+        {
             id = "sketch",
             module = "cave.apps.sketch",
             label = "Sketch",
@@ -483,6 +539,32 @@ local function buildIconList(role)
     }
     for i = 1, #BUILTIN_EXTRAS do
         items[#items + 1] = BUILTIN_EXTRAS[i]
+    end
+    local hasAttachedMonitor = false
+    if peripheral and peripheral.find then
+        local okMon, mon = pcall(peripheral.find, "monitor")
+        if okMon and mon then hasAttachedMonitor = true end
+    end
+    if hasAttachedMonitor then
+        items[#items + 1] = {
+            id = "kiosk",
+            module = "cave.casino.kiosk",
+            label = "Tables+",
+            hint = "Monitor Tabletop",
+            bg = colors.green,
+            fg = colors.yellow,
+            art = {
+                ".##########.",
+                ".#........#.",
+                ".#..####..#.",
+                ".#..####..#.",
+                ".#..####..#.",
+                ".#........#.",
+                ".##########.",
+                "....####....",
+                "..########..",
+            },
+        }
     end
     local installed = AppStore.loadInstalled()
     local extraIds = {}
@@ -750,6 +832,14 @@ function CaveOS.run()
             runModule("Checkers", "cave.games.checkers_ui", function(m) m.run(settings, theme) end)
         elseif app.id == "minesweeper" then
             runModule("Minesweeper", "cave.games.minesweeper_ui", function(m) m.run(settings, theme) end)
+        elseif app.id == "solitaire" then
+            runModule("Solitaire", "cave.games.solitaire_ui", function(m) m.run(settings, theme) end)
+        elseif app.id == "poker" then
+            runModule("Texas Hold'em", "cave.apps.poker", function(m) m.run(settings, theme) end)
+        elseif app.id == "tables" then
+            runModule("Nearby Tables", "cave.apps.tables", function(m) m.run(settings, theme) end)
+        elseif app.id == "kiosk" then
+            runModule("CaveCasino Tabletop", "cave.casino.kiosk", function(m) m.run() end)
         elseif app.id == "directory" then
             runModule("People Online", "cave.apps.directory", function(m) m.run(settings, theme) end)
         elseif app.id == "status" then
@@ -960,9 +1050,18 @@ function CaveOS.run()
             while not shouldExit do
                 local nev, na, nb, nc = os.pullEvent()
                 if nev == "rednet_message" then
-                    if (nc == config.network.hubProtocol or nc == config.network.legacyProtocol)
+                    if (nc == config.network.hubProtocol
+                        or nc == config.network.legacyProtocol
+                        or nc == config.network.legacyPebbleHubProtocol
+                        or nc == config.network.legacyPebbleProtocol)
                         and type(nb) == "table" then
-                        if nb.type == "msg_received" then
+                        if nb.type == "server_announcement" and type(na) == "number" and config.paths and config.paths.lastHub then
+                            pcall(Storage.saveTable, config.paths.lastHub, {
+                                serverID = na,
+                                serverName = nb.payload and nb.payload.name or config.network.serverDisplayName,
+                                at = Storage.nowEpoch(),
+                            })
+                        elseif nb.type == "msg_received" then
                             local pushed = Notify.pushFromEnvelope(nb, settings.username)
                             if pushed then
                                 expireTimer = os.startTimer(5.2)

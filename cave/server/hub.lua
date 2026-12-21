@@ -16,6 +16,8 @@ local Cluster = require("cave.server.cluster")
 local ServerPersistence = require("cave.server.persistence")
 local Console = require("cave.server.console")
 local Wordle = require("cave.shared.wordle")
+local Poker = require("cave.server.poker")
+local CasinoTables = require("cave.server.casino_tables")
 
 local Hub = {}
 
@@ -51,7 +53,10 @@ function Hub.run()
             while true do
                 local ev, a, b, c = os.pullEvent()
                 if ev == "rednet_message"
-                    and (c == config.network.hubProtocol or c == config.network.legacyProtocol)
+                    and (c == config.network.hubProtocol
+                        or c == config.network.legacyProtocol
+                        or c == config.network.legacyPebbleHubProtocol
+                        or c == config.network.legacyPebbleProtocol)
                     and type(b) == "table" and b.type == "server_announcement"
                     and a ~= myID then
                     existingHub = a
@@ -140,6 +145,8 @@ function Hub.run()
     })
     if type(marketState.listings) ~= "table" then marketState.listings = {} end
     marketState.nextId = math.floor(tonumber(marketState.nextId) or 1)
+    local pokerState = Poker.newState()
+    local casinoTablesState = CasinoTables.newState()
     local bootTime = Storage.nowEpoch()
     local lastChatAt = {}
     local lastGpsSaveAt = {}
@@ -192,9 +199,16 @@ function Hub.run()
         end
     end
 
+    local clientProtocols = {} -- computerID -> last protocol seen ("cave_hub" | "pebble_hub" | ...)
+
+    local function sendNet(targetID, msg)
+        local proto = (targetID and clientProtocols[targetID]) or Transport.PROTOCOL
+        return Transport.send(targetID, msg, proto)
+    end
+
     local function sendToSession(session, msg)
         if session and session.connected then
-            Transport.send(session.computerID, msg)
+            sendNet(session.computerID, msg)
         end
     end
 
@@ -207,7 +221,7 @@ function Hub.run()
         for sid in pairs(lobby.members) do
             local s = Sessions.get(sessions, sid)
             if s and s.connected then
-                Transport.send(s.computerID, env)
+                sendNet(s.computerID, env)
             end
         end
     end
@@ -222,11 +236,11 @@ function Hub.run()
         })
         if match.white then
             local ws = Sessions.get(sessions, match.white.sessionID)
-            if ws and ws.connected then Transport.send(ws.computerID, playerEnv) end
+            if ws and ws.connected then sendNet(ws.computerID, playerEnv) end
         end
         if match.black then
             local bs = Sessions.get(sessions, match.black.sessionID)
-            if bs and bs.connected then Transport.send(bs.computerID, playerEnv) end
+            if bs and bs.connected then sendNet(bs.computerID, playerEnv) end
         end
         if match.spectators then
             local specEnv = Protocol.makeEnvelope("spectator_update", snap, {
@@ -236,14 +250,14 @@ function Hub.run()
             })
             for spSid in pairs(match.spectators) do
                 local ss = Sessions.get(sessions, spSid)
-                if ss and ss.connected then Transport.send(ss.computerID, specEnv) end
+                if ss and ss.connected then sendNet(ss.computerID, specEnv) end
             end
         end
     end
 
     local function announceServer()
         if not Transport.hasWireless() then return end
-        local env = Protocol.makeEnvelope("server_announcement", {
+        local payload = {
             version = config.version,
             name = config.network.serverDisplayName,
             hostname = config.network.serverHostname,
@@ -251,8 +265,12 @@ function Hub.run()
             lobbies = #lobbies.order,
             games = Registry.list(),
             workers = Cluster.countWorkers(cluster),
-        })
-        Transport.broadcast(env)
+        }
+        local env = Protocol.makeEnvelope("server_announcement", payload)
+        Transport.broadcast(env, Transport.PROTOCOL)
+        if config.network.legacyPebbleHubProtocol then
+            Transport.broadcast(env, config.network.legacyPebbleHubProtocol)
+        end
     end
 
     local phonePresence = {}
@@ -654,8 +672,10 @@ function Hub.run()
     local function buildTopCoins(limit)
         local out = {}
         for l, bal in pairs(coinsState.balances) do
-            local disp = (accounts[l] and accounts[l].username) or l
-            out[#out + 1] = { username = disp, balance = math.floor(tonumber(bal) or 0) }
+            if accounts[l] or Sessions.findByUsername(sessions, l) then
+                local disp = (accounts[l] and accounts[l].username) or l
+                out[#out + 1] = { username = disp, balance = math.floor(tonumber(bal) or 0) }
+            end
         end
         table.sort(out, function(a, b)
             if a.balance ~= b.balance then return a.balance > b.balance end
@@ -848,7 +868,7 @@ function Hub.run()
         end
         for _, pp in pairs(phonePresence) do
             if pp.computerID and (now - (pp.lastSeen or 0)) <= 90000 and not sent[pp.computerID] then
-                Transport.send(pp.computerID, env)
+                sendNet(pp.computerID, env)
                 sent[pp.computerID] = true
             end
         end
@@ -939,7 +959,7 @@ function Hub.run()
             end
             local tpp = phonePresence[tLower]
             if tpp and tpp.computerID then
-                Transport.send(tpp.computerID, Protocol.makeEnvelope("role_update", { role = getRole(target), ownerUsername = adminState.ownerUsername }, { success = true }))
+                sendNet(tpp.computerID, Protocol.makeEnvelope("role_update", { role = getRole(target), ownerUsername = adminState.ownerUsername }, { success = true }))
             end
             pushLog("Admin added: " .. target)
             return true, target .. " is now Admin"
@@ -954,7 +974,7 @@ function Hub.run()
             end
             local tpp = phonePresence[tLower]
             if tpp and tpp.computerID then
-                Transport.send(tpp.computerID, Protocol.makeEnvelope("role_update", { role = getRole(target), ownerUsername = adminState.ownerUsername }, { success = true }))
+                sendNet(tpp.computerID, Protocol.makeEnvelope("role_update", { role = getRole(target), ownerUsername = adminState.ownerUsername }, { success = true }))
             end
             pushLog("Admin removed: " .. target)
             return true, "Removed Admin: " .. target
@@ -972,7 +992,7 @@ function Hub.run()
                 end
                 local wpp = phonePresence[tostring(who):lower()]
                 if wpp and wpp.computerID then
-                    Transport.send(wpp.computerID, Protocol.makeEnvelope("role_update", { role = getRole(who), ownerUsername = adminState.ownerUsername }, { success = true }))
+                    sendNet(wpp.computerID, Protocol.makeEnvelope("role_update", { role = getRole(who), ownerUsername = adminState.ownerUsername }, { success = true }))
                 end
             end
             pushLog("Owner changed to: " .. target)
@@ -985,6 +1005,39 @@ function Hub.run()
             kickUserByName(target, "Password reset. Rejoin to set new pass.")
             pushLog("Password reset: " .. target)
             return true, "Reset password for " .. target
+        elseif action == "delete_account" then
+            if target == "" then return false, "Username required" end
+            if tLower == tostring(actorName or ""):lower() then return false, "Cannot delete yourself" end
+            local targetRole = getRole(target)
+            if targetRole == "owner" then return false, "Cannot delete Owner" end
+            if targetRole == "admin" and not actorIsOwner then return false, "Only Owner can delete Admin" end
+            local hasData = accounts[tLower] or coinsState.balances[tLower] or playerStats[tLower] or locations[tLower]
+                or mailboxes[tLower] or adminState.admins[tLower] or adminState.muted[tLower] or adminState.banned[tLower]
+                or wordleData.players[tLower] or phonePresence[tLower] or Sessions.findByUsername(sessions, target)
+            if not hasData then return false, "Account not found" end
+            Poker.leaveOrCashout(pokerState, target, "Account deleted", sessions, {
+                coinsState = coinsState,
+                ensureCoinWallet = ensureCoinWallet,
+                pushCoinTx = pushCoinTx,
+                saveCoins = saveCoins,
+                sendNet = sendNet,
+            })
+            kickUserByName(target, "Account deleted by " .. tostring(actorName or "admin"))
+            accounts[tLower] = nil
+            coinsState.balances[tLower] = nil
+            coinsState.lastDaily[tLower] = nil
+            adminState.admins[tLower] = nil
+            adminState.muted[tLower] = nil
+            adminState.banned[tLower] = nil
+            locations[tLower] = nil
+            mailboxes[tLower] = nil
+            playerStats[tLower] = nil
+            wordleData.players[tLower] = nil
+            phonePresence[tLower] = nil
+            flushPersistentData()
+            ServerPersistence.savePlayers(playerStats)
+            pushLog("Deleted acct: " .. target .. " (" .. tostring(actorName or "?") .. ")")
+            return true, "Deleted " .. target
         elseif action == "set_maintenance" then
             if not actorIsOwner then return false, "Owner only" end
             adminState.maintenance = (p.enabled == true)
@@ -1020,6 +1073,9 @@ function Hub.run()
         elseif action == "coins_set" then
             if not actorIsOwner then return false, "Owner only" end
             if target == "" then return false, "Username required" end
+            if not accounts[tLower] and not Sessions.findByUsername(sessions, target) then
+                return false, "Player account not found"
+            end
             local amt = math.floor(tonumber(p.amount) or -1)
             if amt < 0 or amt > 10000000 then return false, "Invalid amount" end
             local prev = math.floor(tonumber(coinsState.balances[tLower]) or 0)
@@ -1027,11 +1083,14 @@ function Hub.run()
             coinsState.totalMinted = math.max(0, (coinsState.totalMinted or 0) + (amt - prev))
             pushCoinTx("CaveCorp", target, amt - prev, "Owner adjust")
             saveCoins()
-            pushLog("Set " .. target .. " = " .. amt .. " PC")
-            return true, target .. " now has " .. amt .. " PC"
+            pushLog("Set " .. target .. " = " .. amt .. " CC")
+            return true, target .. " now has " .. amt .. " CC"
         elseif action == "coins_mint" then
             if not actorIsOwner then return false, "Owner only" end
             if target == "" then return false, "Username required" end
+            if not accounts[tLower] and not Sessions.findByUsername(sessions, target) then
+                return false, "Player account not found"
+            end
             local amt = math.floor(tonumber(p.amount) or 0)
             if amt <= 0 or amt > 1000000 then return false, "Invalid amount" end
             local cur = ensureCoinWallet(target)
@@ -1039,8 +1098,8 @@ function Hub.run()
             coinsState.totalMinted = (coinsState.totalMinted or 0) + amt
             pushCoinTx("CaveCorp", target, amt, "Mint")
             saveCoins()
-            pushLog("Minted " .. amt .. " PC -> " .. target)
-            return true, "Minted " .. amt .. " PC to " .. target
+            pushLog("Minted " .. amt .. " CC -> " .. target)
+            return true, "Minted " .. amt .. " CC to " .. target
         end
         return false, "Unknown admin action"
     end
@@ -1096,7 +1155,7 @@ function Hub.run()
         if session then
             Sessions.recordResponse(session, requestID, msg)
         end
-        Transport.send(senderID, msg)
+        sendNet(senderID, msg)
     end
 
     local function sendLobbyList(senderID, requestID)
@@ -1107,7 +1166,7 @@ function Hub.run()
             lobbies = Lobby.listSummaries(lobbies, Registry, sessions, Sessions),
             workers = Cluster.countWorkers(cluster),
         }, { requestID = requestID, success = true })
-        Transport.send(senderID, env)
+        sendNet(senderID, env)
     end
 
     local function broadcastLobbyList()
@@ -1120,7 +1179,7 @@ function Hub.run()
         }, { success = true })
         for _, s in pairs(sessions.byId) do
             if s.connected and not s.lobbyID and not s.activeMatchID then
-                Transport.send(s.computerID, env)
+                sendNet(s.computerID, env)
             end
         end
     end
@@ -1136,6 +1195,7 @@ function Hub.run()
     end
 
     local ops = {
+        sendNet = sendNet,
         sendToSession = sendToSession,
         broadcastLobby = broadcastLobby,
         broadcastMatch = broadcastMatch,
@@ -1171,22 +1231,43 @@ function Hub.run()
         broadcastLobbyList = broadcastLobbyList,
         findMatchInLobbies = findMatchInLobbies,
         pushLog = pushLog,
+        coinsState = coinsState,
+        accounts = accounts,
     }
+    ops.pokerHandle = function(senderID, session, msg)
+        return Poker.handleMessage(pokerState, senderID, session, msg, sessions, ops)
+    end
+    ops.pokerLeave = function(username, reason)
+        return Poker.leaveOrCashout(pokerState, username, reason, sessions, ops)
+    end
 
     local function handleMessage(senderID, msg)
         local valid, err = Protocol.validate(msg)
         if not valid then
-            Transport.send(senderID, Protocol.makeError(msg and msg.requestID, "bad_message", err))
+            ops.sendNet(senderID, Protocol.makeError(msg and msg.requestID, "bad_message", err))
             return
         end
 
         local payload = msg.payload or {}
         local mtype = msg.type
 
+        if mtype == "discover_request" then
+            ops.sendNet(senderID, Protocol.makeEnvelope("server_announcement", {
+                version = config.version,
+                name = config.network.serverDisplayName,
+                hostname = config.network.serverHostname,
+                online = Sessions.countOnline(sessions),
+                lobbies = #lobbies.order,
+                games = Registry.list(),
+                workers = Cluster.countWorkers(cluster),
+            }, { requestID = msg.requestID, success = true }))
+            return
+        end
+
         if mtype == "join_request" then
             local validName, nameErr = Storage.isValidUsername(payload.username)
             if not validName then
-                Transport.send(senderID, Protocol.makeEnvelope("join_result", {
+                ops.sendNet(senderID, Protocol.makeEnvelope("join_result", {
                     message = nameErr,
                 }, { requestID = msg.requestID, success = false }))
                 return
@@ -1194,14 +1275,14 @@ function Hub.run()
 
             local lowerUser = payload.username:lower()
             if adminState.banned[lowerUser] ~= nil then
-                Transport.send(senderID, Protocol.makeEnvelope("join_result", {
+                ops.sendNet(senderID, Protocol.makeEnvelope("join_result", {
                     message = "You are banned from CaveCorp",
                     code = "banned",
                 }, { requestID = msg.requestID, success = false }))
                 return
             end
             if adminState.maintenance and ops.getRole(payload.username) == "player" then
-                Transport.send(senderID, Protocol.makeEnvelope("join_result", {
+                ops.sendNet(senderID, Protocol.makeEnvelope("join_result", {
                     message = tostring(adminState.maintenanceMsg or "Server maintenance"),
                     code = "maintenance",
                 }, { requestID = msg.requestID, success = false }))
@@ -1209,7 +1290,7 @@ function Hub.run()
             end
             local authToken = payload.authToken
             if type(authToken) ~= "string" or #authToken < 16 then
-                Transport.send(senderID, Protocol.makeEnvelope("join_result", {
+                ops.sendNet(senderID, Protocol.makeEnvelope("join_result", {
                     message = "Password required (update CaveOS)",
                     code = "auth_required",
                 }, { requestID = msg.requestID, success = false }))
@@ -1221,7 +1302,7 @@ function Hub.run()
             local failInfo = loginFailures[failKey]
             if failInfo and failInfo.lockedUntil and nowMs < failInfo.lockedUntil then
                 local waitSec = math.ceil((failInfo.lockedUntil - nowMs) / 1000)
-                Transport.send(senderID, Protocol.makeEnvelope("join_result", {
+                ops.sendNet(senderID, Protocol.makeEnvelope("join_result", {
                     message = "Too many tries. Wait " .. tostring(waitSec) .. "s",
                     code = "rate_limited",
                 }, { requestID = msg.requestID, success = false }))
@@ -1253,7 +1334,7 @@ function Hub.run()
                     else
                         loginFailures[failKey] = { count = count, lockedUntil = nil }
                     end
-                    Transport.send(senderID, Protocol.makeEnvelope("join_result", {
+                    ops.sendNet(senderID, Protocol.makeEnvelope("join_result", {
                         message = "Wrong password for this username",
                         code = "bad_password",
                     }, { requestID = msg.requestID, success = false }))
@@ -1262,9 +1343,22 @@ function Hub.run()
                 loginFailures[failKey] = nil
             end
 
+            -- Password verified: if the player switched Pocket Computers while idle, reclaim their old session seamlessly.
+            local prevOwner = Sessions.findByUsername(sessions, payload.username)
+            if prevOwner and prevOwner.computerID ~= senderID and not prevOwner.activeMatchID then
+                if prevOwner.lobbyID then
+                    local prevL = Lobby.get(lobbies, prevOwner.lobbyID)
+                    if prevL then
+                        Lobby.leave(lobbies, prevL.id, prevOwner)
+                        ops.broadcastLobby(prevL)
+                    end
+                end
+                Sessions.remove(sessions, prevOwner.sessionID)
+            end
+
             local session, regErr, reconnected = Sessions.register(sessions, senderID, payload.username, msg.sessionID)
             if not session then
-                Transport.send(senderID, Protocol.makeEnvelope("join_result", {
+                ops.sendNet(senderID, Protocol.makeEnvelope("join_result", {
                     message = regErr,
                 }, { requestID = msg.requestID, success = false }))
                 return
@@ -1305,7 +1399,7 @@ function Hub.run()
             end
 
             ops.pushLog((reconnected and "Reconnected: " or "Joined: ") .. session.username .. " (#" .. senderID .. ")")
-            Transport.send(senderID, Protocol.makeEnvelope("join_result", {
+            ops.sendNet(senderID, Protocol.makeEnvelope("join_result", {
                 sessionID = session.sessionID,
                 username = session.username,
                 reconnected = reconnected and true or false,
@@ -1417,7 +1511,7 @@ function Hub.run()
                 Sessions.touch(authSession, now)
             end
             ops.recordPhonePresence(targetUsername, senderID, now)
-            Transport.send(senderID, Protocol.makeEnvelope("role_update", {
+            ops.sendNet(senderID, Protocol.makeEnvelope("role_update", {
                 role = ops.getRole(targetUsername),
                 ownerUsername = adminState.ownerUsername,
                 expEnabled = adminState.expEnabled,
@@ -1425,19 +1519,31 @@ function Hub.run()
             return
         end
 
-        -- All remaining messages require a valid sender-bound session.
-        local session = Sessions.authenticate(sessions, senderID, msg.sessionID)
-        if not session then
-            Transport.send(senderID, Protocol.makeError(msg.requestID, "auth_required", "Valid session required"))
+        if mtype == "casino_table_register" then
+            CasinoTables.registerKiosk(casinoTablesState, senderID, payload, Storage.nowEpoch())
             return
         end
-        Sessions.touch(session)
+
+        -- Remaining messages require EITHER a valid session OR an authorized CaveCasino tableGrant from the monitor's kiosk.
+        local session = Sessions.authenticate(sessions, senderID, msg.sessionID)
+        local delGrant = nil
+        if not session and type(payload.tableGrant) == "string"
+            and (mtype == "casino_bet_request" or mtype == "blackjack_action" or mtype:sub(1, 6) == "poker_" or mtype == "casino_unlink_table") then
+            session, delGrant = CasinoTables.resolveDelegatedSession(casinoTablesState, senderID, payload)
+        end
+        if not session then
+            ops.sendNet(senderID, Protocol.makeError(msg.requestID, "auth_required", "Valid session required"))
+            return
+        end
+        if not delGrant then
+            Sessions.touch(session)
+        end
 
         -- Duplicate request protection
         if mtype ~= "heartbeat" and msg.requestID then
             local isDup, cached = Sessions.checkDuplicate(session, msg.requestID)
             if isDup then
-                Transport.send(senderID, cached)
+                ops.sendNet(senderID, cached)
                 return
             end
         end
@@ -1731,7 +1837,7 @@ function Hub.run()
                 end
                 local pp = phonePresence[userLower]
                 if pp and pp.computerID and (now - (pp.lastSeen or 0)) <= 90000 and not sentComputers[pp.computerID] then
-                    Transport.send(pp.computerID, pushEnv)
+                    ops.sendNet(pp.computerID, pushEnv)
                     sentComputers[pp.computerID] = true
                 end
             end
@@ -1751,7 +1857,7 @@ function Hub.run()
                 end
                 for _, pp in pairs(phonePresence) do
                     if pp.computerID and (now - (pp.lastSeen or 0)) <= 90000 and not sentComputers[pp.computerID] then
-                        Transport.send(pp.computerID, pushEnv)
+                        ops.sendNet(pp.computerID, pushEnv)
                         sentComputers[pp.computerID] = true
                     end
                 end
@@ -2357,6 +2463,10 @@ function Hub.run()
             end
             local fromLower = session.username:lower()
             local toLower = toName:lower()
+            if not accounts[toLower] and not Sessions.findByUsername(sessions, toName) then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", { message = "Player account not found" }, { requestID = msg.requestID, success = false }))
+                return
+            end
             local fromBal = ops.ensureCoinWallet(session.username)
             if fromBal < amt then
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", { message = "Not enough CaveCoins" }, { requestID = msg.requestID, success = false }))
@@ -2368,7 +2478,7 @@ function Hub.run()
             ops.pushCoinTx(session.username, toName, amt, tostring(payload.note or "Transfer"):sub(1, 20))
             ops.saveCoins()
             ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", {
-                message = "Sent " .. amt .. " PC to " .. toName,
+                message = "Sent " .. amt .. " CC to " .. toName,
                 state = ops.buildCoinsState(session),
             }, { requestID = msg.requestID, success = true }))
             return
@@ -2496,16 +2606,23 @@ function Hub.run()
             if not ops.canAccessCoins(session) then
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
                     locked = true,
+                    tableSide = payload.tableSide,
                     message = "Coins locked (use Chips)",
                 }, { requestID = msg.requestID, success = false }))
                 return
             end
-            local minBet = (config.casino and config.casino.minBet) or 5
-            local maxBet = (config.casino and config.casino.maxBet) or 10000
+            local minBet = (config.casino and config.casino.minBet) or 1
+            local maxBet = (config.casino and config.casino.maxBet) or 100000
+            local game = tostring(payload.game or "coinflip")
             local bet = math.floor(tonumber(payload.bet) or 0)
-            if bet < minBet or bet > maxBet then
+            local rStakeErr = nil
+            if game == "roulette" then
+                bet, rStakeErr = CasinoTables.computeRouletteStake(payload, minBet, maxBet)
+            end
+            if rStakeErr or bet < minBet or bet > maxBet then
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
-                    message = "Bet " .. minBet .. ".." .. maxBet .. " PC",
+                    tableSide = payload.tableSide,
+                    message = rStakeErr or ("Bet " .. minBet .. ".." .. maxBet .. " CC"),
                     balance = ops.ensureCoinWallet(session.username),
                 }, { requestID = msg.requestID, success = false }))
                 return
@@ -2514,14 +2631,15 @@ function Hub.run()
             local bal = ops.ensureCoinWallet(session.username)
             if bal < bet then
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
-                    message = "Not enough PC",
+                    tableSide = payload.tableSide,
+                    message = "Not enough CC",
                     balance = bal,
                 }, { requestID = msg.requestID, success = false }))
                 return
             end
 
-            local game = tostring(payload.game or "coinflip")
             local winMult = 0
+            local payout = 0
             local detail = {}
             local msgText = "No luck!"
 
@@ -2532,57 +2650,67 @@ function Hub.run()
                 detail.pick = pick
                 if landed == pick then
                     winMult = 2
-                    msgText = landed:upper() .. "! Won " .. (bet * 2) .. " PC"
+                    msgText = landed:upper() .. "! Won " .. (bet * 2) .. " CC"
                 else
-                    msgText = landed:upper() .. "! Lost " .. bet .. " PC"
+                    msgText = landed:upper() .. "! Lost " .. bet .. " CC"
                 end
+                payout = math.floor(bet * winMult)
             elseif game == "dice" then
                 local mode = tostring(payload.mode or "high"):lower()
-                local roll = math.random(1, 6)
+                local roll = math.random(1, 8)
                 detail.roll = roll
                 detail.mode = mode
-                if mode == "low" and roll <= 3 then
+                if mode == "low" and roll <= 4 then
                     winMult = 2
-                    msgText = "Rolled " .. roll .. " (LOW) +" .. bet .. " PC"
-                elseif mode == "high" and roll >= 4 then
+                    msgText = "Rolled " .. roll .. " (LOW) +" .. bet .. " CC"
+                elseif mode == "high" and roll >= 5 then
                     winMult = 2
-                    msgText = "Rolled " .. roll .. " (HIGH) +" .. bet .. " PC"
+                    msgText = "Rolled " .. roll .. " (HIGH) +" .. bet .. " CC"
                 elseif mode == "exact" and math.floor(tonumber(payload.pick) or 0) == roll then
                     winMult = 5
-                    msgText = "EXACT " .. roll .. "! Won " .. (bet * 5) .. " PC"
+                    msgText = "EXACT " .. roll .. "! Won " .. (bet * 5) .. " CC"
                 else
-                    msgText = "Rolled " .. roll .. "! Lost " .. bet .. " PC"
+                    msgText = "Rolled " .. roll .. "! Lost " .. bet .. " CC"
                 end
+                payout = math.floor(bet * winMult)
             elseif game == "slots" then
-                local syms = { "7", "D", "G", "C", "B", "L" }
-                local r1 = syms[math.random(1, #syms)]
-                local r2 = syms[math.random(1, #syms)]
-                local r3 = syms[math.random(1, #syms)]
+                local reel = {
+                    "7", "D",
+                    "G", "G", "C", "C",
+                    "B", "B", "B", "L", "L", "L", "A", "A", "A",
+                    "K", "K", "K", "K", "M", "M", "M", "M", "P", "P", "P", "P",
+                }
+                local r1 = reel[math.random(1, #reel)]
+                local r2 = reel[math.random(1, #reel)]
+                local r3 = reel[math.random(1, #reel)]
                 detail.reels = { r1, r2, r3 }
                 if r1 == "7" and r2 == "7" and r3 == "7" then
                     winMult = 15
-                    msgText = "JACKPOT 777! +" .. (bet * 14) .. " PC"
+                    msgText = "JACKPOT 777! +" .. (bet * 14) .. " CC"
                 elseif r1 == "D" and r2 == "D" and r3 == "D" then
                     winMult = 10
-                    msgText = "DIAMONDS! +" .. (bet * 9) .. " PC"
+                    msgText = "DIAMONDS! +" .. (bet * 9) .. " CC"
                 elseif r1 == r2 and r2 == r3 then
                     winMult = 6
-                    msgText = "TRIPLE " .. r1 .. "! +" .. (bet * 5) .. " PC"
+                    msgText = "TRIPLE " .. r1 .. "! +" .. (bet * 5) .. " CC"
                 elseif r1 == r2 or r2 == r3 or r1 == r3 then
                     winMult = 2
-                    msgText = "PAIR! +" .. bet .. " PC"
+                    msgText = "PAIR! +" .. bet .. " CC"
                 else
                     msgText = r1 .. " " .. r2 .. " " .. r3 .. " - No match"
                 end
+                payout = math.floor(bet * winMult)
+            elseif game == "roulette" then
+                payout, detail, msgText = CasinoTables.spinRoulette(payload)
             else
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
+                    tableSide = payload.tableSide,
                     message = "Unknown casino game",
                     balance = bal,
                 }, { requestID = msg.requestID, success = false }))
                 return
             end
 
-            local payout = math.floor(bet * winMult)
             local delta = payout - bet
             coinsState.balances[lower] = bal + delta
             if delta > 0 then
@@ -2594,6 +2722,7 @@ function Hub.run()
             ops.saveCoins()
             ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
                 game = game,
+                tableSide = payload.tableSide,
                 bet = bet,
                 payout = payout,
                 delta = delta,
@@ -2602,6 +2731,9 @@ function Hub.run()
                 balance = coinsState.balances[lower],
                 message = msgText,
             }, { requestID = msg.requestID, success = true }))
+            if delGrant then
+                CasinoTables.syncWalletPush(casinoTablesState, delGrant, ops, delta, msgText)
+            end
             return
         end
 
@@ -2639,8 +2771,8 @@ function Hub.run()
             end
 
             if act == "deal" then
-                local minBet = (config.casino and config.casino.minBet) or 5
-                local maxBet = (config.casino and config.casino.maxBet) or 10000
+                local minBet = (config.casino and config.casino.minBet) or 1
+                local maxBet = (config.casino and config.casino.maxBet) or 100000
                 local bet = math.floor(tonumber(payload.bet) or minBet)
                 if bet < minBet or bet > maxBet then
                     ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", {
@@ -2682,7 +2814,12 @@ function Hub.run()
                 end
                 local st = ops.bjPublicState(hand, hand.active)
                 st.balance = ops.ensureCoinWallet(session.username)
+                st.tableSide = payload.tableSide
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", st, { requestID = msg.requestID, success = true }))
+                if delGrant then
+                    delGrant.bjHand = session.bjHand
+                    CasinoTables.syncWalletPush(casinoTablesState, delGrant, ops, hand and hand.delta or nil, hand and hand.message or nil)
+                end
                 return
             elseif act == "hit" and hand and hand.active then
                 hand.player[#hand.player + 1] = table.remove(hand.deck)
@@ -2701,7 +2838,8 @@ function Hub.run()
                 if bal < hand.bet then
                     local st = ops.bjPublicState(hand, true)
                     st.balance = bal
-                    st.message = "Need " .. hand.bet .. " PC to double"
+                    st.tableSide = payload.tableSide
+                    st.message = "Need " .. hand.bet .. " CC to double"
                     ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", st, { requestID = msg.requestID, success = false }))
                     return
                 end
@@ -2738,14 +2876,43 @@ function Hub.run()
             if hand then
                 local st = ops.bjPublicState(hand, hand.active)
                 st.balance = ops.ensureCoinWallet(session.username)
+                st.tableSide = payload.tableSide
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", st, { requestID = msg.requestID, success = true }))
             else
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", {
                     active = false,
+                    tableSide = payload.tableSide,
                     balance = ops.ensureCoinWallet(session.username),
                     message = "Place bet to deal",
                 }, { requestID = msg.requestID, success = true }))
             end
+            if delGrant then
+                delGrant.bjHand = session.bjHand
+                CasinoTables.syncWalletPush(casinoTablesState, delGrant, ops, hand and not hand.active and hand.delta or nil, hand and hand.message or nil)
+            end
+            return
+        end
+
+        if mtype:sub(1, 6) == "poker_" then
+            ops.pokerHandle(senderID, session, msg)
+            if delGrant then
+                CasinoTables.syncWalletPush(casinoTablesState, delGrant, ops, nil, nil)
+            end
+            return
+        end
+
+        if mtype == "casino_table_list_request" then
+            CasinoTables.handleTableList(casinoTablesState, senderID, session, msg, ops)
+            return
+        end
+
+        if mtype == "casino_link_table" then
+            CasinoTables.linkPhone(casinoTablesState, senderID, session, payload, msg, ops, Storage.nowEpoch())
+            return
+        end
+
+        if mtype == "casino_unlink_table" then
+            CasinoTables.unlink(casinoTablesState, senderID, delGrant and nil or session, payload, msg, ops)
             return
         end
 
@@ -2821,6 +2988,7 @@ function Hub.run()
 
         if mtype == "leave_request" or mtype == "disconnect_notice" then
             Challenges.cancelFor(challenges, session.sessionID, sessions, Sessions)
+            ops.pokerLeave(session.username, "Disconnect cashout")
             if session.activeMatchID then
                 local l, m = ops.findMatchInLobbies(session.activeMatchID)
                 if l and m then
@@ -3088,6 +3256,9 @@ function Hub.run()
                 or protocol == config.network.legacyProtocol
                 or protocol == config.network.legacyPebbleHubProtocol
                 or protocol == config.network.legacyPebbleProtocol then
+                if senderID and type(protocol) == "string" then
+                    clientProtocols[senderID] = protocol
+                end
                 if type(message) == "table" and message.type == "server_announcement" and senderID ~= myID then
                     -- Simultaneous-boot tie-breaker: lower computer ID remains the sole Hub.
                     if myID > senderID then
@@ -3131,6 +3302,7 @@ function Hub.run()
                 for i = 1, #dropped do
                     local ds = dropped[i]
                     Challenges.cancelFor(challenges, ds.sessionID, sessions, Sessions)
+                    Poker.leaveOrCashout(pokerState, ds.username, "Timeout cashout", sessions, ops)
                     if ds.activeMatchID then
                         local l, m = findMatchInLobbies(ds.activeMatchID)
                         if l and m then
@@ -3329,6 +3501,14 @@ function Hub.run()
                         local act = target.banned and "unban" or "ban"
                         local _, msgOut = performAdminAction("Hub", true, act, { username = target.username })
                         statusBanner = msgOut
+                    elseif ch == "d" then
+                        local conf = promptConsole("Del " .. target.username .. " (YES)", false)
+                        if conf:upper() == "YES" then
+                            local _, msgOut = performAdminAction("Hub", true, "delete_account", { username = target.username })
+                            statusBanner = msgOut
+                        else
+                            statusBanner = "Delete cancelled"
+                        end
                     elseif ch == "a" then
                         statusBanner = "Pick Admins on the Owner phone"
                     elseif ch == "p" then
@@ -3418,6 +3598,7 @@ function Hub.run()
         end
     end
 
+    Poker.refundAll(pokerState, ops)
     ServerPersistence.saveHubState(lobbies)
     Transport.closeAll()
     term.setBackgroundColor(colors.black)

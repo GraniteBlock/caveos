@@ -50,6 +50,14 @@ local POCKET_FILES = {
     "cave/apps/casino.lua",
     "cave/apps/blackjack.lua",
     "cave/apps/sketch.lua",
+    "cave/apps/poker.lua",
+    "cave/games/solitaire_ui.lua",
+    "cave/casino/ui.lua",
+    "cave/casino/uno.lua",
+    "cave/casino/games.lua",
+    "cave/casino/poker.lua",
+    "cave/casino/kiosk.lua",
+    "cave/apps/tables.lua",
     "startup.lua",
     "cave/tests/test_app_store.lua",
     "cave/tests/test_runner.lua",
@@ -79,11 +87,13 @@ local SERVER_FILES = {
     "cave/server/hub.lua",
     "cave/server/worker.lua",
     "cave/server/gps_host.lua",
+    "cave/server/casino_tables.lua",
     "cave/os/updater.lua",
     "cave/server/games/connect4.lua",
     "cave/server/games/tictactoe.lua",
     "cave/server/games/battleship.lua",
     "cave/server/games/checkers.lua",
+    "cave/server/poker.lua",
     "startup.lua",
     "cave/tests/test_perft.lua",
     "cave/tests/test_chess.lua",
@@ -130,7 +140,7 @@ local function pickRole()
     term.clear()
     term.setCursorPos(1, 1)
     term.setTextColor(colors.lime)
-    print("CaveOS Installer v1.3.23")
+    print("CaveOS Installer v1.4.0")
     term.setTextColor(colors.white)
     print("")
     print("Choose this computer's role:")
@@ -138,9 +148,10 @@ local function pickRole()
     print("  2. Home Server Hub (only 1)" .. (recommended == 2 and "  [rec]" or ""))
     print("  3. Wired Worker Node")
     print("  4. GPS Tower Host (need 4)")
+    print("  5. CaveCasino Table (Monitors)")
     print("  Q. Cancel")
     print("")
-    write("Select [1-4]: ")
+    write("Select [1-5]: ")
     while true do
         local ev, k = os.pullEvent()
         if ev == "char" then
@@ -149,6 +160,7 @@ local function pickRole()
             if c == "2" then return "hub" end
             if c == "3" then return "worker" end
             if c == "4" then return "gps" end
+            if c == "5" then return "casino" end
             if c == "q" then return nil end
         elseif ev == "key" then
             if k == keys.escape then return nil end
@@ -177,7 +189,7 @@ if not role then
     return
 end
 
-local files = (role == "pocket") and POCKET_FILES or SERVER_FILES
+local files = (role == "pocket" or role == "casino") and POCKET_FILES or SERVER_FILES
 local localSource = detectLocalDisk()
 local baseUrl = cliBaseUrl or DEFAULT_BASE_URL
 
@@ -250,7 +262,7 @@ local function migrateLegacyInstallData(src, dst)
                 for i = 1, #list do copyRec(s .. "/" .. list[i], d .. "/" .. list[i]) end
             end
         elseif not fs.exists(d) then
-            ensureDir(getDir(d))
+            ensureDir(fs.getDir(d))
             pcall(fs.copy, s, d)
         end
     end
@@ -287,7 +299,7 @@ if role == "gps" then
     local gz = readCoord("Z")
     writeAtomic("/cave_data/gps_host.tbl", textutils.serialize({ x = gx, y = gy, z = gz }))
 end
-writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.3.23" }))
+writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.4.0" }))
 
 term.setTextColor(colors.lime)
 print("")
@@ -301,6 +313,8 @@ elseif role == "worker" then
     print("Tip: Connect a Wired Modem + Network Cable to the Hub.")
 elseif role == "gps" then
     print("Tip: Build 4 towers (3 flat, 1 higher) & chunk-load them.")
+elseif role == "casino" then
+    print("Tip: Attach 1+ Advanced Monitors (+ optional Ender Modem).")
 end
 print("")
 write("Reboot now? [Y/n]: ")

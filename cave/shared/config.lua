@@ -6,7 +6,7 @@ local config = {}
 
 config.osName = "CaveOS"
 config.appName = "Cave Chess"
-config.version = "1.3.23"
+config.version = "1.4.0"
 config.protocolVersion = 1
 
 config.network = {
@@ -14,9 +14,11 @@ config.network = {
     legacyProtocol = "cave_chess",
     legacyPebbleHubProtocol = "pebble_hub",
     legacyPebbleProtocol = "pebble_chess",
+    tableProtocol = "cave_table",
     serverHostname = "cave_home_server",
+    legacyPebbleHostname = "pebble_home_server",
     serverDisplayName = "Cave Home Server",
-    serverAnnounceInterval = 8,
+    serverAnnounceInterval = 4,
 
     -- Internal wired-modem cluster channel (strictly wired, never wireless)
     clusterChannel = 48210,
@@ -96,8 +98,8 @@ config.market = {
 config.casino = {
     defaultChips = 250,
     dailyChipRefill = 100,
-    minBet = 5,
-    maxBet = 10000,
+    minBet = 1,
+    maxBet = 100000,
 }
 
 config.appStore = {
@@ -129,6 +131,7 @@ config.paths = {
     appToggles = "/cave_data/app_toggles.tbl",
     appsDir = "/cave_apps",
     roleFile = "/cave_data/role.tbl",
+    lastHub = "/cave_data/last_hub.tbl",
     updateState = "/cave_data/update_state.tbl",
     logFile = "/cave_data/logs/latest.log",
     serverState = "/cave_data/server/state.tbl",

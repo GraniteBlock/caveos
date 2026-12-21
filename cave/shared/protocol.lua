@@ -13,6 +13,7 @@ Protocol.VERSION = config.protocolVersion
 -- Every required Cave Chess & multi-lobby Cave Server message type
 Protocol.TYPES = {
     -- Discovery & connection
+    discover_request = true,
     server_announcement = true,
     join_request = true,
     join_result = true,
@@ -131,10 +132,30 @@ Protocol.TYPES = {
     casino_bet_result = true,
     blackjack_action = true,
     blackjack_state = true,
+
+    -- Multiplayer Texas Hold'em Poker
+    poker_list_request = true,
+    poker_list = true,
+    poker_create = true,
+    poker_join = true,
+    poker_leave = true,
+    poker_start = true,
+    poker_action = true,
+    poker_state = true,
+
+    -- CaveCasino Monitor Table Pairing (Phone <-> Hub <-> Multi-Monitor Kiosk)
+    casino_table_register = true,
+    casino_table_list_request = true,
+    casino_table_list = true,
+    casino_link_table = true,
+    casino_link_result = true,
+    casino_unlink_table = true,
+    casino_table_wallet = true,
 }
 
 -- Messages allowed from a spectator (strictly read-only for matches)
 Protocol.SPECTATOR_ALLOWED = {
+    discover_request = true,
     heartbeat = true,
     lobby_list_request = true,
     lobby_join_request = true,
@@ -177,6 +198,15 @@ Protocol.SPECTATOR_ALLOWED = {
     market_close = true,
     casino_bet_request = true,
     blackjack_action = true,
+    poker_list_request = true,
+    poker_create = true,
+    poker_join = true,
+    poker_leave = true,
+    poker_start = true,
+    poker_action = true,
+    casino_table_list_request = true,
+    casino_link_table = true,
+    casino_unlink_table = true,
 }
 
 -- Internal wired-modem cluster messages (never sent over wireless)

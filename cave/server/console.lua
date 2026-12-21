@@ -107,7 +107,7 @@ function Console.draw(target, state)
                 y = y + 1
             end
         end
-        writeLine(target, h, " [K]Kick [M]Mute [B]Ban [P]Pw [O]Own [Q]Quit", dim, barBg)
+        writeLine(target, h, " [K]Kick [M]Mut [B]Ban [D]Del [P]Pw [O]Own [Q]Q", dim, barBg)
         return
     elseif view == "chats" then
         local activeChat = state.activeChat

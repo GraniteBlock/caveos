@@ -3,6 +3,7 @@
 -- Plays server-authoritative CaveCoins when Hub Experimental Mode is unlocked,
 -- or local Practice Chips when offline/locked. Supports Hit, Stand, Double Down.
 
+local config = require("cave.shared.config")
 local ClientNet = require("cave.chess.client_net")
 local Storage = require("cave.shared.storage")
 local Notify = require("cave.os.notify")
@@ -105,14 +106,68 @@ function BlackjackApp.run(settings, theme)
         end
     end
 
+    local minBet = (config.casino and config.casino.minBet) or 1
+    local maxBet = (config.casino and config.casino.maxBet) or 100000
     local betIdx = 2
     local bet = BETS[betIdx]
     local st = { active = false, player = {}, dealer = {}, playerVal = 0, dealerVal = 0, message = "Press Enter to Deal!" }
     local localDeck = {}
     local localHand = nil
 
-    local function unit() return useCoins and "PC" or "CH" end
+    local function unit() return useCoins and "CC" or "CH" end
     local function getBal() return useCoins and coinBal or math.floor(chipData.chips) end
+
+    local function askCustomBet()
+        local w, h = term.getSize()
+        local bal = getBal()
+        local u = unit()
+        local mMax = useCoins and maxBet or 1000000
+        local cap = math.max(minBet, math.min(mMax, bal > 0 and bal or mMax))
+        local status = ""
+        while true do
+            term.setBackgroundColor(colors.green); term.clear()
+            writePad(1, " Custom Blackjack Bet", colors.black, colors.yellow)
+            writePad(3, " Bal: " .. bal .. " " .. u, colors.lime, colors.green)
+            writePad(4, " Range: " .. minBet .. ".." .. cap .. " " .. u, colors.white, colors.green)
+            writePad(6, string.rep(" ", w), colors.white, colors.gray)
+            writePad(8, " Type amount or 'max'", colors.white, colors.green)
+            if status ~= "" then writePad(10, " " .. status, colors.red, colors.green) end
+            writePad(h, " Enter=Set  Empty=Cancel", colors.white, colors.gray)
+            Notify.setInputBusy(true)
+            term.setCursorPos(2, 6)
+            term.setTextColor(colors.white)
+            term.setBackgroundColor(colors.gray)
+            term.setCursorBlink(true)
+            local raw = read(nil, nil, nil, tostring(bet))
+            term.setCursorBlink(false)
+            Notify.setInputBusy(false)
+            if not raw then return end
+            local clean = raw:gsub("^%s+", ""):gsub("%s+$", ""):lower()
+            if clean == "" then return end
+            if clean == "max" or clean == "all" or clean == "allin" then
+                if bal < minBet then
+                    status = "Not enough " .. u
+                else
+                    bet = math.min(mMax, math.floor(bal))
+                    return
+                end
+            else
+                local n = tonumber(clean)
+                if not n or math.floor(n) ~= n then
+                    status = "Enter a whole number"
+                elseif n < minBet then
+                    status = "Min bet is " .. minBet .. " " .. u
+                elseif n > mMax then
+                    status = "Max bet is " .. mMax .. " " .. u
+                elseif bal <= 0 or n > bal then
+                    status = "Not enough " .. u
+                else
+                    bet = n
+                    return
+                end
+            end
+        end
+    end
 
     local function recordOutcome(outcome)
         if outcome == "blackjack" then stats.wins = stats.wins + 1; stats.bjs = stats.bjs + 1
@@ -258,11 +313,11 @@ function BlackjackApp.run(settings, theme)
             writePad(16, " [H]Hit [S]Stand" .. (st.canDouble and " [D]2x" or ""), colors.black, colors.lime)
             writePad(h, " Play your hand   [Q]Exit", colors.white, colors.gray)
         else
-            writePad(16, " [Ent]Deal  [B]Bet:" .. bet, colors.black, colors.yellow)
+            writePad(16, " [Ent]Deal [B]Bet [C]Cust", colors.black, colors.yellow)
             if not useCoins and chipData.chips < 10 then
                 writePad(17, " [R] Free +100 Chips", colors.lime, colors.green)
             end
-            writePad(h, " [Ent]Deal [B]Bet [Q]Exit", colors.white, colors.gray)
+            writePad(h, " [B]Bet [C]Cust   [Q]Exit", colors.white, colors.gray)
         end
         Notify.drawBanner(term, theme)
 
@@ -278,6 +333,7 @@ function BlackjackApp.run(settings, theme)
                 elseif ch == "d" and st.canDouble then sendAction("double") end
             else
                 if ch == "b" then betIdx = (betIdx % #BETS) + 1; bet = BETS[betIdx]
+                elseif ch == "c" then askCustomBet()
                 elseif ch == "r" and not useCoins and chipData.chips < 10 then
                     chipData.chips = chipData.chips + 100
                     Storage.saveTable(CHIPS_PATH, chipData)
@@ -292,20 +348,29 @@ function BlackjackApp.run(settings, theme)
                 sendAction("deal")
             end
         elseif ev == "mouse_click" then
-            if c == 16 then
+            if c == 2 and not st.active then
+                askCustomBet()
+            elseif c == 16 then
                 if st.active then
                     if b <= 7 then sendAction("hit")
                     elseif b <= 16 then sendAction("stand")
                     elseif st.canDouble then sendAction("double") end
                 else
-                    if b <= 11 then sendAction("deal")
-                    else betIdx = (betIdx % #BETS) + 1; bet = BETS[betIdx] end
+                    if b <= 10 then sendAction("deal")
+                    elseif b <= 17 then betIdx = (betIdx % #BETS) + 1; bet = BETS[betIdx]
+                    else askCustomBet() end
                 end
             elseif c == 17 and not st.active and not useCoins and chipData.chips < 10 then
                 chipData.chips = chipData.chips + 100; Storage.saveTable(CHIPS_PATH, chipData); st.message = "Refilled +100 CH!"
-            elseif c == h and b >= 18 then
-                if useCoins then ClientNet.disconnect(net) end
-                return
+            elseif c == h then
+                if not st.active and b <= 7 then
+                    betIdx = (betIdx % #BETS) + 1; bet = BETS[betIdx]
+                elseif not st.active and b <= 15 then
+                    askCustomBet()
+                elseif b >= 18 then
+                    if useCoins then ClientNet.disconnect(net) end
+                    return
+                end
             end
         end
     end

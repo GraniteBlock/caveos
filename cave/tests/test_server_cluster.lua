@@ -168,6 +168,41 @@ function ServerTests.run(assertFn)
         { word = "CRANE", eval = "XXGXY" },
     })
     assertFn(kb["B"] == "G" and kb["O"] == "Y" and kb["C"] == "X", "Wordle keyboard keeps strongest clue per letter")
+
+    -- Poker protocol & 7-card evaluator tests
+    assertFn(Protocol.TYPES["poker_create"] == true and Protocol.TYPES["poker_state"] == true and Protocol.SPECTATOR_ALLOWED["poker_action"] == true, "Multiplayer Poker protocol enabled")
+    local okPk, Poker = pcall(require, "cave.server.poker")
+    if okPk and Poker then
+        local scFlush, nmFlush = Poker.evalHand({ "AS", "KS", "QS", "JS", "TS", "2D", "3C" })
+        local scPair, nmPair = Poker.evalHand({ "AH", "AD", "9C", "7S", "4D", "2C", "5H" })
+        assertFn(nmFlush == "Str Flush" and nmPair == "Pair" and scFlush > scPair, "Poker 7-card evaluator ranks Straight Flush above Pair")
+    end
+
+    -- CaveCasino multi-monitor tables & Roulette payout tests (v1.4.0)
+    assertFn(Protocol.TYPES["casino_table_register"] == true and Protocol.TYPES["casino_link_table"] == true and Protocol.SPECTATOR_ALLOWED["casino_table_list_request"] == true, "CaveCasino monitor table pairing protocol enabled")
+    local okCT, CasinoTables = pcall(require, "cave.server.casino_tables")
+    if okCT and CasinoTables then
+        local ts = CasinoTables.new()
+        CasinoTables.registerKiosk(ts, 42, {
+            name = "MainFloor",
+            stations = {
+                { side = "left", code = "1234", game = "table_uno", label = "Monitor L", size = "50x19" },
+                { side = "right", code = "5678", game = "roulette", label = "Monitor R", size = "50x19" },
+            },
+        }, 1000)
+        local tList = CasinoTables.listTables(ts, 1100)
+        assertFn(#tList == 2, "Hub tracks multiple directional monitor stations per computer")
+        local grant = CasinoTables.linkPhone(ts, "Alice", 42, "right", "5678", 1200)
+        assertFn(grant ~= nil and type(grant.grantToken) == "string", "Phone links to monitor station by side & code")
+        local rSession = CasinoTables.resolveDelegatedSession(ts, 42, grant.grantToken, "right")
+        assertFn(rSession ~= nil and rSession.username == "Alice" and type(rSession.recentReqMap) == "table", "Monitor resolves delegated session with dedup map")
+        local stake, betErr = CasinoTables.computeRouletteStake({
+            bets = { { kind = "red", bet = 10 }, { kind = "straight", pick = 17, bet = 5 } },
+        }, 1000)
+        assertFn(stake == 15 and betErr == nil, "Roulette validates multi-bet stake total")
+        local num, won, ret, col = CasinoTables.spinRoulette({ bets = { { kind = "straight", pick = 0, bet = 5 } } })
+        assertFn(num >= 0 and num <= 36 and type(won) == "boolean" and type(ret) == "number" and (col == "G" or col == "R" or col == "B"), "Roulette spin returns valid 0-36 outcome")
+    end
 end
 
 return ServerTests

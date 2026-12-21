@@ -47,6 +47,57 @@ local function waitReply(net, msgType, timeoutSec)
     end
 end
 
+local function askCustomBet(currentBet, bal, unit, minBet, maxBet, theme)
+    local w, h = term.getSize()
+    local status = ""
+    local cap = math.max(minBet, math.min(maxBet, bal > 0 and bal or maxBet))
+    while true do
+        term.setBackgroundColor(theme.interface.background); term.clear()
+        writePad(1, " Custom Bet", colors.black, colors.yellow)
+        writePad(3, " Bal: " .. bal .. " " .. unit, colors.lime, theme.interface.background)
+        writePad(4, " Range: " .. minBet .. ".." .. cap .. " " .. unit, theme.interface.muted, theme.interface.background)
+        writePad(6, string.rep(" ", w), theme.interface.text, theme.interface.panel)
+        writePad(8, " Type amount or 'max'", theme.interface.muted, theme.interface.background)
+        if status ~= "" then
+            writePad(10, " " .. status, colors.red, theme.interface.background)
+        end
+        writePad(h, " Enter=Set  Empty=Cancel", theme.interface.muted, theme.interface.panel)
+        Notify.setInputBusy(true)
+        term.setCursorPos(2, 6)
+        term.setTextColor(theme.interface.text)
+        term.setBackgroundColor(theme.interface.panel)
+        term.setCursorBlink(true)
+        local raw = read(nil, nil, nil, tostring(currentBet))
+        term.setCursorBlink(false)
+        Notify.setInputBusy(false)
+        if not raw then return nil end
+        local clean = raw:gsub("^%s+", ""):gsub("%s+$", ""):lower()
+        if clean == "" then return nil end
+        if clean == "max" or clean == "all" or clean == "allin" then
+            if bal < minBet then
+                status = "Not enough " .. unit
+            else
+                return math.min(maxBet, math.floor(bal))
+            end
+        else
+            local n = tonumber(clean)
+            if not n or math.floor(n) ~= n then
+                status = "Enter a whole number"
+            elseif n < minBet then
+                status = "Min bet is " .. minBet .. " " .. unit
+            elseif n > maxBet then
+                status = "Max bet is " .. maxBet .. " " .. unit
+            elseif bal > 0 and n > bal then
+                status = "Only have " .. bal .. " " .. unit
+            elseif bal <= 0 then
+                status = "Not enough " .. unit
+            else
+                return n
+            end
+        end
+    end
+end
+
 local function playCoinFlip(ctx, theme)
     local pick = "heads"
     local resultMsg = "Pick Heads or Tails"
@@ -57,7 +108,7 @@ local function playCoinFlip(ctx, theme)
         local unit = ctx.unit()
         term.setBackgroundColor(theme.interface.background); term.clear()
         writePad(1, " Coin Flip  " .. bal .. unit, colors.black, colors.yellow)
-        writePad(3, " Bet: " .. ctx.bet .. " " .. unit .. " (2x win)", theme.interface.accent, theme.interface.background)
+        writePad(3, " Bet: " .. ctx.bet .. unit .. " (2x) [C]Edit", theme.interface.accent, theme.interface.background)
 
         writePad(6, "        +-------+", colors.yellow, theme.interface.background)
         writePad(7, "        |   " .. (landed == "heads" and "H" or (landed == "tails" and "T" or "?")) .. "   |", colors.yellow, theme.interface.background)
@@ -67,7 +118,7 @@ local function playCoinFlip(ctx, theme)
         writePad(12, "  [2] Tails " .. (pick == "tails" and "<--" or ""), pick == "tails" and colors.lime or theme.interface.text, theme.interface.background)
         writePad(14, "  [Enter] FLIP!", colors.black, colors.lime)
         writePad(16, "  " .. resultMsg, colors.yellow, theme.interface.background)
-        writePad(h, " [B]Bet [1/2]Pick [Q]Back", theme.interface.text, theme.interface.panel)
+        writePad(h, " [B]Bet [C]Cust [Q]Back", theme.interface.text, theme.interface.panel)
 
         local ev, a, b, c = os.pullEvent()
         local doFlip = false
@@ -76,17 +127,20 @@ local function playCoinFlip(ctx, theme)
             if ch == "1" then pick = "heads"
             elseif ch == "2" then pick = "tails"
             elseif ch == "b" then ctx.cycleBet()
+            elseif ch == "c" then ctx.customBet()
             elseif ch == "q" then return end
         elseif ev == "key" then
             if a == keys.enter or a == keys.space then doFlip = true
             elseif a == keys.escape then return end
         elseif ev == "mouse_click" then
-            if c == 11 then pick = "heads"
+            if c == 3 then ctx.customBet()
+            elseif c == 11 then pick = "heads"
             elseif c == 12 then pick = "tails"
             elseif c == 14 then doFlip = true
             elseif c == h then
                 if b <= 7 then ctx.cycleBet()
-                elseif b >= 18 then return end
+                elseif b <= 15 then ctx.customBet()
+                elseif b >= 17 then return end
             end
         end
         if doFlip then
@@ -110,28 +164,28 @@ end
 
 local function playDice(ctx, theme)
     local mode = "high"
-    local pickNum = 6
+    local pickNum = 8
     local roll = "?"
-    local resultMsg = "LOW 1-3 | HI 4-6 | EXACT"
+    local resultMsg = "LOW 1-4 | HI 5-8 | EXACT"
     while true do
         local _, h = term.getSize()
         local bal = ctx.getBalance()
         local unit = ctx.unit()
         term.setBackgroundColor(theme.interface.background); term.clear()
         writePad(1, " Dice Roll  " .. bal .. unit, colors.black, colors.cyan)
-        writePad(3, " Bet: " .. ctx.bet .. " " .. unit, theme.interface.accent, theme.interface.background)
+        writePad(3, " Bet: " .. ctx.bet .. " " .. unit .. " [C]Edit", theme.interface.accent, theme.interface.background)
 
         writePad(5, "         +-----+", colors.white, theme.interface.background)
         writePad(6, "         |  " .. tostring(roll) .. "  |", colors.white, theme.interface.background)
         writePad(7, "         +-----+", colors.white, theme.interface.background)
 
-        writePad(9,  " [1] LOW 1-3 (2x)" .. (mode == "low" and " *" or ""), mode == "low" and colors.lime or theme.interface.text, theme.interface.background)
-        writePad(10, " [2] HIGH 4-6 (2x)" .. (mode == "high" and " *" or ""), mode == "high" and colors.lime or theme.interface.text, theme.interface.background)
+        writePad(9,  " [1] LOW 1-4 (2x)" .. (mode == "low" and " *" or ""), mode == "low" and colors.lime or theme.interface.text, theme.interface.background)
+        writePad(10, " [2] HIGH 5-8 (2x)" .. (mode == "high" and " *" or ""), mode == "high" and colors.lime or theme.interface.text, theme.interface.background)
         writePad(11, " [3] EXACT #" .. pickNum .. " (5x)" .. (mode == "exact" and " *" or ""), mode == "exact" and colors.lime or theme.interface.text, theme.interface.background)
         writePad(12, "     [N] Change number", theme.interface.muted, theme.interface.background)
         writePad(14, "  [Enter] ROLL!", colors.black, colors.lime)
         writePad(16, "  " .. resultMsg, colors.yellow, theme.interface.background)
-        writePad(h, " [B]Bet [1-3]Mode [Q]Back", theme.interface.text, theme.interface.panel)
+        writePad(h, " [B]Bet [C]Cust [Q]Back", theme.interface.text, theme.interface.panel)
 
         local ev, a, b, c = os.pullEvent()
         local doRoll = false
@@ -140,21 +194,24 @@ local function playDice(ctx, theme)
             if ch == "1" then mode = "low"
             elseif ch == "2" then mode = "high"
             elseif ch == "3" then mode = "exact"
-            elseif ch == "n" then pickNum = (pickNum % 6) + 1; mode = "exact"
+            elseif ch == "n" then pickNum = (pickNum % 8) + 1; mode = "exact"
             elseif ch == "b" then ctx.cycleBet()
+            elseif ch == "c" then ctx.customBet()
             elseif ch == "q" then return end
         elseif ev == "key" then
             if a == keys.enter or a == keys.space then doRoll = true
             elseif a == keys.escape then return end
         elseif ev == "mouse_click" then
-            if c == 9 then mode = "low"
+            if c == 3 then ctx.customBet()
+            elseif c == 9 then mode = "low"
             elseif c == 10 then mode = "high"
             elseif c == 11 then mode = "exact"
-            elseif c == 12 then pickNum = (pickNum % 6) + 1; mode = "exact"
+            elseif c == 12 then pickNum = (pickNum % 8) + 1; mode = "exact"
             elseif c == 14 then doRoll = true
             elseif c == h then
                 if b <= 7 then ctx.cycleBet()
-                elseif b >= 18 then return end
+                elseif b <= 15 then ctx.customBet()
+                elseif b >= 17 then return end
             end
         end
         if doRoll then
@@ -162,7 +219,7 @@ local function playDice(ctx, theme)
                 resultMsg = "Not enough " .. unit
             else
                 for _ = 1, 5 do
-                    writePad(6, "         |  " .. tostring(math.random(1, 6)) .. "  |", colors.yellow, theme.interface.background)
+                    writePad(6, "         |  " .. tostring(math.random(1, 8)) .. "  |", colors.yellow, theme.interface.background)
                     os.sleep(0.06)
                 end
                 local res = ctx.placeBet({ game = "dice", bet = ctx.bet, mode = mode, pick = pickNum })
@@ -178,14 +235,14 @@ end
 local function playSlots(ctx, theme)
     local reels = { "7", "D", "7" }
     local resultMsg = "777=15x DDD=10x 3x=6x 2x"
-    local syms = { "7", "D", "G", "C", "B", "L" }
+    local syms = { "7", "D", "G", "C", "B", "L", "A", "K", "M", "P" }
     while true do
         local _, h = term.getSize()
         local bal = ctx.getBalance()
         local unit = ctx.unit()
         term.setBackgroundColor(theme.interface.background); term.clear()
         writePad(1, " Lucky Slots " .. bal .. unit, colors.black, colors.magenta)
-        writePad(3, " Bet: " .. ctx.bet .. " " .. unit, theme.interface.accent, theme.interface.background)
+        writePad(3, " Bet: " .. ctx.bet .. " " .. unit .. " [C]Edit", theme.interface.accent, theme.interface.background)
 
         writePad(6, "   +---+ +---+ +---+", colors.yellow, theme.interface.background)
         writePad(7, "   | " .. reels[1] .. " | | " .. reels[2] .. " | | " .. reels[3] .. " |", colors.white, theme.interface.background)
@@ -195,22 +252,25 @@ local function playSlots(ctx, theme)
         writePad(11, " Any Pair: 2x", theme.interface.muted, theme.interface.background)
         writePad(13, "   [Enter] SPIN!", colors.black, colors.lime)
         writePad(16, " " .. resultMsg, colors.yellow, theme.interface.background)
-        writePad(h, " [B]Bet  [Ent]Spin [Q]X", theme.interface.text, theme.interface.panel)
+        writePad(h, " [B]Bet [C]Cust [Q]Back", theme.interface.text, theme.interface.panel)
 
         local ev, a, b, c = os.pullEvent()
         local doSpin = false
         if ev == "char" then
             local ch = tostring(a):lower()
             if ch == "b" then ctx.cycleBet()
+            elseif ch == "c" then ctx.customBet()
             elseif ch == "q" then return end
         elseif ev == "key" then
             if a == keys.enter or a == keys.space then doSpin = true
             elseif a == keys.escape then return end
         elseif ev == "mouse_click" then
-            if c == 13 then doSpin = true
+            if c == 3 then ctx.customBet()
+            elseif c == 13 then doSpin = true
             elseif c == h then
-                if b <= 8 then ctx.cycleBet()
-                elseif b >= 18 then return end
+                if b <= 7 then ctx.cycleBet()
+                elseif b <= 15 then ctx.customBet()
+                elseif b >= 17 then return end
             end
         end
         if doSpin then
@@ -253,23 +313,30 @@ function CasinoApp.run(settings, theme)
         end
     end
 
+    local minBet = (config.casino and config.casino.minBet) or 1
+    local maxBet = (config.casino and config.casino.maxBet) or 100000
     local betIdx = 2
     local ctx = {
         bet = BETS[betIdx],
         unit = function() return useCoins and "CC" or "CH" end,
         getBalance = function() return useCoins and coinBal or math.floor(chipData.chips) end,
-        cycleBet = function()
-            betIdx = (betIdx % #BETS) + 1
-            return BETS[betIdx]
-        end,
     }
-    local rawCycle = ctx.cycleBet
     ctx.cycleBet = function()
-        ctx.bet = rawCycle()
+        betIdx = (betIdx % #BETS) + 1
+        ctx.bet = BETS[betIdx]
+    end
+    ctx.customBet = function()
+        local chosen = askCustomBet(ctx.bet, ctx.getBalance(), ctx.unit(), minBet, useCoins and maxBet or 1000000, theme)
+        if chosen then
+            ctx.bet = chosen
+        end
     end
 
     ctx.placeBet = function(req)
-        local bet = math.floor(tonumber(req.bet) or 5)
+        local bet = math.floor(tonumber(req.bet) or 0)
+        if bet < minBet then
+            return { message = "Min bet is " .. minBet .. " " .. ctx.unit() }
+        end
         if useCoins then
             ClientNet.send(net, "casino_bet_request", req)
             local r = waitReply(net, "casino_bet_result", 3.5)
@@ -295,17 +362,22 @@ function CasinoApp.run(settings, theme)
             if landed == req.pick then mult = 2; msg = landed:upper() .. "! +" .. bet .. " CH"
             else msg = landed:upper() .. "! -" .. bet .. " CH" end
         elseif game == "dice" then
-            local roll = math.random(1, 6)
+            local roll = math.random(1, 8)
             detail.roll = roll
-            if req.mode == "low" and roll <= 3 then mult = 2; msg = "Roll " .. roll .. " +" .. bet .. " CH"
-            elseif req.mode == "high" and roll >= 4 then mult = 2; msg = "Roll " .. roll .. " +" .. bet .. " CH"
+            if req.mode == "low" and roll <= 4 then mult = 2; msg = "Roll " .. roll .. " +" .. bet .. " CH"
+            elseif req.mode == "high" and roll >= 5 then mult = 2; msg = "Roll " .. roll .. " +" .. bet .. " CH"
             elseif req.mode == "exact" and req.pick == roll then mult = 5; msg = "EXACT " .. roll .. "! +" .. (bet * 4) .. " CH"
             else msg = "Roll " .. roll .. " -" .. bet .. " CH" end
         elseif game == "slots" then
-            local syms = { "7", "D", "G", "C", "B", "L" }
-            local r1 = syms[math.random(1, #syms)]
-            local r2 = syms[math.random(1, #syms)]
-            local r3 = syms[math.random(1, #syms)]
+            local reel = {
+                "7", "D",
+                "G", "G", "C", "C",
+                "B", "B", "B", "L", "L", "L", "A", "A", "A",
+                "K", "K", "K", "K", "M", "M", "M", "M", "P", "P", "P", "P",
+            }
+            local r1 = reel[math.random(1, #reel)]
+            local r2 = reel[math.random(1, #reel)]
+            local r3 = reel[math.random(1, #reel)]
             detail.reels = { r1, r2, r3 }
             if r1 == "7" and r2 == "7" and r3 == "7" then mult = 15; msg = "JACKPOT! +" .. (bet * 14) .. " CH"
             elseif r1 == "D" and r2 == "D" and r3 == "D" then mult = 10; msg = "DIAMONDS! +" .. (bet * 9) .. " CH"
@@ -333,12 +405,13 @@ function CasinoApp.run(settings, theme)
         writePad(7,  " [2] Dice Hi-Lo  (2x/5x)", theme.interface.text, theme.interface.background)
         writePad(9,  " [3] Lucky Slots (15x!)", theme.interface.text, theme.interface.background)
         writePad(11, " [4] Blackjack   (3:2)", theme.interface.accent, theme.interface.background)
-        writePad(13, " [B] Change Bet (" .. ctx.bet .. ")", theme.interface.muted, theme.interface.background)
+        writePad(12, " [5] Poker      (Multi)", colors.lime, theme.interface.background)
+        writePad(14, " [B] Bet:" .. ctx.bet .. "  [C] Custom", theme.interface.muted, theme.interface.background)
         if not useCoins and chipData.chips < 10 then
-            writePad(15, " [R] Free +100 Chips!", colors.lime, theme.interface.background)
+            writePad(16, " [R] Free +100 Chips!", colors.lime, theme.interface.background)
         end
         if status ~= "" then writePad(h - 1, " " .. status, colors.lime, theme.interface.background) end
-        writePad(h, " [1-4]Play [B]Bet [Q]Exit", theme.interface.text, theme.interface.panel)
+        writePad(h, " [B]Bet [C]Cust [Q]Exit", theme.interface.text, theme.interface.panel)
         Notify.drawBanner(term, theme)
 
         local ev, a, b, c = os.pullEvent()
@@ -352,7 +425,13 @@ function CasinoApp.run(settings, theme)
                 local okB, BjApp = pcall(require, "cave.apps.blackjack")
                 if okB and BjApp then BjApp.run(settings, theme) end
                 return
+            elseif ch == "5" then
+                if useCoins then ClientNet.disconnect(net) end
+                local okP, PokerApp = pcall(require, "cave.apps.poker")
+                if okP and PokerApp then PokerApp.run(settings, theme) end
+                return
             elseif ch == "b" then ctx.cycleBet()
+            elseif ch == "c" then ctx.customBet()
             elseif ch == "r" and not useCoins and chipData.chips < 10 then
                 chipData.chips = chipData.chips + 100
                 saveChips(chipData)
@@ -365,7 +444,8 @@ function CasinoApp.run(settings, theme)
             if useCoins then ClientNet.disconnect(net) end
             return
         elseif ev == "mouse_click" then
-            if c == 5 then playCoinFlip(ctx, theme)
+            if c == 3 then ctx.customBet()
+            elseif c == 5 then playCoinFlip(ctx, theme)
             elseif c == 7 then playDice(ctx, theme)
             elseif c == 9 then playSlots(ctx, theme)
             elseif c == 11 then
@@ -373,12 +453,22 @@ function CasinoApp.run(settings, theme)
                 local okB, BjApp = pcall(require, "cave.apps.blackjack")
                 if okB and BjApp then BjApp.run(settings, theme) end
                 return
-            elseif c == 13 then ctx.cycleBet()
-            elseif c == 15 and not useCoins and chipData.chips < 10 then
-                chipData.chips = chipData.chips + 100; saveChips(chipData); status = "Refilled +100 CH!"
-            elseif c == h and b >= 18 then
+            elseif c == 12 then
                 if useCoins then ClientNet.disconnect(net) end
+                local okP, PokerApp = pcall(require, "cave.apps.poker")
+                if okP and PokerApp then PokerApp.run(settings, theme) end
                 return
+            elseif c == 14 then
+                if b <= 13 then ctx.cycleBet() else ctx.customBet() end
+            elseif c == 16 and not useCoins and chipData.chips < 10 then
+                chipData.chips = chipData.chips + 100; saveChips(chipData); status = "Refilled +100 CH!"
+            elseif c == h then
+                if b <= 7 then ctx.cycleBet()
+                elseif b <= 15 then ctx.customBet()
+                elseif b >= 17 then
+                    if useCoins then ClientNet.disconnect(net) end
+                    return
+                end
             end
         end
     end

@@ -173,6 +173,10 @@ function Transport.hostServer(hostname)
     if not ok then
         return false, tostring(err)
     end
+    -- Also host legacy PebbleOS protocol/hostname so un-updated phones stay connected.
+    if config.network.legacyPebbleHubProtocol and config.network.legacyPebbleHostname then
+        pcall(rednet.host, config.network.legacyPebbleHubProtocol, config.network.legacyPebbleHostname)
+    end
     hosted = true
     return true
 end
@@ -180,22 +184,43 @@ end
 function Transport.unhostServer(hostname)
     if hosted and rednet and rednet.unhost then
         pcall(rednet.unhost, Transport.PROTOCOL, hostname or Transport.HOSTNAME)
+        if config.network.legacyPebbleHubProtocol and config.network.legacyPebbleHostname then
+            pcall(rednet.unhost, config.network.legacyPebbleHubProtocol, config.network.legacyPebbleHostname)
+        end
         hosted = false
     end
 end
 
 -- Returns every computer ID currently hosting this server hostname.
 function Transport.lookupAllServers(hostname)
-    if not Transport.hasWireless() then return {} end
-    local ok, ids = pcall(function()
-        return { rednet.lookup(Transport.PROTOCOL, hostname or Transport.HOSTNAME) }
-    end)
-    if not ok or type(ids) ~= "table" then return {} end
+    if not Transport.hasWireless() then
+        local okOpen = Transport.openWireless()
+        if not okOpen then return {} end
+    end
+    local seen = {}
     local out = {}
-    for i = 1, #ids do
-        if type(ids[i]) == "number" then
-            out[#out + 1] = ids[i]
+    local function collect(proto, host)
+        if not proto or not host then return end
+        local ok, ids = pcall(function()
+            return { rednet.lookup(proto, host) }
+        end)
+        if ok and type(ids) == "table" then
+            for i = 1, #ids do
+                local id = ids[i]
+                if type(id) == "number" and not seen[id] then
+                    seen[id] = true
+                    out[#out + 1] = id
+                end
+            end
         end
+    end
+    local targetHost = hostname or Transport.HOSTNAME
+    collect(Transport.PROTOCOL, targetHost)
+    if #out == 0 and config.network.legacyProtocol then
+        collect(config.network.legacyProtocol, targetHost)
+    end
+    if #out == 0 and config.network.legacyPebbleHubProtocol and config.network.legacyPebbleHostname then
+        collect(config.network.legacyPebbleHubProtocol, config.network.legacyPebbleHostname)
     end
     table.sort(out)
     return out
@@ -212,7 +237,8 @@ end
 
 function Transport.send(targetID, message, protocol)
     if not Transport.hasWireless() then
-        return false, "Wireless modem not open"
+        local okOpen = Transport.openWireless()
+        if not okOpen then return false, "Wireless modem not open" end
     end
     if type(targetID) ~= "number" or type(message) ~= "table" then
         return false, "Invalid send arguments"
@@ -224,7 +250,8 @@ end
 
 function Transport.broadcast(message, protocol)
     if not Transport.hasWireless() then
-        return false, "Wireless modem not open"
+        local okOpen = Transport.openWireless()
+        if not okOpen then return false, "Wireless modem not open" end
     end
     local ok, err = pcall(rednet.broadcast, message, protocol or Transport.PROTOCOL)
     if not ok then return false, tostring(err) end

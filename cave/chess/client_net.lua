@@ -32,28 +32,77 @@ function ClientNet.ensureModem()
     return Transport.openWireless()
 end
 
--- Discovers Home Server via rednet.lookup first, falling back to listening for server_announcement.
+local function saveCachedHub(serverID, serverName)
+    if type(serverID) ~= "number" or not config.paths or not config.paths.lastHub then return end
+    pcall(Storage.saveTable, config.paths.lastHub, {
+        serverID = serverID,
+        serverName = serverName or config.network.serverDisplayName,
+        at = Storage.nowEpoch(),
+    })
+end
+
+local function loadCachedHubID()
+    if not config.paths or not config.paths.lastHub then return nil end
+    local ok, data = pcall(Storage.loadTable, config.paths.lastHub, nil)
+    if ok and type(data) == "table" and type(data.serverID) == "number" then
+        return data.serverID
+    end
+    return nil
+end
+
+local function isHubProtocol(proto)
+    return proto == config.network.hubProtocol
+        or proto == config.network.legacyProtocol
+        or proto == config.network.legacyPebbleHubProtocol
+        or proto == config.network.legacyPebbleProtocol
+end
+
+-- Discovers Home Server via rednet.lookup first, then active discover_request pings + cached Hub ID fallback.
 function ClientNet.discover(timeoutSec)
     local ok, err = ClientNet.ensureModem()
     if not ok then return nil, err end
 
     local found = Transport.lookupServer(config.network.serverHostname)
-    if found then return found end
+    if found then
+        saveCachedHub(found)
+        return found
+    end
 
-    local deadline = os.startTimer(timeoutSec or 4)
+    local totalWait = math.max(2.5, timeoutSec or 4)
+    local deadline = os.startTimer(totalWait)
+    local cachedID = loadCachedHubID()
+
+    local function sendDiscoverPing()
+        local ping = Protocol.makeEnvelope("discover_request", { version = config.version })
+        if cachedID then
+            Transport.send(cachedID, ping, config.network.hubProtocol)
+        end
+        Transport.broadcast(ping, config.network.hubProtocol)
+        if config.network.legacyPebbleHubProtocol then
+            Transport.broadcast(ping, config.network.legacyPebbleHubProtocol)
+        end
+    end
+
+    sendDiscoverPing()
+    local retryTimer = os.startTimer(1.2)
+
     while true do
         local ev, a, b, c = os.pullEvent()
         if ev == "rednet_message" then
             local senderID, msg, proto = a, b, c
-            if (proto == config.network.hubProtocol
-                or proto == config.network.legacyProtocol
-                or proto == config.network.legacyPebbleHubProtocol
-                or proto == config.network.legacyPebbleProtocol)
+            if isHubProtocol(proto)
                 and type(msg) == "table" and msg.type == "server_announcement" then
-                return senderID, msg.payload and msg.payload.name
+                local hubName = msg.payload and msg.payload.name
+                saveCachedHub(senderID, hubName)
+                return senderID, hubName
             end
-        elseif ev == "timer" and a == deadline then
-            return nil, "No Cave Server found"
+        elseif ev == "timer" then
+            if a == deadline then
+                return nil, "No Cave Server found"
+            elseif a == retryTimer then
+                sendDiscoverPing()
+                retryTimer = os.startTimer(1.2)
+            end
         end
     end
 end
@@ -77,24 +126,26 @@ function ClientNet.connectAndJoin(net, username, timeoutSec, authToken)
     end
     net.serverID = serverID
 
-    local ok, reqID = ClientNet.send(net, "join_request", {
-        username = username,
-        authToken = authToken,
-    }, {
-        sessionID = net.sessionID,
-    })
+    local function sendJoin()
+        return ClientNet.send(net, "join_request", {
+            username = username,
+            authToken = authToken,
+        }, {
+            sessionID = net.sessionID,
+        })
+    end
+
+    local ok, reqID = sendJoin()
     if not ok then return false, reqID end
 
-    local timer = os.startTimer(5)
+    local timer = os.startTimer(5.5)
+    local retryTimer = os.startTimer(2.2)
     while true do
         local ev, a, b, c = os.pullEvent()
         if ev == "rednet_message" then
             local senderID, msg, proto = a, b, c
             if senderID == serverID
-                and (proto == config.network.hubProtocol
-                    or proto == config.network.legacyProtocol
-                    or proto == config.network.legacyPebbleHubProtocol
-                    or proto == config.network.legacyPebbleProtocol)
+                and isHubProtocol(proto)
                 and type(msg) == "table" and msg.type == "join_result" and msg.requestID == reqID then
                 if msg.success then
                     local p = msg.payload or {}
@@ -105,6 +156,7 @@ function ClientNet.connectAndJoin(net, username, timeoutSec, authToken)
                     net.lobbies = p.lobbies or {}
                     net.profile = p.profile
                     net.connected = true
+                    saveCachedHub(serverID, net.serverName)
                     if p.resumeMatch then
                         net.lastMatch = p.resumeMatch
                         net.lobbyID = p.resumeLobbyID
@@ -122,8 +174,12 @@ function ClientNet.connectAndJoin(net, username, timeoutSec, authToken)
                     return false, p.message or "Join rejected", p.code
                 end
             end
-        elseif ev == "timer" and a == timer then
-            return false, "Server did not respond"
+        elseif ev == "timer" then
+            if a == retryTimer then
+                sendJoin()
+            elseif a == timer then
+                return false, "Server did not respond"
+            end
         end
     end
 end
@@ -192,6 +248,20 @@ function ClientNet.handleIncoming(net, senderID, msg)
         return "error", p
     end
     return nil
+end
+
+function ClientNet.receive(timeoutSec)
+    local timer = os.startTimer(timeoutSec or 0.5)
+    while true do
+        local ev, a, b, c = os.pullEvent()
+        if ev == "rednet_message" then
+            if isHubProtocol(c) and type(b) == "table" then
+                return a, b, c
+            end
+        elseif ev == "timer" and a == timer then
+            return nil
+        end
+    end
 end
 
 function ClientNet.disconnect(net)
