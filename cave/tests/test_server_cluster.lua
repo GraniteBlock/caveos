@@ -178,7 +178,7 @@ function ServerTests.run(assertFn)
         assertFn(nmFlush == "Str Flush" and nmPair == "Pair" and scFlush > scPair, "Poker 7-card evaluator ranks Straight Flush above Pair")
     end
 
-    -- CaveCasino multi-monitor tables, Dice & Animated Roulette tests (v1.5.0)
+    -- CaveCasino multi-monitor tables, Dice & Animated Roulette tests (v1.5.1)
     assertFn(Protocol.TYPES["casino_table_register"] == true and Protocol.TYPES["casino_link_table"] == true and Protocol.SPECTATOR_ALLOWED["casino_table_list_request"] == true, "CaveCasino monitor table pairing protocol enabled")
     local okCT, CasinoTables = pcall(require, "cave.server.casino_tables")
     if okCT and CasinoTables then

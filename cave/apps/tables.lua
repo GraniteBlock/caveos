@@ -204,7 +204,7 @@ function TablesApp.run(settings, theme)
                 writePad(13, " [4] BLUE", colors.white, colors.blue)
             else
                 local hand = priv.hand or {}
-                local perPage = 10
+                local perPage = 8
                 if unoScroll > math.max(1, #hand) then unoScroll = 1 end
                 for idx = 0, perPage - 1 do
                     local hi = unoScroll + idx
@@ -214,14 +214,15 @@ function TablesApp.run(settings, theme)
                         local okPlay = (priv.playable and priv.playable[hi])
                         local bg = UNO_BG[card.c] or colors.gray
                         local fg = UNO_FG[card.c] or colors.white
-                        local mark = okPlay and "*" or " "
-                        writePad(rowY, string.format("%s[%s] %-4s", mark, tostring(card.c), tostring(card.v)), fg, bg)
+                        local playBadge = okPlay and " [PLAY]" or ""
+                        local cardStr = string.format(" [%s] %-5s%s ", tostring(card.c), tostring(card.v), playBadge)
+                        writePad(rowY, cardStr, fg, bg)
                     else
                         writePad(rowY, "", theme.interface.text, theme.interface.background)
                     end
                 end
-                writePad(16, " [<]Prev [>]Next (" .. #hand .. " cards)", theme.interface.muted, theme.interface.panel)
-                writePad(17, " [W]DRAW [U]UNO! [K]CATCH", colors.black, colors.yellow)
+                writePad(14, " [<]Prev [>]Next (" .. #hand .. " cards)", theme.interface.muted, theme.interface.panel)
+                writePad(15, " [W]DRAW  [U]UNO!  [K]CATCH", colors.black, colors.yellow)
             end
             writePad(h, " [D]Disconnect [Q]Back", theme.interface.text, theme.interface.panel)
         elseif g == "table_poker" then
