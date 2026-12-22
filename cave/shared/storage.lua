@@ -129,6 +129,9 @@ function Storage.writeAtomic(path, content)
         return false, tostring(swapErr)
     end
 
+    if Storage.onAfterWrite then
+        pcall(Storage.onAfterWrite, path, content)
+    end
     return true
 end
 

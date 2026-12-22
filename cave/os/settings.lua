@@ -21,6 +21,9 @@ function Settings.defaults()
         lastServerName = config.network.serverHostname,
         autoUpdate = config.updater.enabledOnBoot,
         gpsShare = true,
+        cachedRole = "player",
+        cachedRoleUser = "",
+        cachedShopkeep = false,
         firstRunDone = false,
     }
 end

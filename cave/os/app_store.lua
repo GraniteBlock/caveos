@@ -42,7 +42,7 @@ AppStore.ALL_APPS = {
     { id = "solitaire", name = "Solitaire", category = "Games", description = "Classic Draw-1 cards" },
     { id = "uno", name = "UNO", category = "Games", description = "2x3 cards vs 1-3 bots" },
     { id = "tables", name = "Tables", category = "Games", description = "Link CaveTable screens" },
-    { id = "shop", name = "Shops", category = "Social", description = "Create & chest stores" },
+    { id = "shop", name = "Shops", category = "Social", description = "Verified stores & drones", shopkeepOnly = true },
     { id = "sketch", name = "Sketchpad", category = "Create", description = "12x8 draw & send doodle" },
     { id = "coins", name = "CaveCoins", category = "Extras", description = "EXP wallet & ledger" },
     { id = "status", name = "Hub Status", category = "Tools", description = "Server status & update" },
@@ -318,9 +318,13 @@ function AppStore.runUI(settings, theme)
         local myLower = tostring(settings.username or ""):lower()
         local roleMatch = (tostring(settings.cachedRoleUser or ""):lower() == myLower)
         local isStaff = roleMatch and (settings.cachedRole == "owner" or settings.cachedRole == "admin")
+        local isSk = roleMatch and (settings.cachedShopkeep == true or settings.cachedRole == "owner")
         local apps = {}
         for i = 1, #AppStore.ALL_APPS do
-            apps[#apps + 1] = AppStore.ALL_APPS[i]
+            local entry = AppStore.ALL_APPS[i]
+            if not (entry.shopkeepOnly and not isSk) then
+                apps[#apps + 1] = entry
+            end
         end
         if isStaff then
             apps[#apps + 1] = { id = "admin", name = "CaveCorp Admin", category = "Staff", description = "Owner/Admin Hub console" }

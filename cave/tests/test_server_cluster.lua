@@ -178,7 +178,7 @@ function ServerTests.run(assertFn)
         assertFn(nmFlush == "Str Flush" and nmPair == "Pair" and scFlush > scPair, "Poker 7-card evaluator ranks Straight Flush above Pair")
     end
 
-    -- CaveTable multi-monitor tables, exclusive 1:1 wallets, Dice & Roulette tests (v1.5.16)
+    -- CaveTable multi-monitor tables, exclusive 1:1 wallets, Dice & Roulette tests (v1.5.17)
     assertFn(Protocol.TYPES["casino_table_register"] == true and Protocol.TYPES["casino_link_table"] == true and Protocol.SPECTATOR_ALLOWED["casino_table_list_request"] == true, "CaveTable monitor table pairing protocol enabled")
     local okCT, CasinoTables = pcall(require, "cave.server.casino_tables")
     if okCT and CasinoTables then
@@ -248,6 +248,82 @@ function ServerTests.run(assertFn)
         FamilyTables.initStationFields(mockSt)
         FamilyTables.syncGoFishSeats(mockSt.gofish, mockSt)
         assertFn(mockSt.gofish.seats[1].phoneID == 99 and #mockSt.gofish.seats == 4, "Go Fish seat sync safely handles phone player join without nil id crash")
+    end
+
+    -- Wired Backup Storage Vault protocol & hashing tests (v2.0)
+    assertFn(Protocol.CLUSTER_TYPES["storage_hello"] == true and Protocol.CLUSTER_TYPES["storage_put"] == true and Protocol.CLUSTER_TYPES["storage_snapshot_req"] == true, "Wired Storage Vault cluster protocol types registered")
+    assertFn(Protocol.TYPES["shop_order_status"] == true and Protocol.SPECTATOR_ALLOWED["shop_list_request"] == true, "Verified Shopkeeps & logistics status protocol registered")
+    local okSS, StorageSync = pcall(require, "cave.server.storage_sync")
+    if okSS and StorageSync then
+        local ssState = StorageSync.newState()
+        assertFn(StorageSync.hashStr("abc\r\ndef") == StorageSync.hashStr("abc\ndef"), "StorageSync hash normalizes CRLF consistently")
+        assertFn(StorageSync.countNodes(ssState) == 0, "StorageSync starts with zero connected vault nodes")
+        local okH = StorageSync.handleMessage(ssState, {
+            clusterVersion = 1,
+            type = "storage_hello",
+            storageID = 77,
+            fileCount = 4,
+            totalBytes = 512,
+        })
+        assertFn(okH == true and StorageSync.countNodes(ssState) == 1, "StorageSync registers wired Storage Vault node on hello")
+        assertFn(StorageSync.mirrorFile(ssState, "/cave_data/server/accounts.tbl.tmp", "x") == 0, "StorageSync skips temporary .tmp files during live mirror")
+        StorageSync.sweep(ssState, Storage.nowEpoch() + 60000)
+        assertFn(StorageSync.countNodes(ssState) == 0, "StorageSync sweeps timed-out Storage Vault nodes cleanly")
+    end
+
+    -- Verified Shopkeeps gate & Create/Train/Drone fulfillment tests (v2.0)
+    local okSh, Shops = pcall(require, "cave.server.shops")
+    if okSh and Shops then
+        local shState = Shops.newState()
+        local lastReply = nil
+        local lastNet = nil
+        local coinsMock = { balances = { alice = 100, granite = 50, bob = 100 } }
+        local shOps = {
+            isShopkeep = function(name)
+                local l = tostring(name or ""):lower()
+                return l == "granite" or l == "alice"
+            end,
+            canAccessCoins = function() return true end,
+            ensureCoinWallet = function(name)
+                local l = tostring(name or ""):lower()
+                coinsMock.balances[l] = coinsMock.balances[l] or 0
+                return coinsMock.balances[l]
+            end,
+            coinsState = coinsMock,
+            pushCoinTx = function() end,
+            saveCoins = function() end,
+            getGpsCoords = function(name)
+                if tostring(name or ""):lower() == "alice" then return { x = 12, y = 64, z = -30 } end
+                return nil
+            end,
+            sendNet = function(_, env) lastNet = env end,
+            sendReply = function(_, _, _, env) lastReply = env end,
+        }
+        -- Unverified shop owner rejected
+        Shops.register(shState, 88, { name = "BobMart", owner = "Bob", items = { { id = "minecraft:iron_ingot", name = "Iron", price = 5, qty = 4, stock = 20 } } }, 1000, shOps)
+        assertFn(lastNet ~= nil and lastNet.payload and lastNet.payload.authorized == false, "Unverified owner rejected from registering shop")
+        -- Verified shopkeep accepted with Create Train station + Drone delivery
+        Shops.register(shState, 89, {
+            name = "GraniteDepot",
+            owner = "Granite",
+            deliveryMode = "chest",
+            deliveryModes = { "chest", "stock_keeper", "train", "drone" },
+            stations = { "Central Station", "North Post" },
+            droneEnabled = true,
+            items = { { id = "create:brass_ingot", name = "Brass", price = 10, qty = 8, stock = 40 } },
+        }, 1050, shOps)
+        assertFn(lastNet ~= nil and lastNet.payload and lastNet.payload.authorized == true and shState.byId[89] ~= nil, "Verified shopkeep registers multi-mode shop cleanly")
+        -- Unverified player denied listing
+        lastReply = nil
+        Shops.listPublic(shState, 200, { username = "Bob" }, { requestID = "l1" }, 1100, shOps)
+        assertFn(lastReply ~= nil and lastReply.payload and lastReply.payload.denied == true and #(lastReply.payload.shops or {}) == 0, "Unverified player denied access to Shops list")
+        -- Verified shopkeep receives shops + live GPS coords + places Drone delivery order
+        lastReply = nil
+        Shops.listPublic(shState, 201, { username = "Alice" }, { requestID = "l2" }, 1110, shOps)
+        assertFn(lastReply ~= nil and lastReply.payload and lastReply.payload.isShopkeep == true and #(lastReply.payload.shops or {}) == 1 and lastReply.payload.gps and lastReply.payload.gps.x == 12, "Verified shopkeep lists shops with live GPS coords")
+        lastNet = nil
+        Shops.buy(shState, 201, { username = "Alice" }, { requestID = "b1", payload = { shopID = 89, itemId = "create:brass_ingot", bundles = 2, delivery = "drone" } }, 1120, shOps)
+        assertFn(lastNet ~= nil and lastNet.type == "shop_dispense" and lastNet.payload.delivery == "drone" and lastNet.payload.coords and lastNet.payload.coords.x == 12 and coinsMock.balances["alice"] == 80, "Drone shop order deducts C$ and dispatches GPS coordinates")
     end
 end
 

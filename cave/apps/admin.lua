@@ -136,6 +136,12 @@ local function playerActionMenu(net, p, isOwner, expEnabled, theme, hbRef)
             id = (p.role == "admin") and "remove_admin" or "set_admin",
             label = (p.role == "admin") and "Remove Admin" or "Make Admin",
         }
+        if p.role ~= "owner" then
+            acts[#acts + 1] = {
+                id = p.isShopkeep and "remove_shopkeep" or "set_shopkeep",
+                label = p.isShopkeep and "Revoke Shopkeep" or "Verify Shopkeep",
+            }
+        end
         acts[#acts + 1] = { id = "reset_password", label = "Reset Password" }
         acts[#acts + 1] = { id = "coins_mint", label = "Mint Coins (+C$)" }
         acts[#acts + 1] = { id = "coins_set", label = "Set Coins (=C$)" }
@@ -150,7 +156,7 @@ local function playerActionMenu(net, p, isOwner, expEnabled, theme, hbRef)
         local _, h = term.getSize()
         term.setBackgroundColor(theme.interface.background)
         term.clear()
-        local rTag = p.role == "owner" and "OWN" or (p.role == "admin" and "ADM" or "PLY")
+        local rTag = p.role == "owner" and "OWN" or (p.role == "admin" and "ADM" or (p.isShopkeep and "SHP" or "PLY"))
         writePad(1, " " .. tostring(p.username):sub(1, 14) .. " [" .. rTag .. "]", colors.black, colors.yellow)
         writePad(2, string.format(" %s | C$%d", p.online and "ONLINE" or "OFFLINE", math.floor(p.coins or 0)), theme.interface.muted, theme.interface.background)
         if p.banned then writePad(3, " Status: BANNED", colors.red, theme.interface.background)
@@ -384,6 +390,100 @@ function AdminApp.run(settings, theme)
         end
     end
 
+    local function manageShopkeeps()
+        local bannerS = ""
+        local sel = 1
+        while true do
+            local skList = type(st.shopkeeps) == "table" and st.shopkeeps or {}
+            table.sort(skList, function(x, y) return tostring(x):lower() < tostring(y):lower() end)
+            local _, h = term.getSize()
+            term.setBackgroundColor(theme.interface.background)
+            term.clear()
+            writePad(1, " Verified Shopkeeps", colors.black, colors.yellow)
+            writePad(2, " Owner always verified.", colors.yellow, theme.interface.background)
+            writePad(4, " [+] Add Shopkeep (+ key)", colors.lime, theme.interface.background)
+            if #skList == 0 then
+                writePad(6, " No extra shopkeeps yet.", theme.interface.muted, theme.interface.background)
+                writePad(7, " Only Owner sees Shops.", theme.interface.muted, theme.interface.background)
+            else
+                if sel < 1 then sel = 1 end
+                if sel > #skList then sel = #skList end
+                for i = 1, math.min(#skList, h - 8) do
+                    local nm = tostring(skList[i])
+                    local isSel = (i == sel)
+                    writePad(5 + i, (isSel and "> " or "  ") .. nm:sub(1, 16) .. " [X]",
+                        isSel and colors.black or theme.interface.text,
+                        isSel and theme.interface.accent or theme.interface.background)
+                end
+            end
+            if bannerS ~= "" then
+                writePad(h - 1, " " .. bannerS, colors.lime, theme.interface.background)
+            end
+            writePad(h, " [+]Add [X]Remove [Q]Back", theme.interface.text, theme.interface.panel)
+
+            local ev, a, b, c = os.pullEvent()
+            if ev == "timer" and a == hbRef.id then
+                ClientNet.send(net, "heartbeat", {})
+                hbRef.id = os.startTimer(config.network.heartbeatInterval)
+            elseif ev == "char" then
+                local ch = tostring(a):lower()
+                if ch == "q" then return
+                elseif ch == "+" or ch == "=" or ch == "a" then
+                    local nm = askInput("Verify Shopkeep", "Player username:", theme, "Unlocks Shops app for player", false)
+                    if nm then
+                        doAction("set_shopkeep", { username = nm })
+                        bannerS = banner
+                    end
+                elseif ch == "w" and #skList > 0 then
+                    sel = sel > 1 and sel - 1 or #skList
+                elseif ch == "s" and #skList > 0 then
+                    sel = sel < #skList and sel + 1 or 1
+                elseif ch == "x" and skList[sel] then
+                    doAction("remove_shopkeep", { username = skList[sel] })
+                    bannerS = banner
+                end
+            elseif ev == "key" then
+                if a == keys.escape then return
+                elseif a == keys.up and #skList > 0 then
+                    sel = sel > 1 and sel - 1 or #skList
+                elseif a == keys.down and #skList > 0 then
+                    sel = sel < #skList and sel + 1 or 1
+                elseif a == keys.enter and skList[sel] then
+                    doAction("remove_shopkeep", { username = skList[sel] })
+                    bannerS = banner
+                end
+            elseif ev == "mouse_click" then
+                if c == 4 then
+                    local nm = askInput("Verify Shopkeep", "Player username:", theme, "Unlocks Shops app for player", false)
+                    if nm then
+                        doAction("set_shopkeep", { username = nm })
+                        bannerS = banner
+                    end
+                elseif c >= 6 and c < 6 + #skList then
+                    local idx = c - 5
+                    if skList[idx] then
+                        sel = idx
+                        doAction("remove_shopkeep", { username = skList[idx] })
+                        bannerS = banner
+                    end
+                elseif c == h then
+                    if b <= 8 then
+                        local nm = askInput("Verify Shopkeep", "Player username:", theme, "Unlocks Shops app for player", false)
+                        if nm then
+                            doAction("set_shopkeep", { username = nm })
+                            bannerS = banner
+                        end
+                    elseif b <= 18 and skList[sel] then
+                        doAction("remove_shopkeep", { username = skList[sel] })
+                        bannerS = banner
+                    else
+                        return
+                    end
+                end
+            end
+        end
+    end
+
     while true do
         local w, h = term.getSize()
         term.setBackgroundColor(theme.interface.background)
@@ -425,6 +525,7 @@ function AdminApp.run(settings, theme)
             }
             if isOwner then
                 actions[#actions + 1] = "[A] Admins (" .. tostring(type(st.admins) == "table" and #st.admins or 0) .. ")"
+                actions[#actions + 1] = "[K] Shopkeeps (" .. tostring(type(st.shopkeeps) == "table" and #st.shopkeeps or 0) .. ")"
                 actions[#actions + 1] = "[M] Toggle Maintenance"
                 actions[#actions + 1] = "[O] Change Owner Name"
             end
@@ -445,9 +546,9 @@ function AdminApp.run(settings, theme)
                 if not p then break end
                 local sel = (idx == cursor)
                 local tag = p.banned and "B" or (p.muted and "M" or (p.online and "*" or "."))
-                local rt = p.role == "owner" and "O" or (p.role == "admin" and "A" or " ")
+                local rt = p.role == "owner" and "O" or (p.role == "admin" and "A" or (p.isShopkeep and "S" or " "))
                 local line = string.format("%s%s%s %-12s C$%d", sel and ">" or " ", rt, tag, tostring(p.username):sub(1, 12), math.floor(p.coins or 0))
-                local rowFg = sel and colors.black or (p.banned and colors.red or (p.role == "owner" and colors.yellow or (p.role == "admin" and colors.cyan or theme.interface.text)))
+                local rowFg = sel and colors.black or (p.banned and colors.red or (p.role == "owner" and colors.yellow or (p.role == "admin" and colors.cyan or (p.isShopkeep and colors.orange or theme.interface.text))))
                 writePad(2 + i, line, rowFg, sel and theme.interface.accent or theme.interface.background)
             end
             if #players == 0 then writePad(4, " Loading players...", theme.interface.muted, theme.interface.background) end
@@ -520,6 +621,8 @@ function AdminApp.run(settings, theme)
                     doAction("add_lobby", {})
                 elseif ch == "a" and isOwner then
                     manageAdmins()
+                elseif ch == "k" and isOwner then
+                    manageShopkeeps()
                 elseif ch == "m" and isOwner then
                     doAction("set_maintenance", { enabled = not st.maintenance })
                 elseif ch == "o" and isOwner then

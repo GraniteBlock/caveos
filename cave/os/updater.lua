@@ -78,7 +78,7 @@ function Updater.parseManifest(raw, role)
     end
 
     local remoteVer = tostring(manifest.version or config.version)
-    local isServer = (role == "hub" or role == "worker")
+    local isServer = (role == "hub" or role == "worker" or role == "gps" or role == "shop" or role == "storage")
     local targetBucket = isServer and "server" or "pocket"
     local baseUrl = (type(manifest.baseUrl) == "string" and manifest.baseUrl ~= "")
         and manifest.baseUrl:gsub("/+$", "")
@@ -144,22 +144,22 @@ function Updater.applyUpdate(info, onProgress)
         -- Bust CDN cache on every file fetch, and retry once on transient hash mismatch.
         local sep = item.url:find("?", 1, true) and "&" or "?"
         local body, err, actualHash
-        for attempt = 1, 2 do
-            local suffix = tostring(i) .. (attempt > 1 and ("_r" .. tostring(attempt)) or "")
-            local dlUrl = item.url .. sep .. "t=" .. stamp .. "_" .. suffix
+        for attempt = 1, 3 do
+            local salt = tostring(math.random(1000, 9999))
+            local dlUrl = item.url .. sep .. "cb=" .. stamp .. "_" .. tostring(i) .. "_" .. tostring(attempt) .. "_" .. salt
             body, err = fetchUrl(dlUrl, 10)
             if not body then
                 return false, "Failed " .. item.path .. ": " .. tostring(err)
             end
             actualHash = Updater.hashString(body)
             if actualHash == item.hash then break end
-            if attempt == 1 and os.sleep then os.sleep(0.5) end
+            if attempt < 3 and os.sleep then os.sleep(0.8 * attempt) end
         end
         -- Verify checksum matches manifest before touching disk.
         if actualHash ~= item.hash then
             local shortName = item.path:match("[^/]+$") or item.path
             Storage.log("WARN", string.format("Checksum mismatch on %s: got %s expected %s (%d bytes)", item.path, actualHash, item.hash, #body))
-            return false, "Bad hash: " .. shortName
+            return false, "Bad hash: " .. shortName .. " (CDN lag)"
         end
         downloaded[#downloaded + 1] = { path = "/" .. item.path, content = body }
     end

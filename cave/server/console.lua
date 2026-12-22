@@ -95,7 +95,7 @@ function Console.draw(target, state)
             for i = startIdx, math.min(#list, startIdx + maxRows - 1) do
                 local p = list[i]
                 local isSel = (i == sel)
-                local roleTag = p.role == "owner" and "OWN" or (p.role == "admin" and "ADM" or "PLY")
+                local roleTag = p.role == "owner" and "OWN" or (p.role == "admin" and "ADM" or (p.isShopkeep and "SHP" or "PLY"))
                 local flags = p.banned and "BAN" or (p.muted and "MUT" or (p.online and "ON " or "OFF"))
                 local line = string.format("%s%-12s  [%s]  %s  C$%d",
                     isSel and "> " or "  ",
@@ -105,7 +105,7 @@ function Console.draw(target, state)
                     math.floor(p.coins or 0)
                 )
                 local rowBg = isSel and barBg or bg
-                local rowFg = p.banned and errCol or (p.role == "owner" and goldCol or (p.role == "admin" and accentCol or (p.online and fg or dim)))
+                local rowFg = p.banned and errCol or (p.role == "owner" and goldCol or (p.role == "admin" and accentCol or (p.isShopkeep and okCol or (p.online and fg or dim))))
                 writeLine(target, y, line, rowFg, rowBg)
                 y = y + 1
             end
@@ -228,8 +228,10 @@ function Console.draw(target, state)
     -- Default view: Lobbies & Overview
     if y <= h then
         local modemText = state.wirelessSide and ("Ender: " .. state.wirelessSide) or "Ender: MISSING"
-        local wiredText = state.wiredSide and ("Workers: " .. tostring(#state.workers)) or "Single-PC"
-        writeLine(target, y, " " .. modemText .. "  |  " .. wiredText .. "  |  Owner: " .. tostring(state.ownerUsername or "Granite"), state.wirelessSide and okCol or warnCol, bg)
+        local wiredText = state.wiredSide
+            and ("W:" .. tostring(#state.workers) .. " V:" .. tostring(state.vaultCount or 0))
+            or "Single-PC"
+        writeLine(target, y, " " .. modemText .. "  |  " .. wiredText .. "  |  Own: " .. tostring(state.ownerUsername or "Granite"), state.wirelessSide and okCol or warnCol, bg)
         y = y + 1
     end
     if y <= h then
@@ -275,7 +277,7 @@ function Console.draw(target, state)
         end
     end
 
-    writeLine(target, h, " [L]Lob [S]Bcast [T]Maint [U]Upd [1-5]Tab [Q]Quit", fg, barBg)
+    writeLine(target, h, " [L]Lob [B]Sync [R]Rest [T]Mnt [S]Msg [U]Up [Q]Q", fg, barBg)
 end
 
 return Console

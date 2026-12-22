@@ -51,7 +51,7 @@ local FOLDERS = {
         apps = {
             { id = "messages", label = "Messages", desc = "Groups & DMs", bg = colors.lime, fg = colors.black, mod = "cave.apps.messages" },
             { id = "gps", label = "GPS Radar", desc = "4-tower radar", bg = colors.lightBlue, fg = colors.black, mod = "cave.apps.gps" },
-            { id = "shop", label = "Shops", desc = "Create stores", bg = colors.yellow, fg = colors.black, mod = "cave.apps.shop" },
+            { id = "shop", label = "Shops", desc = "Verified stores", bg = colors.yellow, fg = colors.black, mod = "cave.apps.shop", shopkeepOnly = true },
             { id = "market", label = "Market", desc = "WTB/WTS/Jobs", bg = colors.orange, fg = colors.black, mod = "cave.apps.market" },
             { id = "directory", label = "People", desc = "Online & ranks", bg = colors.purple, fg = colors.white, mod = "cave.apps.directory" },
             { id = "sketch", label = "Sketchpad", desc = "12x8 doodles", bg = colors.magenta, fg = colors.white, mod = "cave.apps.sketch" },
@@ -190,6 +190,7 @@ function CaveDesktop.run()
     local myLower = tostring(settings.username or ""):lower()
     local roleMatchesUser = (tostring(settings.cachedRoleUser or ""):lower() == myLower)
     local currentRole = (roleMatchesUser and (settings.cachedRole == "owner" or settings.cachedRole == "admin")) and settings.cachedRole or "player"
+    local currentShopkeep = (roleMatchesUser and (settings.cachedShopkeep == true or currentRole == "owner")) and true or false
 
     local function activeDisp()
         if useMonitor and monObj then return monObj end
@@ -198,6 +199,8 @@ function CaveDesktop.run()
 
     local function runApp(app)
         if not app then return false end
+        if app.staffOnly and not (currentRole == "owner" or currentRole == "admin") then return false end
+        if app.shopkeepOnly and not currentShopkeep then return false end
         if app.kind == "shell" then return true end
         local d = activeDisp()
         local prev = term.redirect(d)
@@ -334,7 +337,8 @@ function CaveDesktop.run()
         if activeFolder then
             local apps = {}
             for _, a in ipairs(activeFolder.apps or {}) do
-                if not a.staffOnly or currentRole == "owner" or currentRole == "admin" then
+                if (not a.staffOnly or currentRole == "owner" or currentRole == "admin")
+                    and (not a.shopkeepOnly or currentShopkeep) then
                     apps[#apps + 1] = a
                 end
             end
@@ -579,10 +583,13 @@ function CaveDesktop.run()
                         elseif nb.type == "role_update" and type(nb.payload) == "table" then
                             local newRole = tostring(nb.payload.role or "player")
                             if newRole ~= "owner" and newRole ~= "admin" then newRole = "player" end
+                            local newSk = (nb.payload.isShopkeep == true or newRole == "owner")
                             local uLower = tostring(settings.username or ""):lower()
-                            if newRole ~= currentRole or settings.cachedRoleUser ~= uLower then
+                            if newRole ~= currentRole or newSk ~= currentShopkeep or settings.cachedRoleUser ~= uLower then
                                 currentRole = newRole
+                                currentShopkeep = newSk
                                 settings.cachedRole = newRole
+                                settings.cachedShopkeep = newSk
                                 settings.cachedRoleUser = uLower
                                 pcall(Settings.save, settings)
                                 os.queueEvent("cave_role_changed")

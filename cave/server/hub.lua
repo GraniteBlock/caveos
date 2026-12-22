@@ -18,7 +18,10 @@ local Console = require("cave.server.console")
 local Wordle = require("cave.shared.wordle")
 local Poker = require("cave.server.poker")
 local CasinoTables = require("cave.server.casino_tables")
-local Shops = require("cave.server.shops")
+local okShops, Shops = pcall(require, "cave.server.shops")
+if not okShops or type(Shops) ~= "table" then Shops = nil end
+local okStorageSync, StorageSync = pcall(require, "cave.server.storage_sync")
+if not okStorageSync or type(StorageSync) ~= "table" then StorageSync = nil end
 
 local Hub = {}
 
@@ -94,6 +97,18 @@ function Hub.run()
         Transport.hostServer(config.network.serverHostname)
     end
 
+    local storageState = StorageSync and StorageSync.newState() or nil
+    local autoRestoredMsg = nil
+    if StorageSync and wiredOk then
+        local needRes = StorageSync.needsBootRestore()
+        if needRes then
+            local rOk, rCntOrErr, rVault = StorageSync.pullSnapshot(storageState, 2.5)
+            if rOk then
+                autoRestoredMsg = "Auto-restored " .. tostring(rCntOrErr) .. " file(s) from Vault #" .. tostring(rVault or "?")
+            end
+        end
+    end
+
     Registry.loadDefaults()
 
     local migratedCount = Storage.migrateLegacyData()
@@ -116,6 +131,7 @@ function Hub.run()
     local adminState = Storage.loadTable(config.paths.serverAdmin, {
         ownerUsername = defaultOwner,
         admins = {},
+        shopkeeps = {},
         muted = {},
         banned = {},
         maintenance = false,
@@ -126,6 +142,7 @@ function Hub.run()
     })
     if type(adminState.ownerUsername) ~= "string" or adminState.ownerUsername == "" then adminState.ownerUsername = defaultOwner end
     if type(adminState.admins) ~= "table" then adminState.admins = {} end
+    if type(adminState.shopkeeps) ~= "table" then adminState.shopkeeps = {} end
     if type(adminState.muted) ~= "table" then adminState.muted = {} end
     if type(adminState.banned) ~= "table" then adminState.banned = {} end
     adminState.maintenance = (adminState.maintenance == true)
@@ -148,7 +165,7 @@ function Hub.run()
     marketState.nextId = math.floor(tonumber(marketState.nextId) or 1)
     local pokerState = Poker.newState()
     local casinoTablesState = CasinoTables.newState()
-    local shopsState = Shops.newState()
+    local shopsState = Shops and Shops.newState() or { byId = {}, byCode = {}, pending = {}, nextOrder = 1 }
     local bootTime = Storage.nowEpoch()
     local lastChatAt = {}
     local lastGpsSaveAt = {}
@@ -190,7 +207,16 @@ function Hub.run()
     if migratedCount > 0 then
         pushLog("Migrated " .. tostring(migratedCount) .. " legacy /pebble_data file(s)")
     end
+    if StorageSync and storageState then
+        Storage.onAfterWrite = function(path, raw)
+            StorageSync.mirrorFile(storageState, path, raw)
+        end
+    end
     pushLog("Lobbies open: " .. tostring(#lobbies.order))
+    if autoRestoredMsg then
+        pushLog(autoRestoredMsg)
+        statusBanner = autoRestoredMsg
+    end
 
     local monitor = nil
     if peripheral and peripheral.find then
@@ -618,6 +644,13 @@ function Hub.run()
         return "player"
     end
 
+    local function isShopkeep(username)
+        local l = tostring(username or ""):lower()
+        if l == "" then return false end
+        if getRole(username) == "owner" then return true end
+        return adminState.shopkeeps[l] ~= nil
+    end
+
     local function isOwnerSession(session)
         return session ~= nil and getRole(session.username) == "owner"
     end
@@ -767,6 +800,7 @@ function Hub.run()
                 map[l] = {
                     username = uName,
                     role = getRole(uName),
+                    isShopkeep = isShopkeep(uName),
                     online = false,
                     computerID = nil,
                     status = "OFFLINE",
@@ -817,10 +851,15 @@ function Hub.run()
         local adminList = {}
         for _, disp in pairs(adminState.admins) do adminList[#adminList + 1] = disp end
         table.sort(adminList, function(a, b) return tostring(a):lower() < tostring(b):lower() end)
+        local shopkeepList = {}
+        for _, disp in pairs(adminState.shopkeeps) do shopkeepList[#shopkeepList + 1] = disp end
+        table.sort(shopkeepList, function(a, b) return tostring(a):lower() < tostring(b):lower() end)
         return {
             role = session and getRole(session.username) or "owner",
+            isShopkeep = session and isShopkeep(session.username) or true,
             ownerUsername = adminState.ownerUsername,
             admins = adminList,
+            shopkeeps = shopkeepList,
             maintenance = adminState.maintenance,
             maintenanceMsg = adminState.maintenanceMsg,
             expEnabled = adminState.expEnabled,
@@ -899,6 +938,24 @@ function Hub.run()
         return true, "Kicked " .. targetName
     end
 
+    local function pushRoleUpdate(who)
+        if type(who) ~= "string" or who == "" then return end
+        local rPayload = {
+            role = getRole(who),
+            isShopkeep = isShopkeep(who),
+            ownerUsername = adminState.ownerUsername,
+            expEnabled = adminState.expEnabled,
+        }
+        local ts = Sessions.findByUsername(sessions, who)
+        if ts and ts.connected and ts.computerID then
+            sendToSession(ts, Protocol.makeEnvelope("role_update", rPayload, { success = true }))
+        end
+        local tpp = phonePresence[who:lower()]
+        if tpp and tpp.computerID then
+            sendNet(tpp.computerID, Protocol.makeEnvelope("role_update", rPayload, { success = true }))
+        end
+    end
+
     local function performAdminAction(actorName, actorIsOwner, action, p)
         p = type(p) == "table" and p or {}
         local target = type(p.username) == "string" and p.username:gsub("^%s+", ""):gsub("%s+$", "") or ""
@@ -955,14 +1012,7 @@ function Hub.run()
             end
             adminState.admins[tLower] = (accounts[tLower] and accounts[tLower].username) or target
             saveAdmin()
-            local ts = Sessions.findByUsername(sessions, target)
-            if ts and ts.connected and ts.computerID then
-                sendToSession(ts, Protocol.makeEnvelope("role_update", { role = getRole(target), ownerUsername = adminState.ownerUsername }, { success = true }))
-            end
-            local tpp = phonePresence[tLower]
-            if tpp and tpp.computerID then
-                sendNet(tpp.computerID, Protocol.makeEnvelope("role_update", { role = getRole(target), ownerUsername = adminState.ownerUsername }, { success = true }))
-            end
+            pushRoleUpdate(target)
             pushLog("Admin added: " .. target)
             return true, target .. " is now Admin"
         elseif action == "remove_admin" then
@@ -970,16 +1020,29 @@ function Hub.run()
             if target == "" then return false, "Username required" end
             adminState.admins[tLower] = nil
             saveAdmin()
-            local ts = Sessions.findByUsername(sessions, target)
-            if ts and ts.connected and ts.computerID then
-                sendToSession(ts, Protocol.makeEnvelope("role_update", { role = getRole(target), ownerUsername = adminState.ownerUsername }, { success = true }))
-            end
-            local tpp = phonePresence[tLower]
-            if tpp and tpp.computerID then
-                sendNet(tpp.computerID, Protocol.makeEnvelope("role_update", { role = getRole(target), ownerUsername = adminState.ownerUsername }, { success = true }))
-            end
+            pushRoleUpdate(target)
             pushLog("Admin removed: " .. target)
             return true, "Removed Admin: " .. target
+        elseif action == "set_shopkeep" then
+            if not actorIsOwner then return false, "Owner only" end
+            local okU, uErr = Storage.isValidUsername(target)
+            if not okU then return false, tostring(uErr) end
+            adminState.shopkeeps[tLower] = (accounts[tLower] and accounts[tLower].username) or target
+            saveAdmin()
+            pushRoleUpdate(target)
+            pushLog("Shopkeep verified: " .. target)
+            return true, target .. " is now a Shopkeep"
+        elseif action == "remove_shopkeep" then
+            if not actorIsOwner then return false, "Owner only" end
+            if target == "" then return false, "Username required" end
+            if tLower == tostring(adminState.ownerUsername or ""):lower() then
+                return false, "Owner always has Shopkeep access"
+            end
+            adminState.shopkeeps[tLower] = nil
+            saveAdmin()
+            pushRoleUpdate(target)
+            pushLog("Shopkeep removed: " .. target)
+            return true, "Removed Shopkeep: " .. target
         elseif action == "set_owner" then
             if not actorIsOwner then return false, "Owner only" end
             local okU, uErr = Storage.isValidUsername(target)
@@ -987,16 +1050,8 @@ function Hub.run()
             local oldOwner = adminState.ownerUsername
             adminState.ownerUsername = target
             saveAdmin()
-            for _, who in ipairs({ oldOwner, target }) do
-                local ws = Sessions.findByUsername(sessions, who)
-                if ws and ws.connected and ws.computerID then
-                    sendToSession(ws, Protocol.makeEnvelope("role_update", { role = getRole(who), ownerUsername = adminState.ownerUsername }, { success = true }))
-                end
-                local wpp = phonePresence[tostring(who):lower()]
-                if wpp and wpp.computerID then
-                    sendNet(wpp.computerID, Protocol.makeEnvelope("role_update", { role = getRole(who), ownerUsername = adminState.ownerUsername }, { success = true }))
-                end
-            end
+            pushRoleUpdate(oldOwner)
+            pushRoleUpdate(target)
             pushLog("Owner changed to: " .. target)
             return true, "Owner is now " .. target
         elseif action == "reset_password" then
@@ -1014,7 +1069,7 @@ function Hub.run()
             if targetRole == "owner" then return false, "Cannot delete Owner" end
             if targetRole == "admin" and not actorIsOwner then return false, "Only Owner can delete Admin" end
             local hasData = accounts[tLower] or coinsState.balances[tLower] or playerStats[tLower] or locations[tLower]
-                or mailboxes[tLower] or adminState.admins[tLower] or adminState.muted[tLower] or adminState.banned[tLower]
+                or mailboxes[tLower] or adminState.admins[tLower] or adminState.shopkeeps[tLower] or adminState.muted[tLower] or adminState.banned[tLower]
                 or wordleData.players[tLower] or phonePresence[tLower] or Sessions.findByUsername(sessions, target)
             if not hasData then return false, "Account not found" end
             Poker.leaveOrCashout(pokerState, target, "Account deleted", sessions, {
@@ -1029,6 +1084,7 @@ function Hub.run()
             coinsState.balances[tLower] = nil
             coinsState.lastDaily[tLower] = nil
             adminState.admins[tLower] = nil
+            adminState.shopkeeps[tLower] = nil
             adminState.muted[tLower] = nil
             adminState.banned[tLower] = nil
             locations[tLower] = nil
@@ -1124,6 +1180,7 @@ function Hub.run()
             wirelessSide = wirelessOk and wirelessInfo or nil,
             wiredSide = wiredOk and wiredInfo or nil,
             workers = Cluster.listWorkers(cluster),
+            vaultCount = (StorageSync and storageState) and StorageSync.countNodes(storageState) or 0,
             onlineCount = Sessions.countOnline(sessions),
             accountCount = countAccounts(),
             adminCount = countAdmins(),
@@ -1203,6 +1260,14 @@ function Hub.run()
         broadcastMatch = broadcastMatch,
         recordPhonePresence = recordPhonePresence,
         buildGpsList = buildGpsList,
+        getGpsCoords = function(username)
+            local l = tostring(username or ""):lower()
+            local loc = locations[l]
+            if type(loc) == "table" and type(loc.x) == "number" and type(loc.y) == "number" and type(loc.z) == "number" then
+                return { x = math.floor(loc.x + 0.5), y = math.floor(loc.y + 0.5), z = math.floor(loc.z + 0.5) }
+            end
+            return nil
+        end,
         dmThreadId = dmThreadId,
         canAccessThread = canAccessThread,
         getThreadMessages = getThreadMessages,
@@ -1215,6 +1280,7 @@ function Hub.run()
         bjValue = bjValue,
         bjPublicState = bjPublicState,
         getRole = getRole,
+        isShopkeep = isShopkeep,
         isOwnerSession = isOwnerSession,
         isAdminSession = isAdminSession,
         currentDayKey = currentDayKey,
@@ -1411,6 +1477,8 @@ function Hub.run()
                 profile = ServerPersistence.getProfile(playerStats, session.username),
                 resumeMatch = resumeSnap,
                 resumeLobbyID = resumeLobby,
+                role = getRole(session.username),
+                isShopkeep = isShopkeep(session.username),
             }, { requestID = msg.requestID, sessionID = session.sessionID, success = true }))
 
             -- Push updated thread list containing the newly joined player to all other online sessions
@@ -1515,6 +1583,7 @@ function Hub.run()
             ops.recordPhonePresence(targetUsername, senderID, now)
             ops.sendNet(senderID, Protocol.makeEnvelope("role_update", {
                 role = ops.getRole(targetUsername),
+                isShopkeep = isShopkeep(targetUsername),
                 ownerUsername = adminState.ownerUsername,
                 expEnabled = adminState.expEnabled,
             }, { success = true }))
@@ -1527,12 +1596,17 @@ function Hub.run()
         end
 
         if mtype == "shop_register" then
-            Shops.register(shopsState, senderID, payload, Storage.nowEpoch(), ops)
+            if Shops then Shops.register(shopsState, senderID, payload, Storage.nowEpoch(), ops) end
             return
         end
 
         if mtype == "shop_dispense_ack" then
-            Shops.handleDispenseAck(shopsState, senderID, payload, ops)
+            if Shops then Shops.handleDispenseAck(shopsState, senderID, payload, ops) end
+            return
+        end
+
+        if mtype == "shop_order_status" then
+            if Shops and Shops.handleOrderStatus then Shops.handleOrderStatus(shopsState, senderID, payload, ops) end
             return
         end
 
@@ -2933,12 +3007,12 @@ function Hub.run()
         end
 
         if mtype == "shop_list_request" then
-            Shops.listPublic(shopsState, senderID, session, msg, Storage.nowEpoch(), ops)
+            if Shops then Shops.listPublic(shopsState, senderID, session, msg, Storage.nowEpoch(), ops) end
             return
         end
 
         if mtype == "shop_buy" then
-            Shops.buy(shopsState, senderID, session, msg, Storage.nowEpoch(), ops)
+            if Shops then Shops.buy(shopsState, senderID, session, msg, Storage.nowEpoch(), ops) end
             return
         end
 
@@ -3304,12 +3378,15 @@ function Hub.run()
         elseif event == "modem_message" then
             local side, channel, _, message = a, b, c, d
             if side == Transport.getWiredSide() and channel == config.network.clusterChannel then
-                Cluster.handleMessage(cluster, message, function(workerMsg)
-                    if workerMsg.type == "lobby_broadcast" then
-                        local l = Lobby.get(lobbies, workerMsg.lobbyID)
-                        if l then broadcastLobby(l) end
-                    end
-                end)
+                local handledStorage = (StorageSync and storageState) and StorageSync.handleMessage(storageState, message, pushLog) or false
+                if not handledStorage then
+                    Cluster.handleMessage(cluster, message, function(workerMsg)
+                        if workerMsg.type == "lobby_broadcast" then
+                            local l = Lobby.get(lobbies, workerMsg.lobbyID)
+                            if l then broadcastLobby(l) end
+                        end
+                    end)
+                end
                 renderConsole()
             end
 
@@ -3385,6 +3462,9 @@ function Hub.run()
                     pushLog("Failover to Hub: " .. failed[i])
                     local l = Lobby.get(lobbies, failed[i])
                     if l then broadcastLobby(l) end
+                end
+                if StorageSync and storageState then
+                    StorageSync.sweep(storageState, now)
                 end
 
                 renderConsole()
@@ -3483,6 +3563,35 @@ function Hub.run()
             elseif ch == "l" and consoleView == "lobbies" then
                 local _, lMsg = performAdminAction("Hub", true, "add_lobby", {})
                 statusBanner = lMsg
+            elseif ch == "b" and consoleView == "lobbies" then
+                if StorageSync and storageState and wiredOk and StorageSync.countNodes(storageState) > 0 then
+                    flushPersistentData()
+                    local pushed, totalF = StorageSync.pushAll(storageState)
+                    statusBanner = "Synced " .. tostring(pushed) .. " write(s) (" .. tostring(totalF) .. " files)"
+                    pushLog("Manual backup sync -> Vault")
+                else
+                    statusBanner = "No wired Storage Vault connected"
+                end
+            elseif ch == "r" and consoleView == "lobbies" then
+                if StorageSync and storageState and wiredOk then
+                    local conf = promptConsole("Restore Vault? (YES)", false)
+                    if conf:upper() == "YES" then
+                        local rOk, rMsg, rVault = StorageSync.pullSnapshot(storageState, 2.5)
+                        if rOk then
+                            pushLog("Restored " .. tostring(rMsg) .. " files from Vault #" .. tostring(rVault or "?"))
+                            statusBanner = "Restored " .. tostring(rMsg) .. " files! Rebooting..."
+                            renderConsole()
+                            os.sleep(1.0)
+                            if os.reboot then os.reboot() end
+                        else
+                            statusBanner = "Restore failed: " .. tostring(rMsg)
+                        end
+                    else
+                        statusBanner = "Restore cancelled"
+                    end
+                else
+                    statusBanner = "Attach Wired Modem + Storage Vault"
+                end
             elseif ch == "t" and consoleView == "lobbies" then
                 local _, mMsg = performAdminAction("Hub", true, "set_maintenance", { enabled = not adminState.maintenance })
                 statusBanner = mMsg
@@ -3626,6 +3735,7 @@ function Hub.run()
 
     Poker.refundAll(pokerState, ops)
     ServerPersistence.saveHubState(lobbies)
+    Storage.onAfterWrite = nil
     Transport.closeAll()
     term.setBackgroundColor(colors.black)
     term.setTextColor(colors.white)

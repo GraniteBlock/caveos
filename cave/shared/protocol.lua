@@ -161,6 +161,7 @@ Protocol.TYPES = {
     shop_buy_result = true,
     shop_dispense = true,
     shop_dispense_ack = true,
+    shop_order_status = true,
 }
 
 -- Messages allowed from a spectator (strictly read-only for matches)
@@ -233,6 +234,14 @@ Protocol.CLUSTER_TYPES = {
     lobby_result = true,
     lobby_broadcast = true,
     worker_tick = true,
+    storage_hello = true,
+    storage_welcome = true,
+    storage_heartbeat = true,
+    storage_put = true,
+    storage_ack = true,
+    storage_snapshot_req = true,
+    storage_snapshot_file = true,
+    storage_snapshot_done = true,
 }
 
 function Protocol.makeEnvelope(msgType, payload, opts)

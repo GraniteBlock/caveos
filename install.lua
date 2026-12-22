@@ -102,6 +102,8 @@ local SERVER_FILES = {
     "cave/server/poker.lua",
     "cave/server/shops.lua",
     "cave/server/shop.lua",
+    "cave/server/storage_sync.lua",
+    "cave/server/storage_node.lua",
     "startup.lua",
     "cave/tests/test_perft.lua",
     "cave/tests/test_chess.lua",
@@ -150,7 +152,7 @@ local function pickRole()
     term.setTextColor(colors.yellow)
     print("+------------------------------+")
     term.setTextColor(colors.lime)
-    print("|  CaveCorp Installer v1.5.16  |")
+    print("|     CaveOS 2.0 Installer     |")
     term.setTextColor(colors.yellow)
     print("+------------------------------+")
     term.setTextColor(colors.white)
@@ -163,7 +165,8 @@ local function pickRole()
         { n = "4", lbl = "GPS Tower Host (need 4)", rec = false },
         { n = "5", lbl = "CaveTable (Monitors)", rec = false },
         { n = "6", lbl = "CaveDesktop OS (PC/Touch)", rec = false },
-        { n = "7", lbl = "CaveCorp Shop (Create/Chest)", rec = false },
+        { n = "7", lbl = "Shop & Logistics (Create/PNC)", rec = false },
+        { n = "8", lbl = "Hub Backup Storage (Wired)", rec = false },
     }
     for i = 1, #roles do
         local r = roles[i]
@@ -181,7 +184,7 @@ local function pickRole()
     print("  [Q] Cancel")
     print("")
     term.setTextColor(colors.yellow)
-    write("Select [1-7]: ")
+    write("Select [1-8]: ")
     term.setTextColor(colors.white)
     while true do
         local ev, k = os.pullEvent()
@@ -194,6 +197,7 @@ local function pickRole()
             if c == "5" then return "casino" end
             if c == "6" then return "desktop" end
             if c == "7" then return "shop" end
+            if c == "8" then return "storage" end
             if c == "q" then return nil end
         elseif ev == "key" then
             if k == keys.escape then return nil end
@@ -222,7 +226,8 @@ if not role then
     return
 end
 
-local files = (role == "pocket" or role == "casino" or role == "desktop") and POCKET_FILES or SERVER_FILES
+local bucket = (role == "pocket" or role == "casino" or role == "desktop") and "pocket" or "server"
+local files = (bucket == "pocket") and POCKET_FILES or SERVER_FILES
 local localSource = detectLocalDisk()
 local baseUrl = cliBaseUrl or DEFAULT_BASE_URL
 
@@ -238,6 +243,40 @@ if not localSource and (not baseUrl or baseUrl == "") then
         return
     end
     baseUrl = entered:gsub("/+$", "")
+end
+
+if not localSource and textutils and textutils.unserializeJSON then
+    local mfRaw = downloadFile(baseUrl .. "/version.json")
+    if mfRaw then
+        local okJ, mf = pcall(textutils.unserializeJSON, mfRaw)
+        if okJ and type(mf) == "table" and type(mf.files) == "table" then
+            local dyn = {}
+            for relPath, entry in pairs(mf.files) do
+                if relPath ~= "README.md" and relPath ~= "apps.json" and relPath ~= "version.json"
+                    and type(entry) == "table" and type(entry.targets) == "table" then
+                    for ti = 1, #entry.targets do
+                        if entry.targets[ti] == bucket then
+                            dyn[#dyn + 1] = relPath
+                            break
+                        end
+                    end
+                end
+            end
+            if #dyn > 0 then
+                table.sort(dyn)
+                files = dyn
+            end
+        end
+    end
+end
+
+-- Ensure /install.lua itself stays current on disk too
+local hasInst = false
+for i = 1, #files do
+    if files[i] == "install.lua" then hasInst = true; break end
+end
+if not hasInst and not localSource then
+    files[#files + 1] = "install.lua"
 end
 
 print("")
@@ -332,7 +371,7 @@ if role == "gps" then
     local gz = readCoord("Z")
     writeAtomic("/cave_data/gps_host.tbl", textutils.serialize({ x = gx, y = gy, z = gz }))
 end
-writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.5.16" }))
+writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.0" }))
 
 term.setTextColor(colors.lime)
 print("")
@@ -341,7 +380,7 @@ term.setTextColor(colors.white)
 if role == "pocket" then
     print("Tip: Craft an Ender Modem onto this pocket computer.")
 elseif role == "hub" then
-    print("Tip: Attach an Ender Modem (+ optional wired modem).")
+    print("Tip: Attach an Ender Modem (+ Wired Modem for Workers/Storage Vault).")
 elseif role == "worker" then
     print("Tip: Connect a Wired Modem + Network Cable to the Hub.")
 elseif role == "gps" then
@@ -351,7 +390,9 @@ elseif role == "casino" then
 elseif role == "desktop" then
     print("Tip: Use on an Advanced PC (+ optional Monitor & Ender Modem).")
 elseif role == "shop" then
-    print("Tip: Attach Stock chest/Create Vault + Output/Redstone (+ Monitor & Ender Modem).")
+    print("Tip: Pick Main Shop, Stock Keeper, Train Post Office, or PNC Drone Bay.")
+elseif role == "storage" then
+    print("Tip: Wire Modem + Network Cable to Hub for auto-backup/recovery.")
 end
 print("")
 write("Reboot now? [Y/n]: ")

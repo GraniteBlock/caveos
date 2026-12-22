@@ -73,8 +73,9 @@ local TILE_W = 6
 local TILE_H = 3
 local PER_PAGE = 6
 
-local function buildIconList(role)
+local function buildIconList(role, isShopkeep)
     local isStaff = (role == "owner" or role == "admin")
+    local canShop = (isShopkeep == true or role == "owner")
     local items = {
         {
             id = "messages",
@@ -537,25 +538,6 @@ local function buildIconList(role)
             },
         },
         {
-            id = "shop",
-            module = "cave.apps.shop",
-            label = "Shops",
-            hint = "Create & Chest Stores",
-            bg = colors.yellow,
-            fg = colors.black,
-            art = {
-                "..########..",
-                ".##########.",
-                ".#..#..#..#.",
-                ".#........#.",
-                "..########..",
-                "..#..##..#..",
-                "..#..##..#..",
-                "..########..",
-                "............",
-            },
-        },
-        {
             id = "sketch",
             module = "cave.apps.sketch",
             label = "Sketch",
@@ -575,6 +557,27 @@ local function buildIconList(role)
             },
         },
     }
+    if canShop then
+        BUILTIN_EXTRAS[#BUILTIN_EXTRAS + 1] = {
+            id = "shop",
+            module = "cave.apps.shop",
+            label = "Shops",
+            hint = "Verified Storefronts",
+            bg = colors.yellow,
+            fg = colors.black,
+            art = {
+                "..########..",
+                ".##########.",
+                ".#..#..#..#.",
+                ".#........#.",
+                "..########..",
+                "..#..##..#..",
+                "..#..##..#..",
+                "..########..",
+                "............",
+            },
+        }
+    end
     for i = 1, #BUILTIN_EXTRAS do
         items[#items + 1] = BUILTIN_EXTRAS[i]
     end
@@ -904,6 +907,7 @@ function CaveOS.run()
     local myLower = tostring(settings.username or ""):lower()
     local roleMatchesUser = (tostring(settings.cachedRoleUser or ""):lower() == myLower)
     local currentRole = (roleMatchesUser and (settings.cachedRole == "owner" or settings.cachedRole == "admin")) and settings.cachedRole or "player"
+    local currentShopkeep = (roleMatchesUser and (settings.cachedShopkeep == true or currentRole == "owner")) and true or false
     local theme = Themes.load(settings.themeName)
     Themes.apply(term, theme, settings.paletteRemapping)
 
@@ -914,6 +918,10 @@ function CaveOS.run()
     if not settings.authToken or settings.authToken == "" then
         SettingsUI.promptPassword(settings, theme, "Set Password", "Protects " .. settings.username)
     end
+    myLower = tostring(settings.username or ""):lower()
+    roleMatchesUser = (tostring(settings.cachedRoleUser or ""):lower() == myLower)
+    currentRole = (roleMatchesUser and (settings.cachedRole == "owner" or settings.cachedRole == "admin")) and settings.cachedRole or "player"
+    currentShopkeep = (roleMatchesUser and (settings.cachedShopkeep == true or currentRole == "owner")) and true or false
 
     Transport.openWireless()
     -- Boot GPS & message notification presence immediately on phone startup.
@@ -959,7 +967,9 @@ function CaveOS.run()
         elseif app.id == "uno" then
             runModule("CaveCorp UNO", "cave.apps.uno", function(m) m.run(settings, theme) end)
         elseif app.id == "shop" then
-            runModule("CaveCorp Shops", "cave.apps.shop", function(m) m.run(settings, theme) end)
+            if currentShopkeep then
+                runModule("CaveCorp Shops", "cave.apps.shop", function(m) m.run(settings, theme) end)
+            end
         elseif app.id == "poker" then
             runModule("Texas Hold'em", "cave.apps.poker", function(m) m.run(settings, theme) end)
         elseif app.id == "tables" then
@@ -1149,7 +1159,7 @@ function CaveOS.run()
         return nil
     end
 
-    local allIcons = buildIconList(currentRole)
+    local allIcons = buildIconList(currentRole, currentShopkeep)
     local icons = buildHomeEntries(allIcons)
     local page = 1
     local selIdx = 1
@@ -1164,7 +1174,7 @@ function CaveOS.run()
 
     local function osMainLoop()
         while not shouldExit do
-            allIcons = buildIconList(currentRole)
+            allIcons = buildIconList(currentRole, currentShopkeep)
             icons = buildHomeEntries(allIcons)
             local totalPages = math.max(1, math.ceil(#icons / PER_PAGE))
             if page > totalPages then page = totalPages end
@@ -1181,7 +1191,7 @@ function CaveOS.run()
                 elseif ev == "cave_gps_refreshed" then
                     hasGps = (GpsClient.getLastFix() ~= nil)
                 elseif ev == "cave_role_changed" then
-                    allIcons = buildIconList(currentRole)
+                    allIcons = buildIconList(currentRole, currentShopkeep)
                     icons = buildHomeEntries(allIcons)
                     totalPages = math.max(1, math.ceil(#icons / PER_PAGE))
                     if page > totalPages then page = totalPages end
@@ -1393,10 +1403,13 @@ function CaveOS.run()
                         elseif nb.type == "role_update" and type(nb.payload) == "table" then
                             local newRole = tostring(nb.payload.role or "player")
                             if newRole ~= "owner" and newRole ~= "admin" then newRole = "player" end
+                            local newSk = (nb.payload.isShopkeep == true or newRole == "owner")
                             local uLower = tostring(settings.username or ""):lower()
-                            if newRole ~= currentRole or settings.cachedRoleUser ~= uLower then
+                            if newRole ~= currentRole or newSk ~= currentShopkeep or settings.cachedRoleUser ~= uLower then
                                 currentRole = newRole
+                                currentShopkeep = newSk
                                 settings.cachedRole = newRole
+                                settings.cachedShopkeep = newSk
                                 settings.cachedRoleUser = uLower
                                 pcall(Settings.save, settings)
                                 os.queueEvent("cave_role_changed")
