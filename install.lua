@@ -152,7 +152,7 @@ local function pickRole()
     term.setTextColor(colors.yellow)
     print("+------------------------------+")
     term.setTextColor(colors.lime)
-    print("|     CaveOS 2.1 Installer     |")
+    print("|    CaveOS 2.1.1 Installer    |")
     term.setTextColor(colors.yellow)
     print("+------------------------------+")
     term.setTextColor(colors.white)
@@ -371,7 +371,7 @@ if role == "gps" then
     local gz = readCoord("Z")
     writeAtomic("/cave_data/gps_host.tbl", textutils.serialize({ x = gx, y = gy, z = gz }))
 end
-writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1" }))
+writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1.1" }))
 
 term.setTextColor(colors.lime)
 print("")
