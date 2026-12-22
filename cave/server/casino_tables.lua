@@ -1,5 +1,5 @@
 -- cave/server/casino_tables.lua
--- Authoritative European Roulette payouts + Phone-to-Monitor CaveCasino pairing grants.
+-- Authoritative European Roulette payouts + Phone-to-Monitor CaveTable pairing grants.
 
 local Protocol = require("cave.shared.protocol")
 local Storage = require("cave.shared.storage")
@@ -22,7 +22,7 @@ function CasinoTables.computeRouletteStake(payload, minBet, maxBet)
     if type(bets) ~= "table" or #bets == 0 then
         local singleAmt = math.floor(tonumber(payload and payload.bet) or 0)
         if singleAmt < minBet or singleAmt > maxBet then
-            return 0, "Bet " .. minBet .. ".." .. maxBet .. " CC"
+            return 0, "Bet C$" .. minBet .. "..C$" .. maxBet
         end
         return singleAmt, nil
     end
@@ -34,12 +34,12 @@ function CasinoTables.computeRouletteStake(payload, minBet, maxBet)
         local b = bets[i]
         local amt = math.floor(tonumber(b and b.bet) or 0)
         if amt < minBet or amt > maxBet then
-            return 0, "Each bet " .. minBet .. ".." .. maxBet .. " CC"
+            return 0, "Each bet C$" .. minBet .. "..C$" .. maxBet
         end
         total = total + amt
     end
     if total < minBet or total > maxBet then
-        return 0, "Total bet " .. minBet .. ".." .. maxBet .. " CC"
+        return 0, "Total bet C$" .. minBet .. "..C$" .. maxBet
     end
     return total, nil
 end
@@ -104,7 +104,7 @@ function CasinoTables.spinRoulette(payload)
     local delta = totalPayout - totalStake
     local msgText
     if delta > 0 then
-        msgText = tostring(n) .. " " .. color .. "! Won +" .. tostring(delta) .. " CC"
+        msgText = tostring(n) .. " " .. color .. "! Won +C$" .. tostring(delta)
     elseif totalPayout > 0 then
         msgText = tostring(n) .. " " .. color .. " (Returned " .. tostring(totalPayout) .. ")"
     else
@@ -131,7 +131,7 @@ function CasinoTables.playCraps(bet, payload)
         if sum == 7 or sum == 11 then
             if mode == "pass" then
                 mult = 2
-                msgText = "Natural " .. sum .. "! Pass wins +" .. bet .. " CC"
+                msgText = "Natural " .. sum .. "! Pass wins +C$" .. bet
             else
                 msgText = "Natural " .. sum .. " - Don't Pass loses"
             end
@@ -143,7 +143,7 @@ function CasinoTables.playCraps(bet, payload)
                 msgText = "Boxcars 12 Push! Returned"
             else
                 mult = 2
-                msgText = "Craps " .. sum .. "! Don't Pass +" .. bet .. " CC"
+                msgText = "Craps " .. sum .. "! Don't Pass +C$" .. bet
             end
         else
             local point = sum
@@ -155,7 +155,7 @@ function CasinoTables.playCraps(bet, payload)
                 if rs == point then
                     if mode == "pass" then
                         mult = 2
-                        msgText = "Hit Pt " .. point .. " in " .. #rolls .. "r! +" .. bet .. " CC"
+                        msgText = "Hit Pt " .. point .. " in " .. #rolls .. "r! +C$" .. bet
                     else
                         msgText = "Pt " .. point .. " made - Don't Pass loses"
                     end
@@ -163,7 +163,7 @@ function CasinoTables.playCraps(bet, payload)
                 elseif rs == 7 then
                     if mode == "dont_pass" then
                         mult = 2
-                        msgText = "Seven-Out! Don't Pass +" .. bet .. " CC"
+                        msgText = "Seven-Out! Don't Pass +C$" .. bet
                     else
                         msgText = "Seven-Out off Pt " .. point .. " - Lost"
                     end
@@ -174,46 +174,46 @@ function CasinoTables.playCraps(bet, payload)
     elseif mode == "field" then
         if sum == 2 or sum == 12 then
             mult = 3
-            msgText = "FIELD " .. sum .. "! 3x +" .. (bet * 2) .. " CC"
+            msgText = "FIELD " .. sum .. "! 3x +C$" .. (bet * 2)
         elseif sum == 3 or sum == 4 or sum == 9 or sum == 10 or sum == 11 then
             mult = 2
-            msgText = "FIELD " .. sum .. "! +" .. bet .. " CC"
+            msgText = "FIELD " .. sum .. "! +C$" .. bet
         else
             msgText = "Rolled " .. sum .. " - Field loses"
         end
     elseif mode == "seven" then
         if sum == 7 then
             mult = 5
-            msgText = "LUCKY 7! 5x +" .. (bet * 4) .. " CC"
+            msgText = "LUCKY 7! 5x +C$" .. (bet * 4)
         else
             msgText = "Rolled " .. sum .. " - Not 7"
         end
     elseif mode == "any_craps" then
         if sum == 2 or sum == 3 or sum == 12 then
             mult = 8
-            msgText = "CRAPS " .. sum .. "! 8x +" .. (bet * 7) .. " CC"
+            msgText = "CRAPS " .. sum .. "! 8x +C$" .. (bet * 7)
         else
             msgText = "Rolled " .. sum .. " - No Craps"
         end
     elseif mode == "doubles" then
         if d1 == d2 then
             mult = 6
-            msgText = "HARD " .. d1 .. "+" .. d2 .. "! 6x +" .. (bet * 5) .. " CC"
+            msgText = "HARD " .. d1 .. "+" .. d2 .. "! 6x +C$" .. (bet * 5)
         else
             msgText = d1 .. "+" .. d2 .. " - Not doubles"
         end
     elseif mode == "low" then
-        if sum <= 6 then mult = 2; msgText = "UNDER 7 (" .. sum .. ")! +" .. bet .. " CC"
+        if sum <= 6 then mult = 2; msgText = "UNDER 7 (" .. sum .. ")! +C$" .. bet
         else msgText = "Rolled " .. sum .. " - Lost" end
     elseif mode == "high" then
-        if sum >= 8 then mult = 2; msgText = "OVER 7 (" .. sum .. ")! +" .. bet .. " CC"
+        if sum >= 8 then mult = 2; msgText = "OVER 7 (" .. sum .. ")! +C$" .. bet
         else msgText = "Rolled " .. sum .. " - Lost" end
     elseif mode == "exact" then
         local pick = math.floor(tonumber(payload and payload.pick) or 7)
         if sum == pick then
             local exMult = (pick == 2 or pick == 12) and 30 or ((pick == 3 or pick == 11) and 15 or ((pick == 4 or pick == 10) and 10 or ((pick == 5 or pick == 9) and 8 or ((pick == 6 or pick == 8) and 6 or 5))))
             mult = exMult
-            msgText = "EXACT " .. sum .. "! " .. exMult .. "x +" .. (bet * (exMult - 1)) .. " CC"
+            msgText = "EXACT " .. sum .. "! " .. exMult .. "x +C$" .. (bet * (exMult - 1))
         else
             msgText = "Rolled " .. sum .. " - Wanted " .. pick
         end
@@ -235,18 +235,18 @@ function CasinoTables.playChuck(bet, payload)
 
     if mode == "num" then
         local hits = (d1 == pick and 1 or 0) + (d2 == pick and 1 or 0) + (d3 == pick and 1 or 0)
-        if hits == 3 then mult = 6; msgText = "TRIPLE " .. pick .. "s! 6x +" .. (bet * 5) .. " CC"
-        elseif hits == 2 then mult = 3; msgText = "TWO " .. pick .. "s! 3x +" .. (bet * 2) .. " CC"
-        elseif hits == 1 then mult = 2; msgText = "ONE " .. pick .. "! 2x +" .. bet .. " CC"
+        if hits == 3 then mult = 6; msgText = "TRIPLE " .. pick .. "s! 6x +C$" .. (bet * 5)
+        elseif hits == 2 then mult = 3; msgText = "TWO " .. pick .. "s! 3x +C$" .. (bet * 2)
+        elseif hits == 1 then mult = 2; msgText = "ONE " .. pick .. "! 2x +C$" .. bet
         else msgText = d1 .. "-" .. d2 .. "-" .. d3 .. " No " .. pick .. "s" end
     elseif mode == "triple" then
-        if isTriple then mult = 20; msgText = "TRIPLE " .. d1 .. "! 20x +" .. (bet * 19) .. " CC"
+        if isTriple then mult = 20; msgText = "TRIPLE " .. d1 .. "! 20x +C$" .. (bet * 19)
         else msgText = d1 .. "-" .. d2 .. "-" .. d3 .. " No triple" end
     elseif mode == "low" then
-        if (not isTriple) and sum <= 10 then mult = 2; msgText = "LOW " .. sum .. "! +" .. bet .. " CC"
+        if (not isTriple) and sum <= 10 then mult = 2; msgText = "LOW " .. sum .. "! +C$" .. bet
         else msgText = "Sum " .. sum .. (isTriple and " (Triple!)" or "") .. " - Lost" end
     elseif mode == "high" then
-        if (not isTriple) and sum >= 11 then mult = 2; msgText = "HIGH " .. sum .. "! +" .. bet .. " CC"
+        if (not isTriple) and sum >= 11 then mult = 2; msgText = "HIGH " .. sum .. "! +C$" .. bet
         else msgText = "Sum " .. sum .. (isTriple and " (Triple!)" or "") .. " - Lost" end
     end
 
@@ -260,7 +260,12 @@ function CasinoTables.newState()
         kiosks = {},       -- kioskID -> { kioskID, name, stations = { [side] = {...} }, updatedAt }
         grantsByToken = {},-- token -> { token, username, lower, kioskID, side, phoneID, createdAt, lastUsedAt, bjHand, recentReqMap, recentReqOrder }
         phoneGrant = {},   -- lower -> token
+        stationGrant = {}, -- "kioskID:side" -> token (strict 1-to-1 wallet per station)
     }
+end
+
+local function stationKey(kioskID, side)
+    return tostring(kioskID) .. ":" .. tostring(side)
 end
 
 local function genToken()
@@ -273,90 +278,32 @@ local function genToken()
     return "tg_" .. table.concat(out)
 end
 
-local function pruneExpired(st, nowMs)
-    nowMs = nowMs or Storage.nowEpoch()
-    for kid, k in pairs(st.kiosks) do
-        if (nowMs - (k.updatedAt or 0)) > 120000 then
-            st.kiosks[kid] = nil
-        end
-    end
-    for tok, g in pairs(st.grantsByToken) do
-        if (nowMs - (g.lastUsedAt or g.createdAt or 0)) > 900000 then
-            st.grantsByToken[tok] = nil
-            if st.phoneGrant[g.lower] == tok then st.phoneGrant[g.lower] = nil end
+local function ensureMaps(st)
+    if not st.stationGrant then
+        st.stationGrant = {}
+        for tok, g in pairs(st.grantsByToken or {}) do
+            st.stationGrant[stationKey(g.kioskID, g.side)] = tok
         end
     end
 end
 
-function CasinoTables.registerKiosk(st, kioskID, payload, nowMs)
-    if type(kioskID) ~= "number" or type(payload) ~= "table" then return end
-    nowMs = nowMs or Storage.nowEpoch()
-    pruneExpired(st, nowMs)
-    local rawStations = payload.stations
-    if type(rawStations) ~= "table" then return end
-    local stations = {}
-    for i = 1, #rawStations do
-        local s = rawStations[i]
-        if type(s) == "table" and type(s.side) == "string" and s.side ~= "" then
-            stations[s.side] = {
-                side = s.side,
-                code = tostring(s.code or "0000"),
-                game = tostring(s.game or "lobby"),
-                label = tostring(s.label or s.side),
-                size = tostring(s.size or ""),
-                linkedUser = s.linkedUser,
-            }
-        end
-    end
-    st.kiosks[kioskID] = {
-        kioskID = kioskID,
-        name = tostring(payload.name or ("Table #" .. tostring(kioskID))),
-        stations = stations,
-        updatedAt = nowMs,
-    }
-end
-
-function CasinoTables.listTables(st, nowMs)
-    nowMs = nowMs or Storage.nowEpoch()
-    pruneExpired(st, nowMs)
-    local list = {}
-    for kid, k in pairs(st.kiosks) do
-        for side, s in pairs(k.stations or {}) do
-            local linkedUser = nil
-            for _, g in pairs(st.grantsByToken) do
-                if g.kioskID == kid and g.side == side then
-                    linkedUser = g.username
-                    break
-                end
-            end
-            list[#list + 1] = {
-                kioskID = kid,
-                kioskName = k.name,
-                side = side,
-                code = s.code,
-                game = s.game,
-                label = s.label,
-                size = s.size,
-                linkedUser = linkedUser or s.linkedUser,
-            }
-        end
-    end
-    table.sort(list, function(a, b)
-        if a.kioskID ~= b.kioskID then return a.kioskID < b.kioskID end
-        return a.side < b.side
-    end)
-    return list
-end
-
-local function revokeGrant(st, tok, ops, reason)
-    local g = tok and st.grantsByToken[tok] or nil
+local function clearGrantMaps(st, tok, g)
     if not g then return end
     st.grantsByToken[tok] = nil
     if st.phoneGrant[g.lower] == tok then st.phoneGrant[g.lower] = nil end
+    local sk = stationKey(g.kioskID, g.side)
+    if st.stationGrant and st.stationGrant[sk] == tok then st.stationGrant[sk] = nil end
     local k = st.kiosks[g.kioskID]
     if k and k.stations and k.stations[g.side] then
         k.stations[g.side].linkedUser = nil
     end
+end
+
+local function revokeGrant(st, tok, ops, reason)
+    ensureMaps(st)
+    local g = tok and st.grantsByToken[tok] or nil
+    if not g then return end
+    clearGrantMaps(st, tok, g)
     if ops then
         local note = Protocol.makeEnvelope("casino_table_wallet", {
             linked = false,
@@ -369,6 +316,100 @@ local function revokeGrant(st, tok, ops, reason)
         ops.sendNet(g.kioskID, note)
         if g.phoneID then ops.sendNet(g.phoneID, note) end
     end
+end
+
+local function pruneExpired(st, nowMs, ops)
+    ensureMaps(st)
+    nowMs = nowMs or Storage.nowEpoch()
+    for kid, k in pairs(st.kiosks) do
+        if (nowMs - (k.updatedAt or 0)) > 120000 then
+            st.kiosks[kid] = nil
+            local deadToks = {}
+            for tok, g in pairs(st.grantsByToken) do
+                if g.kioskID == kid then deadToks[#deadToks + 1] = tok end
+            end
+            for i = 1, #deadToks do revokeGrant(st, deadToks[i], ops, "Table went offline") end
+        end
+    end
+    local expired = {}
+    for tok, g in pairs(st.grantsByToken) do
+        if (nowMs - (g.lastUsedAt or g.createdAt or 0)) > 900000 then
+            expired[#expired + 1] = tok
+        end
+    end
+    for i = 1, #expired do
+        revokeGrant(st, expired[i], ops, "Session expired")
+    end
+end
+
+function CasinoTables.registerKiosk(st, kioskID, payload, nowMs, ops)
+    if type(kioskID) ~= "number" or type(payload) ~= "table" then return end
+    ensureMaps(st)
+    nowMs = nowMs or Storage.nowEpoch()
+    pruneExpired(st, nowMs, ops)
+    local rawStations = payload.stations
+    if type(rawStations) ~= "table" then return end
+    local stations = {}
+    for i = 1, #rawStations do
+        local s = rawStations[i]
+        if type(s) == "table" and type(s.side) == "string" and s.side ~= "" then
+            local sk = stationKey(kioskID, s.side)
+            local activeTok = st.stationGrant[sk]
+            local activeG = activeTok and st.grantsByToken[activeTok] or nil
+            stations[s.side] = {
+                side = s.side,
+                code = tostring(s.code or "0000"),
+                game = tostring(s.game or "lobby"),
+                label = tostring(s.label or s.side),
+                size = tostring(s.size or ""),
+                linkedUser = activeG and activeG.username or nil,
+            }
+        end
+    end
+    local detachedToks = {}
+    for tok, g in pairs(st.grantsByToken) do
+        if g.kioskID == kioskID and not stations[g.side] then
+            detachedToks[#detachedToks + 1] = tok
+        end
+    end
+    for i = 1, #detachedToks do
+        revokeGrant(st, detachedToks[i], ops, "Monitor detached")
+    end
+    st.kiosks[kioskID] = {
+        kioskID = kioskID,
+        name = tostring(payload.name or ("CaveTable #" .. tostring(kioskID))),
+        stations = stations,
+        updatedAt = nowMs,
+    }
+end
+
+function CasinoTables.listTables(st, nowMs)
+    ensureMaps(st)
+    nowMs = nowMs or Storage.nowEpoch()
+    pruneExpired(st, nowMs)
+    local list = {}
+    for kid, k in pairs(st.kiosks) do
+        for side, s in pairs(k.stations or {}) do
+            local sk = stationKey(kid, side)
+            local tok = st.stationGrant[sk]
+            local g = tok and st.grantsByToken[tok] or nil
+            list[#list + 1] = {
+                kioskID = kid,
+                kioskName = k.name,
+                side = side,
+                code = s.code,
+                game = s.game,
+                label = s.label,
+                size = s.size,
+                linkedUser = g and g.username or nil,
+            }
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.kioskID ~= b.kioskID then return a.kioskID < b.kioskID end
+        return a.side < b.side
+    end)
+    return list
 end
 
 function CasinoTables.handleTableList(st, senderID, session, msg, ops)
@@ -393,8 +434,9 @@ function CasinoTables.handleTableList(st, senderID, session, msg, ops)
 end
 
 function CasinoTables.linkPhone(st, senderID, session, payload, msg, ops, nowMs)
+    ensureMaps(st)
     nowMs = nowMs or Storage.nowEpoch()
-    pruneExpired(st, nowMs)
+    pruneExpired(st, nowMs, ops)
     local targetKiosk = tonumber(payload.kioskID)
     local targetSide = payload.side and tostring(payload.side) or nil
     local pin = payload.code and tostring(payload.code) or nil
@@ -431,14 +473,22 @@ function CasinoTables.linkPhone(st, senderID, session, payload, msg, ops, nowMs)
     end
 
     local lower = session.username:lower()
-    if st.phoneGrant[lower] then
+    local sk = stationKey(foundK.kioskID, foundS.side)
+    local existingTok = st.stationGrant[sk]
+    local existingGrant = existingTok and st.grantsByToken[existingTok] or nil
+    if existingGrant and existingGrant.lower ~= lower then
+        ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_link_result", {
+            linked = false,
+            message = "In use by " .. tostring(existingGrant.username),
+        }, { requestID = msg.requestID, success = false }))
+        return
+    end
+
+    if st.phoneGrant[lower] and st.phoneGrant[lower] ~= existingTok then
         revokeGrant(st, st.phoneGrant[lower], ops, "Switched table")
     end
-    for tok, g in pairs(st.grantsByToken) do
-        if g.kioskID == foundK.kioskID and g.side == foundS.side then
-            revokeGrant(st, tok, ops, session.username .. " took seat")
-            break
-        end
+    if existingTok and st.grantsByToken[existingTok] then
+        clearGrantMaps(st, existingTok, st.grantsByToken[existingTok])
     end
 
     local tok = genToken()
@@ -457,6 +507,7 @@ function CasinoTables.linkPhone(st, senderID, session, payload, msg, ops, nowMs)
     }
     st.grantsByToken[tok] = grant
     st.phoneGrant[lower] = tok
+    st.stationGrant[sk] = tok
     foundS.linkedUser = session.username
 
     local canCoins = ops.canAccessCoins(session)
@@ -489,6 +540,7 @@ function CasinoTables.linkPhone(st, senderID, session, payload, msg, ops, nowMs)
 end
 
 function CasinoTables.unlink(st, senderID, session, payload, msg, ops)
+    ensureMaps(st)
     local tok = payload and payload.grantToken
     if not tok and session then
         tok = st.phoneGrant[session.username:lower()]
@@ -497,10 +549,12 @@ function CasinoTables.unlink(st, senderID, session, payload, msg, ops)
     if g and (senderID == g.kioskID or (session and session.username:lower() == g.lower)) then
         revokeGrant(st, tok, ops, "Wallet unlinked")
     end
-    ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_link_result", {
-        linked = false,
-        message = "Disconnected from table",
-    }, { requestID = msg.requestID, success = true }))
+    if session then
+        ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_link_result", {
+            linked = false,
+            message = "Disconnected from table",
+        }, { requestID = msg.requestID, success = true }))
+    end
 end
 
 function CasinoTables.resolveDelegatedSession(st, senderID, payload)
@@ -509,6 +563,8 @@ function CasinoTables.resolveDelegatedSession(st, senderID, payload)
     local g = st.grantsByToken[tok]
     if not g or g.kioskID ~= senderID then return nil, nil end
     if payload.tableSide and payload.tableSide ~= g.side then return nil, nil end
+    local k = st.kiosks[g.kioskID]
+    if not k or not k.stations or not k.stations[g.side] then return nil, nil end
     g.lastUsedAt = Storage.nowEpoch()
     local delSess = {
         username = g.username,
@@ -535,7 +591,7 @@ function CasinoTables.syncWalletPush(st, grant, ops, lastDelta, lastMsg)
         canCoins = canCoins,
         grantToken = grant.token,
         delta = lastDelta,
-        message = lastMsg or ("Balance: " .. tostring(bal) .. " CC"),
+        message = lastMsg or ("Balance: C$" .. tostring(bal)),
     }, { success = true })
     if grant.phoneID then ops.sendNet(grant.phoneID, msg) end
 end

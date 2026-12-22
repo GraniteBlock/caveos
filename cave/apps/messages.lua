@@ -551,7 +551,7 @@ function MessagesApp.run(settings, theme)
 
         term.setBackgroundColor(theme.interface.background)
         term.clear()
-        writePad(1, " Messages (" .. tostring(#threads) .. ")", theme.interface.text, theme.interface.panel)
+        writePad(1, " CaveCorp Messages (" .. tostring(#threads) .. ")", colors.black, colors.lime)
 
         for i = 1, maxRows do
             local idx = scroll + i

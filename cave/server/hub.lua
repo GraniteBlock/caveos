@@ -1083,8 +1083,8 @@ function Hub.run()
             coinsState.totalMinted = math.max(0, (coinsState.totalMinted or 0) + (amt - prev))
             pushCoinTx("CaveCorp", target, amt - prev, "Owner adjust")
             saveCoins()
-            pushLog("Set " .. target .. " = " .. amt .. " CC")
-            return true, target .. " now has " .. amt .. " CC"
+            pushLog("Set " .. target .. " = C$" .. amt)
+            return true, target .. " now has C$" .. amt
         elseif action == "coins_mint" then
             if not actorIsOwner then return false, "Owner only" end
             if target == "" then return false, "Username required" end
@@ -1098,8 +1098,8 @@ function Hub.run()
             coinsState.totalMinted = (coinsState.totalMinted or 0) + amt
             pushCoinTx("CaveCorp", target, amt, "Mint")
             saveCoins()
-            pushLog("Minted " .. amt .. " CC -> " .. target)
-            return true, "Minted " .. amt .. " CC to " .. target
+            pushLog("Minted C$" .. amt .. " -> " .. target)
+            return true, "Minted C$" .. amt .. " to " .. target
         end
         return false, "Unknown admin action"
     end
@@ -1520,11 +1520,11 @@ function Hub.run()
         end
 
         if mtype == "casino_table_register" then
-            CasinoTables.registerKiosk(casinoTablesState, senderID, payload, Storage.nowEpoch())
+            CasinoTables.registerKiosk(casinoTablesState, senderID, payload, Storage.nowEpoch(), ops)
             return
         end
 
-        -- Remaining messages require EITHER a valid session OR an authorized CaveCasino tableGrant from the monitor's kiosk.
+        -- Remaining messages require EITHER a valid session OR an authorized CaveTable tableGrant from the monitor's kiosk.
         local session = Sessions.authenticate(sessions, senderID, msg.sessionID)
         local delGrant = nil
         if not session and type(payload.tableGrant) == "string"
@@ -2432,7 +2432,7 @@ function Hub.run()
             ops.pushCoinTx("Daily", session.username, reward, "Check-in")
             ops.saveCoins()
             ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", {
-                message = "Claimed +" .. reward .. " PC!",
+                message = "Claimed +C$" .. reward .. "!",
                 state = ops.buildCoinsState(session),
             }, { requestID = msg.requestID, success = true }))
             return
@@ -2478,7 +2478,7 @@ function Hub.run()
             ops.pushCoinTx(session.username, toName, amt, tostring(payload.note or "Transfer"):sub(1, 20))
             ops.saveCoins()
             ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", {
-                message = "Sent " .. amt .. " CC to " .. toName,
+                message = "Sent C$" .. amt .. " to " .. toName,
                 state = ops.buildCoinsState(session),
             }, { requestID = msg.requestID, success = true }))
             return
@@ -2622,7 +2622,7 @@ function Hub.run()
             if rStakeErr or bet < minBet or bet > maxBet then
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
                     tableSide = payload.tableSide,
-                    message = rStakeErr or ("Bet " .. minBet .. ".." .. maxBet .. " CC"),
+                    message = rStakeErr or ("Bet C$" .. minBet .. "..C$" .. maxBet),
                     balance = ops.ensureCoinWallet(session.username),
                 }, { requestID = msg.requestID, success = false }))
                 return
@@ -2632,7 +2632,7 @@ function Hub.run()
             if bal < bet then
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
                     tableSide = payload.tableSide,
-                    message = "Not enough CC",
+                    message = "Not enough C$",
                     balance = bal,
                 }, { requestID = msg.requestID, success = false }))
                 return
@@ -2650,9 +2650,9 @@ function Hub.run()
                 detail.pick = pick
                 if landed == pick then
                     winMult = 2
-                    msgText = landed:upper() .. "! Won " .. (bet * 2) .. " CC"
+                    msgText = landed:upper() .. "! Won C$" .. (bet * 2)
                 else
-                    msgText = landed:upper() .. "! Lost " .. bet .. " CC"
+                    msgText = landed:upper() .. "! Lost C$" .. bet
                 end
                 payout = math.floor(bet * winMult)
             elseif game == "dice" then
@@ -2662,15 +2662,15 @@ function Hub.run()
                 detail.mode = mode
                 if mode == "low" and roll <= 4 then
                     winMult = 2
-                    msgText = "Rolled " .. roll .. " (LOW) +" .. bet .. " CC"
+                    msgText = "Rolled " .. roll .. " (LOW) +C$" .. bet
                 elseif mode == "high" and roll >= 5 then
                     winMult = 2
-                    msgText = "Rolled " .. roll .. " (HIGH) +" .. bet .. " CC"
+                    msgText = "Rolled " .. roll .. " (HIGH) +C$" .. bet
                 elseif mode == "exact" and math.floor(tonumber(payload.pick) or 0) == roll then
                     winMult = 5
-                    msgText = "EXACT " .. roll .. "! Won " .. (bet * 5) .. " CC"
+                    msgText = "EXACT " .. roll .. "! Won C$" .. (bet * 5)
                 else
-                    msgText = "Rolled " .. roll .. "! Lost " .. bet .. " CC"
+                    msgText = "Rolled " .. roll .. "! Lost C$" .. bet
                 end
                 payout = math.floor(bet * winMult)
             elseif game == "slots" then
@@ -2686,16 +2686,16 @@ function Hub.run()
                 detail.reels = { r1, r2, r3 }
                 if r1 == "7" and r2 == "7" and r3 == "7" then
                     winMult = 15
-                    msgText = "JACKPOT 777! +" .. (bet * 14) .. " CC"
+                    msgText = "JACKPOT 777! +C$" .. (bet * 14)
                 elseif r1 == "D" and r2 == "D" and r3 == "D" then
                     winMult = 10
-                    msgText = "DIAMONDS! +" .. (bet * 9) .. " CC"
+                    msgText = "DIAMONDS! +C$" .. (bet * 9)
                 elseif r1 == r2 and r2 == r3 then
                     winMult = 6
-                    msgText = "TRIPLE " .. r1 .. "! +" .. (bet * 5) .. " CC"
+                    msgText = "TRIPLE " .. r1 .. "! +C$" .. (bet * 5)
                 elseif r1 == r2 or r2 == r3 or r1 == r3 then
                     winMult = 2
-                    msgText = "PAIR! +" .. bet .. " CC"
+                    msgText = "PAIR! +C$" .. bet
                 else
                     msgText = r1 .. " " .. r2 .. " " .. r3 .. " - No match"
                 end
@@ -2780,7 +2780,7 @@ function Hub.run()
                 local bet = math.floor(tonumber(payload.bet) or minBet)
                 if bet < minBet or bet > maxBet then
                     ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", {
-                        message = "Bet " .. minBet .. ".." .. maxBet .. " PC",
+                        message = "Bet C$" .. minBet .. "..C$" .. maxBet,
                         balance = ops.ensureCoinWallet(session.username),
                     }, { requestID = msg.requestID, success = false }))
                     return
@@ -2788,7 +2788,7 @@ function Hub.run()
                 local bal = ops.ensureCoinWallet(session.username)
                 if bal < bet then
                     ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", {
-                        message = "Not enough PC",
+                        message = "Not enough C$",
                         balance = bal,
                     }, { requestID = msg.requestID, success = false }))
                     return
@@ -2843,7 +2843,7 @@ function Hub.run()
                     local st = ops.bjPublicState(hand, true)
                     st.balance = bal
                     st.tableSide = payload.tableSide
-                    st.message = "Need " .. hand.bet .. " CC to double"
+                    st.message = "Need C$" .. hand.bet .. " to double"
                     ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", st, { requestID = msg.requestID, success = false }))
                     return
                 end

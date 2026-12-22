@@ -129,7 +129,7 @@ local function playCraps(ctx, theme, chipData, saveChips)
         end
         if doRoll then
             if ctx.bet > ctx.getBalance() then msg = "Need " .. ctx.bet .. " " .. unit
-            elseif unit == "CC" then
+            elseif unit == "CC" or unit == "C$" then
                 local res = ctx.placeBet({ game = "craps", bet = ctx.bet, mode = mode })
                 if res then d1 = (res.detail and res.detail.d1) or d1; d2 = (res.detail and res.detail.d2) or d2; msg = tostring(res.message or "") end
             else
@@ -195,7 +195,7 @@ local function playChuck(ctx, theme, chipData, saveChips)
         end
         if doRoll then
             if ctx.bet > ctx.getBalance() then msg = "Need " .. ctx.bet .. " " .. unit
-            elseif unit == "CC" then
+            elseif unit == "CC" or unit == "C$" then
                 local res = ctx.placeBet({ game = "chuck", bet = ctx.bet, mode = mode, pick = pick })
                 if res then dice = (res.detail and res.detail.dice) or dice; msg = tostring(res.message or "") end
             else

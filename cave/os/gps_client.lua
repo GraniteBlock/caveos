@@ -72,22 +72,44 @@ function GpsClient.sendToNet(net, settings, ClientNet, forceLocate)
     return fix
 end
 
+GpsClient.CHECK_INTERVAL = 2
+GpsClient.FAIL_BACKOFF = 10
+GpsClient.MIN_MOVE_BLOCKS = 3
+GpsClient.KEEP_ALIVE_MS = 60000
+
+-- Returns true if the fix moved >= minMove blocks (Euclidean 3D) or keepAliveMs elapsed.
+function GpsClient.shouldSendFix(prevFix, curFix, lastSentAt, nowMs, minMove, keepAliveMs)
+    if not curFix then return false end
+    if not prevFix then return true end
+    local dx = (tonumber(curFix.x) or 0) - (tonumber(prevFix.x) or 0)
+    local dy = (tonumber(curFix.y) or 0) - (tonumber(prevFix.y) or 0)
+    local dz = (tonumber(curFix.z) or 0) - (tonumber(prevFix.z) or 0)
+    local threshold = minMove or GpsClient.MIN_MOVE_BLOCKS
+    if (dx * dx + dy * dy + dz * dz) >= (threshold * threshold) then
+        return true
+    end
+    local keep = keepAliveMs or GpsClient.KEEP_ALIVE_MS
+    if ((nowMs or 0) - (lastSentAt or 0)) >= keep then
+        return true
+    end
+    return false
+end
+
 -- Always-on background reporter used on the Home Screen and between apps.
+-- Returns: fix (or nil), sent (boolean), moved (boolean)
 function GpsClient.pushBackgroundFix(settings, timeoutSec)
-    if not settings or not settings.username or settings.username == "" then return nil end
-    if not settings.authToken or #settings.authToken < 16 then return nil end
+    if not settings or not settings.username or settings.username == "" then return nil, false, false end
+    if not settings.authToken or #settings.authToken < 16 then return nil, false, false end
     if not Transport.hasWireless() then
         local ok = Transport.openWireless()
-        if not ok then return nil end
+        if not ok then return nil, false, false end
     end
 
     local hubID, now = resolveHubID()
     local fix = GpsClient.locate(timeoutSec or 1.0)
-    if not fix or not hubID then return fix end
+    if not fix or not hubID then return fix, false, false end
 
-    local moved = (not lastPushedFix)
-        or (math.abs(lastPushedFix.x - fix.x) + math.abs(lastPushedFix.y - fix.y) + math.abs(lastPushedFix.z - fix.z) >= 2)
-    if moved or (now - lastPushAt) >= 15000 then
+    if GpsClient.shouldSendFix(lastPushedFix, fix, lastPushAt, now, GpsClient.MIN_MOVE_BLOCKS, GpsClient.KEEP_ALIVE_MS) then
         local env = Protocol.makeEnvelope("gps_update", {
             username = settings.username,
             authToken = settings.authToken,
@@ -99,8 +121,9 @@ function GpsClient.pushBackgroundFix(settings, timeoutSec)
         Transport.send(hubID, env)
         lastPushedFix = { x = fix.x, y = fix.y, z = fix.z }
         lastPushAt = now
+        return fix, true, true
     end
-    return fix
+    return fix, false, false
 end
 
 function GpsClient.pingPresence(settings)

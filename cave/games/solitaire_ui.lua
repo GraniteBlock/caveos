@@ -285,19 +285,22 @@ function SolitaireUI.run(settings, theme)
         local w, h = term.getSize()
         term.setBackgroundColor(colors.green)
         term.clear()
-        writePad(1, string.format(" Solitaire M:%-3d  W:%d", g.moves, stats.wins), colors.black, colors.lime)
+        writePad(1, string.format(" Solitaire M:%-3d  W:%d", g.moves, stats.wins), colors.black, colors.yellow)
 
         -- Row 2 labels
         term.setBackgroundColor(colors.green); term.setTextColor(colors.lime)
         term.setCursorPos(3, 2); term.write("DK WD")
         term.setCursorPos(12, 2); term.write("F1 F2 F3 F4")
+        term.setTextColor(colors.yellow)
+        term.setCursorPos(1, 2); term.write("+")
+        term.setCursorPos(w, 2); term.write("+")
 
         -- Stock (x=3) & Waste (x=6) on row 3
         term.setCursorPos(3, 3)
         if #g.stock > 0 then
-            term.setBackgroundColor(colors.blue); term.setTextColor(colors.lightBlue); term.write("##")
+            term.setBackgroundColor(colors.blue); term.setTextColor(colors.yellow); term.write("##")
         else
-            term.setBackgroundColor(colors.gray); term.setTextColor(colors.white); term.write("<>")
+            term.setBackgroundColor(colors.black); term.setTextColor(colors.lime); term.write("<>")
         end
         drawCardCell(6, 3, g.waste[#g.waste], sel and sel.zone == "waste")
 

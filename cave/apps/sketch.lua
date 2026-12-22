@@ -192,11 +192,11 @@ function SketchApp.run(settings, theme)
     local function drawUI()
         local _, h = term.getSize()
         term.setBackgroundColor(theme.interface.background); term.clear()
-        writePad(1, " Pixel Sketchpad", colors.black, colors.magenta)
+        writePad(1, " CaveCorp Sketchpad", colors.black, colors.magenta)
 
-        -- Subtle canvas frame
-        writePad(2, " +" .. string.rep("-", W * 2) .. "+", theme.interface.muted, theme.interface.background)
-        writePad(11, " +" .. string.rep("-", W * 2) .. "+", theme.interface.muted, theme.interface.background)
+        -- Double-accented canvas frame
+        writePad(2, " +" .. string.rep("=", W * 2) .. "+", colors.magenta, theme.interface.background)
+        writePad(11, " +" .. string.rep("=", W * 2) .. "+", colors.magenta, theme.interface.background)
         for y = 1, H do
             local rowY = CANVAS_Y + y - 1
             term.setCursorPos(1, rowY)

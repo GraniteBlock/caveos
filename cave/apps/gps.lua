@@ -74,14 +74,28 @@ function GpsApp.run(settings, theme)
         local cx = rLeft + math.floor(rW / 2)
         local cy = rTop + math.floor(rH / 2)
 
-        writePad(1, string.format(" GPS Radar %13s", tostring(radius) .. "m"), theme.interface.text, theme.interface.panel)
+        writePad(1, string.format(" CaveCorp GPS %12s", tostring(radius) .. "m"), colors.black, colors.lightBlue)
+
+        -- Radar border frame with subtle corner ticks
+        term.setBackgroundColor(theme.interface.background)
+        term.setTextColor(colors.lightBlue)
+        term.setCursorPos(rLeft - 1, rTop - 1); term.write("+" .. string.rep("-", rW) .. "+")
+        term.setCursorPos(rLeft - 1, rTop + rH); term.write("+" .. string.rep("-", rW) .. "+")
 
         -- Dark radar field + faint crosshairs
         for y = rTop, rTop + rH - 1 do
+            term.setCursorPos(rLeft - 1, y)
+            term.setBackgroundColor(theme.interface.background)
+            term.setTextColor(colors.lightBlue)
+            term.write("|")
             term.setCursorPos(rLeft, y)
             term.setBackgroundColor(colors.gray)
             term.setTextColor(colors.lightGray)
             term.write(string.rep(" ", rW))
+            term.setCursorPos(rLeft + rW, y)
+            term.setBackgroundColor(theme.interface.background)
+            term.setTextColor(colors.lightBlue)
+            term.write("|")
         end
         for x = rLeft, rLeft + rW - 1 do
             term.setCursorPos(x, cy)
@@ -97,8 +111,9 @@ function GpsApp.run(settings, theme)
         end
         -- Compass labels
         term.setBackgroundColor(colors.gray)
-        term.setTextColor(colors.white)
+        term.setTextColor(colors.yellow)
         term.setCursorPos(cx, rTop); term.write("N")
+        term.setTextColor(colors.white)
         term.setCursorPos(cx, rTop + rH - 1); term.write("S")
         term.setCursorPos(rLeft, cy); term.write("W")
         term.setCursorPos(rLeft + rW - 1, cy); term.write("E")
@@ -155,7 +170,7 @@ function GpsApp.run(settings, theme)
     end
 
     local function drawList(w, h)
-        writePad(1, " GPS Players (" .. tostring(#players) .. ")", theme.interface.text, theme.interface.panel)
+        writePad(1, " CaveCorp GPS (" .. tostring(#players) .. ")", colors.black, colors.lightBlue)
         local maxItems = math.max(1, math.floor((h - 4) / 2))
         if scroll > math.max(0, #players - maxItems) then
             scroll = math.max(0, #players - maxItems)

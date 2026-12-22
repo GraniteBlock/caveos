@@ -41,8 +41,8 @@ function Console.draw(target, state)
 
     local maintTag = state.maintenance and " [MAINT]" or ""
     local expTag = state.expEnabled and " [EXP:ON]" or ""
-    local title = " " .. config.network.serverDisplayName .. " #" .. tostring(state.computerID) .. maintTag .. expTag
-    writeLine(target, 1, title, barFg, state.maintenance and errCol or barBg)
+    local title = " CaveCorp Hub  |  " .. config.network.serverDisplayName .. " #" .. tostring(state.computerID) .. maintTag .. expTag
+    writeLine(target, 1, title, state.maintenance and colors.white or colors.black, state.maintenance and errCol or goldCol)
 
     -- Tab bar (row 2)
     local view = state.view or "lobbies"
@@ -54,7 +54,7 @@ function Console.draw(target, state)
         { id = "exp", label = "5:Exp" },
     }
     target.setCursorPos(1, 2)
-    target.setBackgroundColor(tabBg)
+    target.setBackgroundColor(isCol and colors.gray or colors.black)
     target.write(string.rep(" ", w))
     local tx = 2
     for i = 1, #tabs do
@@ -62,24 +62,27 @@ function Console.draw(target, state)
         local active = (tb.id == view)
         if tx + #tb.label + 1 <= w then
             target.setCursorPos(tx, 2)
-            target.setBackgroundColor(active and accentCol or tabBg)
-            target.setTextColor(active and colors.black or dim)
+            target.setBackgroundColor(active and accentCol or (isCol and colors.gray or tabBg))
+            target.setTextColor(active and colors.black or fg)
             target.write(" " .. tb.label .. " ")
             tx = tx + #tb.label + 3
         end
     end
 
+    local divLine = " " .. string.rep("-", math.max(4, w - 2))
     local y = 3
     if state.statusBanner and state.statusBanner ~= "" then
-        writeLine(target, y, " " .. tostring(state.statusBanner), goldCol, bg)
+        writeLine(target, y, " * " .. tostring(state.statusBanner), goldCol, bg)
         y = y + 1
     end
 
     if view == "players" then
         local list = state.players or {}
         local sel = state.playerCursor or 1
-        local hdr = string.format(" Players (%d)  Owner: %s", #list, tostring(state.ownerUsername or "Granite"))
+        local hdr = string.format(" PLAYERS (%d)  |  Owner: %s", #list, tostring(state.ownerUsername or "Granite"))
         writeLine(target, y, hdr, okCol, bg)
+        y = y + 1
+        writeLine(target, y, divLine, dim, bg)
         y = y + 1
         local maxRows = math.max(1, h - y - 1)
         local startIdx = math.max(1, sel - math.floor(maxRows / 2))
@@ -94,8 +97,8 @@ function Console.draw(target, state)
                 local isSel = (i == sel)
                 local roleTag = p.role == "owner" and "OWN" or (p.role == "admin" and "ADM" or "PLY")
                 local flags = p.banned and "BAN" or (p.muted and "MUT" or (p.online and "ON " or "OFF"))
-                local line = string.format("%s%-12s %s %s %dPC",
-                    isSel and ">" or " ",
+                local line = string.format("%s%-12s  [%s]  %s  C$%d",
+                    isSel and "> " or "  ",
                     tostring(p.username):sub(1, 12),
                     roleTag,
                     flags,
@@ -107,13 +110,15 @@ function Console.draw(target, state)
                 y = y + 1
             end
         end
-        writeLine(target, h, " [K]Kick [M]Mut [B]Ban [D]Del [P]Pw [O]Own [Q]Q", dim, barBg)
+        writeLine(target, h, " [K]Kick [M]Mut [B]Ban [D]Del [P]Pw [O]Own [Q]Q", fg, barBg)
         return
     elseif view == "chats" then
         local activeChat = state.activeChat
         if activeChat then
-            local hdr = " Chat: " .. tostring(activeChat.name or activeChat.id):sub(1, w - 16) .. " [ESC]Back"
+            local hdr = " CHAT: " .. tostring(activeChat.name or activeChat.id):sub(1, w - 18) .. "   [ESC] Back"
             writeLine(target, y, hdr, okCol, bg)
+            y = y + 1
+            writeLine(target, y, divLine, dim, bg)
             y = y + 1
             local msgs = activeChat.messages or {}
             local avail = math.max(1, h - y)
@@ -130,12 +135,14 @@ function Console.draw(target, state)
                     y = y + 1
                 end
             end
-            writeLine(target, h, " [W/S]Scroll  [ESC/Q]Threads  [S]Broadcast", dim, barBg)
+            writeLine(target, h, " [W/S]Scroll  [ESC/Q]Threads  [S]Broadcast", fg, barBg)
             return
         else
             local threads = state.chatThreads or {}
             local sel = state.chatCursor or 1
-            writeLine(target, y, string.format(" All Chat Threads (%d) - Enter to inspect", #threads), okCol, bg)
+            writeLine(target, y, string.format(" CHAT INSPECTOR (%d)  |  Enter to read", #threads), okCol, bg)
+            y = y + 1
+            writeLine(target, y, divLine, dim, bg)
             y = y + 1
             local maxRows = math.max(1, h - y - 1)
             local startIdx = math.max(1, sel - math.floor(maxRows / 2))
@@ -150,53 +157,57 @@ function Console.draw(target, state)
                     local isSel = (i == sel)
                     local kindTag = t.kind == "global" and "ALL" or (t.kind == "group" and "GRP" or "DM ")
                     local line = string.format("%s[%s] %-14s (%d) %s",
-                        isSel and ">" or " ",
+                        isSel and "> " or "  ",
                         kindTag,
                         tostring(t.name or t.id):sub(1, 14),
                         t.msgCount or 0,
-                        tostring(t.lastText or ""):sub(1, math.max(1, w - 28))
+                        tostring(t.lastText or ""):sub(1, math.max(1, w - 29))
                     )
                     writeLine(target, y, line, isSel and goldCol or fg, isSel and barBg or bg)
                     y = y + 1
                 end
             end
-            writeLine(target, h, " [W/S]Sel [Enter]Read [S]Broadcast [1-5]Tab [Q]Quit", dim, barBg)
+            writeLine(target, h, " [W/S]Sel [Enter]Read [S]Broadcast [1-5]Tab [Q]Quit", fg, barBg)
             return
         end
     elseif view == "gps" then
-        writeLine(target, y, " Tracked Players (GPS):", okCol, bg)
+        writeLine(target, y, " GPS TRACKING RADAR  |  Live Positions", accentCol, bg)
+        y = y + 1
+        writeLine(target, y, divLine, dim, bg)
         y = y + 1
         local list = state.gpsList or {}
         if #list == 0 and y < h then
-            writeLine(target, y, "  No GPS fixes yet (need 4 towers)", dim, bg)
+            writeLine(target, y, "  No GPS fixes yet (need 4 chunk-loaded towers).", dim, bg)
         else
             for i = 1, #list do
                 if y >= h - 1 then break end
                 local loc = list[i]
-                local tag = loc.online and "ON " or "OFF"
-                local line = string.format("  %-12s %s %d,%d,%d",
+                local tag = loc.online and "[ON] " or "[OFF]"
+                local line = string.format("  %-12s  %s  X:%-5d Y:%-4d Z:%-5d",
                     tostring(loc.username):sub(1, 12), tag,
                     math.floor(loc.x + 0.5), math.floor(loc.y + 0.5), math.floor(loc.z + 0.5))
-                writeLine(target, y, line, loc.online and fg or dim, bg)
+                writeLine(target, y, line, loc.online and okCol or dim, bg)
                 y = y + 1
             end
         end
-        writeLine(target, h, " [1-5]Tab  [S]Broadcast  [U]Upd  [Q]Quit", dim, barBg)
+        writeLine(target, h, " [1-5]Tab  [S]Broadcast  [U]Upd  [Q]Quit", fg, barBg)
         return
     elseif view == "exp" then
-        writeLine(target, y, " Experimental Mode (Password-Locked):", goldCol, bg)
+        writeLine(target, y, " EXPERIMENTAL MODE  |  Password-Locked Economy", goldCol, bg)
         y = y + 1
-        local expTxt = state.expEnabled and "ENABLED (CaveCoins live for testing)" or "LOCKED (Hidden/locked behind password)"
+        writeLine(target, y, divLine, dim, bg)
+        y = y + 1
+        local expTxt = state.expEnabled and "ENABLED  (CaveCoins live)" or "LOCKED   (Password required)"
         writeLine(target, y, "  Status:   " .. expTxt, state.expEnabled and okCol or warnCol, bg)
         y = y + 1
-        writeLine(target, y, "  Password: " .. (state.expHasPassword and "SET (salted hash)" or "NOT SET (press X to set)"), state.expHasPassword and okCol or errCol, bg)
+        writeLine(target, y, "  Password: " .. (state.expHasPassword and "SET (salted hash)" or "NOT SET  (press [X])"), state.expHasPassword and okCol or errCol, bg)
         y = y + 1
-        writeLine(target, y, "  Feature:  CaveCoins ONLY (exp v1)", dim, bg)
-        y = y + 1
-        writeLine(target, y, string.format("  Supply:   %d PC minted   Owner: %s", math.floor(state.totalMinted or 0), tostring(state.ownerUsername or "Granite")), fg, bg)
+        writeLine(target, y, string.format("  Supply:   C$%d minted   |   Owner: %s", math.floor(state.totalMinted or 0), tostring(state.ownerUsername or "Granite")), fg, bg)
         y = y + 2
         if y < h then
-            writeLine(target, y, " Top Balances:", accentCol, bg)
+            writeLine(target, y, " TOP BALANCES:", accentCol, bg)
+            y = y + 1
+            writeLine(target, y, divLine, dim, bg)
             y = y + 1
             local top = state.topCoins or {}
             if #top == 0 and y < h then
@@ -204,12 +215,13 @@ function Console.draw(target, state)
             else
                 for i = 1, math.min(#top, h - y - 1) do
                     local c = top[i]
-                    writeLine(target, y, string.format("  %d. %-14s %d PC", i, tostring(c.username):sub(1, 14), math.floor(c.balance or 0)), fg, bg)
+                    local rFg = (i == 1) and goldCol or ((i == 2) and accentCol or fg)
+                    writeLine(target, y, string.format("  #%d  %-14s  C$%d", i, tostring(c.username):sub(1, 14), math.floor(c.balance or 0)), rFg, bg)
                     y = y + 1
                 end
             end
         end
-        writeLine(target, h, " [E]Toggle [X]SetPw [C]SetCoins [1-5]Tab [Q]Quit", dim, barBg)
+        writeLine(target, h, " [E]Toggle [X]SetPw [C]SetCoins [1-5]Tab [Q]Quit", fg, barBg)
         return
     end
 
@@ -217,22 +229,25 @@ function Console.draw(target, state)
     if y <= h then
         local modemText = state.wirelessSide and ("Ender: " .. state.wirelessSide) or "Ender: MISSING"
         local wiredText = state.wiredSide and ("Workers: " .. tostring(#state.workers)) or "Single-PC"
-        writeLine(target, y, " " .. modemText .. " | " .. wiredText .. " | Own: " .. tostring(state.ownerUsername or "Granite"), state.wirelessSide and okCol or warnCol, bg)
+        writeLine(target, y, " " .. modemText .. "  |  " .. wiredText .. "  |  Owner: " .. tostring(state.ownerUsername or "Granite"), state.wirelessSide and okCol or warnCol, bg)
         y = y + 1
     end
     if y <= h then
-        writeLine(target, y, string.format(" On:%d  Acct:%d  Lob:%d  Adm:%d  Up:%ds",
+        local statsBar = string.format(" ON:%-2d  ACCTS:%-3d  LOB:%-2d  ADM:%-2d  UP:%ds",
             state.onlineCount or 0,
             state.accountCount or 0,
             #(state.lobbies or {}),
             state.adminCount or 0,
             math.floor(state.uptimeSec or 0)
-        ), fg, bg)
+        )
+        writeLine(target, y, statsBar, goldCol, isCol and colors.gray or bg)
         y = y + 1
     end
     y = y + 1
     if y <= h then
-        writeLine(target, y, " Active Lobbies:", dim, bg)
+        writeLine(target, y, " ACTIVE LOBBIES:", accentCol, bg)
+        y = y + 1
+        writeLine(target, y, divLine, dim, bg)
         y = y + 1
     end
     for i = 1, #(state.lobbies or {}) do
@@ -242,25 +257,25 @@ function Console.draw(target, state)
             and table.concat(l.playerNames, ", ")
             or "empty"
         local wTag = (l.worker and l.worker ~= "hub") and ("[" .. tostring(l.worker) .. "] ") or ""
-        local line = string.format("  %-8s %dp %dm %s%s",
+        local line = string.format("  %-8s  %dp  %dm  %s%s",
             l.name:sub(1, 8), l.players or 0, l.activeMatches or 0, wTag, names)
-        writeLine(target, y, line, fg, bg)
+        writeLine(target, y, line, (l.players or 0) > 0 and okCol or fg, bg)
         y = y + 1
     end
 
     if #(state.logs or {}) > 0 and y < h - 1 then
         y = math.max(y + 1, h - 4)
-        writeLine(target, y, " Recent:", dim, bg)
+        writeLine(target, y, " RECENT EVENTS:", dim, bg)
         y = y + 1
         local startIdx = math.max(1, #state.logs - (h - y - 1))
         for i = startIdx, #state.logs do
             if y >= h then break end
-            writeLine(target, y, "  " .. state.logs[i], dim, bg)
+            writeLine(target, y, "  * " .. state.logs[i], dim, bg)
             y = y + 1
         end
     end
 
-    writeLine(target, h, " [L]Lob [S]Bcast [T]Maint [U]Upd [1-5]Tab [Q]Quit", dim, barBg)
+    writeLine(target, h, " [L]Lob [S]Bcast [T]Maint [U]Upd [1-5]Tab [Q]Quit", fg, barBg)
 end
 
 return Console

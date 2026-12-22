@@ -1,5 +1,5 @@
 -- cave/apps/casino.lua
--- Cave Casino for CaveOS (26x20).
+-- CaveTable for CaveOS (26x20).
 -- Plays with REAL CaveCoins (CC) when Hub Experimental Mode is unlocked,
 -- or local Practice Chips (CH) automatically when offline or locked.
 -- Games: Coin Flip, Dice & Hi-Lo, 3-Reel Slots, plus quick link to Blackjack.
@@ -318,7 +318,7 @@ function CasinoApp.run(settings, theme)
     local betIdx = 2
     local ctx = {
         bet = BETS[betIdx],
-        unit = function() return useCoins and "CC" or "CH" end,
+        unit = function() return useCoins and "C$" or "CH" end,
         getBalance = function() return useCoins and coinBal or math.floor(chipData.chips) end,
     }
     ctx.cycleBet = function()
@@ -352,6 +352,9 @@ function CasinoApp.run(settings, theme)
             end
         end
         -- Local Practice Chips fallback
+        if bet > chipData.chips then
+            return { message = "Need " .. bet .. " CH" }
+        end
         local game = req.game
         local mult = 0
         local detail = {}
@@ -396,7 +399,7 @@ function CasinoApp.run(settings, theme)
     while true do
         local _, h = term.getSize()
         term.setBackgroundColor(theme.interface.background); term.clear()
-        writePad(1, " Cave Casino", colors.black, colors.yellow)
+        writePad(1, " CaveTable", colors.black, colors.yellow)
         local modeLbl = useCoins and "REAL CaveCoins" or "Practice Chips"
         writePad(2, " Mode: " .. modeLbl, useCoins and colors.lime or colors.lightBlue, theme.interface.background)
         writePad(3, " Bal: " .. ctx.getBalance() .. " " .. ctx.unit() .. " | Bet:" .. ctx.bet, colors.yellow, theme.interface.background)

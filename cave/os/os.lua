@@ -426,7 +426,7 @@ local function buildIconList(role)
         {
             id = "casino",
             module = "cave.apps.casino",
-            label = "Casino",
+            label = "CTable",
             hint = "Flip, Dice, Slot",
             bg = colors.yellow,
             fg = colors.red,
@@ -502,7 +502,7 @@ local function buildIconList(role)
             id = "tables",
             module = "cave.apps.tables",
             label = "Tables",
-            hint = "Casino Phone Link",
+            hint = "CaveTable Phone Link",
             bg = colors.orange,
             fg = colors.black,
             art = {
@@ -605,6 +605,90 @@ local function buildIconList(role)
     return visible
 end
 
+local FOLDER_ART = {
+    ".#####......",
+    "############",
+    "#..........#",
+    "#.###..###.#",
+    "#.###..###.#",
+    "#..........#",
+    "#.###..###.#",
+    "#.###..###.#",
+    "############",
+}
+
+local function buildHomeEntries(allIcons)
+    local byId = {}
+    local used = {}
+    for i = 1, #allIcons do byId[allIcons[i].id] = allIcons[i] end
+
+    local function collect(ids)
+        local list = {}
+        for i = 1, #ids do
+            local a = byId[ids[i]]
+            if a and not used[a.id] then
+                used[a.id] = true
+                list[#list + 1] = a
+            end
+        end
+        return list
+    end
+
+    local entries = {}
+    if byId["messages"] then
+        used["messages"] = true
+        entries[#entries + 1] = byId["messages"]
+    end
+
+    local games = collect({ "chess", "connect4", "tictactoe", "wordle", "battleship", "checkers", "minesweeper", "solitaire" })
+    if #games > 0 then
+        entries[#entries + 1] = {
+            id = "folder:games", isFolder = true, label = "Games", hint = "Games (" .. #games .. " apps)",
+            bg = colors.blue, fg = colors.yellow, art = FOLDER_ART, apps = games,
+        }
+    end
+
+    local tables = collect({ "casino", "blackjack", "poker", "tables", "kiosk" })
+    if #tables > 0 then
+        entries[#entries + 1] = {
+            id = "folder:tables", isFolder = true, label = "Tables", hint = "CaveTable (" .. #tables .. " apps)",
+            bg = colors.green, fg = colors.yellow, art = FOLDER_ART, apps = tables,
+        }
+    end
+
+    local social = collect({ "gps", "market", "directory", "sketch" })
+    if #social > 0 then
+        entries[#entries + 1] = {
+            id = "folder:social", isFolder = true, label = "Social", hint = "Social & Map (" .. #social .. ")",
+            bg = colors.cyan, fg = colors.white, art = FOLDER_ART, apps = social,
+        }
+    end
+
+    local tools = collect({ "coins", "status", "themes", "files", "shell", "admin" })
+    if #tools > 0 then
+        entries[#entries + 1] = {
+            id = "folder:tools", isFolder = true, label = "Tools", hint = "Tools & Economy (" .. #tools .. ")",
+            bg = colors.gray, fg = colors.lime, art = FOLDER_ART, apps = tools,
+        }
+    end
+
+    local sys = collect({ "store", "settings" })
+    for i = 1, #allIcons do
+        local a = allIcons[i]
+        if not used[a.id] then
+            used[a.id] = true
+            sys[#sys + 1] = a
+        end
+    end
+    if #sys > 0 then
+        entries[#entries + 1] = {
+            id = "folder:system", isFolder = true, label = "System", hint = "System & Store (" .. #sys .. ")",
+            bg = colors.orange, fg = colors.black, art = FOLDER_ART, apps = sys,
+        }
+    end
+    return entries
+end
+
 -- Renders 12x9 pixel art cleanly into a 6x3 CC:Tweaked tile using teletext chars (128..159).
 local function drawPixelTile(x, y, fg, bg, art)
     for ty = 0, TILE_H - 1 do
@@ -671,14 +755,14 @@ local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, 
         term.write(badgeTxt)
         term.setBackgroundColor(theme.interface.panel)
     end
-    local usedLeft = 14 + #badgeTxt
+    local usedLeft = 1 + #clk + 1 + 3 + 1 + 3 + #badgeTxt
     local nameTag = tostring(settings.username or ""):sub(1, math.max(0, w - usedLeft - 2))
     local pad = math.max(1, w - usedLeft - #nameTag)
     term.setTextColor(theme.interface.text)
     term.write(string.rep(" ", pad) .. nameTag .. " ")
 
-    -- Subtle OS line on row 2
-    writePad(2, " CaveOS " .. config.version:sub(1, 5), theme.interface.muted, theme.interface.background)
+    -- Subtle CaveCorp OS line on row 2
+    writePad(2, " CaveCorp | CaveOS v" .. tostring(config.version), colors.yellow, theme.interface.background)
 
     -- Draw 3x2 visual pixel-art icon grid for current page
     local startIdx = (page - 1) * PER_PAGE + 1
@@ -749,7 +833,7 @@ local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, 
         { label = msgsLabel, fg = msgsFg, bg = msgsBg },
         { label = " GPS  ", fg = colors.lightBlue },
         { label = " SET  ", fg = colors.white },
-        { label = " <PG> ", fg = theme.interface.accent },
+        { label = (totalPages > 1) and " <PG> " or " TBL  ", fg = (totalPages > 1) and theme.interface.accent or colors.yellow },
     }
     term.setCursorPos(2, 19)
     for i = 1, #dock do
@@ -757,7 +841,7 @@ local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, 
         term.setTextColor(dock[i].fg)
         term.write(dock[i].label)
     end
-    writePad(20, "  Tap icon or Ent  Q=Off", theme.interface.muted, theme.interface.panel)
+    writePad(20, "  1-6/Tap/Ent      Q=Off", theme.interface.muted, theme.interface.panel)
     Notify.drawBanner(term, theme)
 end
 
@@ -839,7 +923,7 @@ function CaveOS.run()
         elseif app.id == "tables" then
             runModule("Nearby Tables", "cave.apps.tables", function(m) m.run(settings, theme) end)
         elseif app.id == "kiosk" then
-            runModule("CaveCasino Tabletop", "cave.casino.kiosk", function(m) m.run() end)
+            runModule("CaveTable Tabletop", "cave.casino.kiosk", function(m) m.run() end)
         elseif app.id == "directory" then
             runModule("People Online", "cave.apps.directory", function(m) m.run(settings, theme) end)
         elseif app.id == "status" then
@@ -876,15 +960,170 @@ function CaveOS.run()
         return false
     end
 
-    local icons = buildIconList(currentRole)
+    local function drawFolderScreen(folder, fApps, fPage, fSelIdx, fTotalPages)
+        local w, h = term.getSize()
+        term.setBackgroundColor(theme.interface.background)
+        term.clear()
+        term.setCursorPos(1, 1)
+        term.setBackgroundColor(folder.bg or theme.interface.panel)
+        term.setTextColor(folder.fg or colors.white)
+        local hdr = " " .. tostring(folder.label or "Folder") .. " "
+        term.write(hdr .. string.rep(" ", math.max(0, w - #hdr - 5)))
+        term.setBackgroundColor(colors.red)
+        term.setTextColor(colors.white)
+        term.write(" X  ")
+        writePad(2, " " .. tostring(#fApps) .. " apps  (Esc/Back)", theme.interface.muted, theme.interface.background)
+
+        local startIdx = (fPage - 1) * PER_PAGE + 1
+        for slot = 0, PER_PAGE - 1 do
+            local idx = startIdx + slot
+            local app = fApps[idx]
+            if not app then break end
+            local col = slot % 3
+            local row = math.floor(slot / 3)
+            local x = TILE_XS[col + 1]
+            local y = TILE_YS[row + 1]
+            local isSel = (idx == fSelIdx)
+            drawPixelTile(x, y, app.fg, app.bg, app.art)
+            if isSel then
+                term.setBackgroundColor(theme.interface.background)
+                term.setTextColor(theme.interface.accent)
+                term.setCursorPos(x - 1, y + 1); term.write(">")
+                term.setCursorPos(x + TILE_W, y + 1); term.write("<")
+            end
+            term.setCursorPos(x - 1, y + TILE_H)
+            term.setBackgroundColor(isSel and theme.interface.accent or theme.interface.background)
+            term.setTextColor(isSel and colors.black or theme.interface.text)
+            term.write(centerText(app.label, TILE_W + 2))
+        end
+
+        local dots = ""
+        for p = 1, fTotalPages do
+            dots = dots .. (p == fPage and "*" or "o") .. (p < fTotalPages and " " or "")
+        end
+        writePad(16, centerText(dots, w), theme.interface.accent, theme.interface.background)
+        local sel = fApps[fSelIdx]
+        if sel then
+            writePad(18, centerText(sel.hint, w), theme.interface.muted, theme.interface.background)
+        end
+        writePad(19, " <BACK>            " .. (fTotalPages > 1 and "<PG>" or "    "), theme.interface.accent, theme.interface.panel)
+        writePad(20, "  1-6/Tap/Ent     B=Back", theme.interface.muted, theme.interface.panel)
+        Notify.drawBanner(term, theme)
+    end
+
+    local shouldExit = false
+
+    local function openFolder(folder)
+        local fApps = folder.apps or {}
+        if #fApps == 0 then return nil end
+        local fPage, fSelIdx = 1, 1
+        local fTotalPages = math.max(1, math.ceil(#fApps / PER_PAGE))
+        while not shouldExit do
+            drawFolderScreen(folder, fApps, fPage, fSelIdx, fTotalPages)
+            local ev, a, b, c = os.pullEvent()
+            if ev == "cave_notify" or ev == "cave_notify_expire" then
+                -- redraw
+            elseif ev == "cave_role_changed" then
+                return nil
+            elseif ev == "mouse_scroll" then
+                if fTotalPages > 1 then
+                    if a > 0 then
+                        fPage = (fPage % fTotalPages) + 1
+                    else
+                        fPage = (fPage > 1) and (fPage - 1) or fTotalPages
+                    end
+                    fSelIdx = (fPage - 1) * PER_PAGE + 1
+                end
+            elseif ev == "char" then
+                local ch = tostring(a):lower()
+                local num = tonumber(ch)
+                local startIdx = (fPage - 1) * PER_PAGE + 1
+                if num and num >= 1 and num <= PER_PAGE then
+                    local target = startIdx + num - 1
+                    if fApps[target] then return fApps[target] end
+                elseif ch == "d" then
+                    fSelIdx = (fSelIdx < #fApps) and (fSelIdx + 1) or 1
+                    fPage = math.ceil(fSelIdx / PER_PAGE)
+                elseif ch == "a" then
+                    fSelIdx = (fSelIdx > 1) and (fSelIdx - 1) or #fApps
+                    fPage = math.ceil(fSelIdx / PER_PAGE)
+                elseif ch == "s" then
+                    local t = fSelIdx + 3
+                    if t <= math.min(#fApps, startIdx + PER_PAGE - 1) then fSelIdx = t end
+                elseif ch == "w" then
+                    local t = fSelIdx - 3
+                    if t >= startIdx then fSelIdx = t end
+                elseif ch == "b" or ch == "q" then
+                    return nil
+                end
+            elseif ev == "key" then
+                local startIdx = (fPage - 1) * PER_PAGE + 1
+                if a == keys.right then
+                    fSelIdx = (fSelIdx < #fApps) and (fSelIdx + 1) or 1
+                    fPage = math.ceil(fSelIdx / PER_PAGE)
+                elseif a == keys.left then
+                    fSelIdx = (fSelIdx > 1) and (fSelIdx - 1) or #fApps
+                    fPage = math.ceil(fSelIdx / PER_PAGE)
+                elseif a == keys.down then
+                    local t = fSelIdx + 3
+                    if t <= math.min(#fApps, startIdx + PER_PAGE - 1) then fSelIdx = t end
+                elseif a == keys.up then
+                    local t = fSelIdx - 3
+                    if t >= startIdx then fSelIdx = t end
+                elseif a == keys.tab then
+                    fPage = (fPage % fTotalPages) + 1
+                    fSelIdx = (fPage - 1) * PER_PAGE + 1
+                elseif a == keys.enter then
+                    return fApps[fSelIdx]
+                elseif a == keys.backspace or a == keys.escape then
+                    return nil
+                end
+            elseif ev == "mouse_click" then
+                local sw = term.getSize()
+                local nAct, nInfo = Notify.handleClick(b, c, sw)
+                if nAct == "open" and nInfo then
+                    Notify.setPendingOpenThread(nInfo)
+                    return { id = "messages", label = "Msgs" }
+                elseif nAct == "dismissed" then
+                    -- redrawn
+                elseif c == 1 and b >= sw - 4 then
+                    return nil
+                elseif (c == 19 or c == 20) and b <= 10 then
+                    return nil
+                elseif (c == 19 and b >= 18 and fTotalPages > 1) or (c == 16 and fTotalPages > 1) then
+                    fPage = (fPage % fTotalPages) + 1
+                    fSelIdx = (fPage - 1) * PER_PAGE + 1
+                else
+                    local hit = hitTestGrid(b, c, fPage, #fApps)
+                    if hit then
+                        return fApps[hit]
+                    end
+                end
+            elseif ev == "terminate" then
+                shouldExit = true
+                return nil
+            end
+        end
+        return nil
+    end
+
+    local allIcons = buildIconList(currentRole)
+    local icons = buildHomeEntries(allIcons)
     local page = 1
     local selIdx = 1
     local hasGps = (GpsClient.getLastFix() ~= nil)
-    local shouldExit = false
+
+    local function findRawIcon(id)
+        for idx = 1, #allIcons do
+            if allIcons[idx].id == id then return allIcons[idx] end
+        end
+        return nil
+    end
 
     local function osMainLoop()
         while not shouldExit do
-            icons = buildIconList(currentRole)
+            allIcons = buildIconList(currentRole)
+            icons = buildHomeEntries(allIcons)
             local totalPages = math.max(1, math.ceil(#icons / PER_PAGE))
             if page > totalPages then page = totalPages end
             if selIdx > #icons then selIdx = #icons end
@@ -900,16 +1139,34 @@ function CaveOS.run()
                 elseif ev == "cave_gps_refreshed" then
                     hasGps = (GpsClient.getLastFix() ~= nil)
                 elseif ev == "cave_role_changed" then
-                    icons = buildIconList(currentRole)
+                    allIcons = buildIconList(currentRole)
+                    icons = buildHomeEntries(allIcons)
                     totalPages = math.max(1, math.ceil(#icons / PER_PAGE))
                     if page > totalPages then page = totalPages end
                     if selIdx > #icons then selIdx = #icons end
                 elseif ev == "cave_notify" or ev == "cave_notify_expire" then
                     -- Redraws Home Screen with active/cleared notification banner
+                elseif ev == "mouse_scroll" then
+                    if totalPages > 1 then
+                        if a > 0 then
+                            page = (page % totalPages) + 1
+                        else
+                            page = (page > 1) and (page - 1) or totalPages
+                        end
+                        selIdx = (page - 1) * PER_PAGE + 1
+                    end
                 elseif ev == "char" then
                     local startIdx = (page - 1) * PER_PAGE + 1
                     local ch = tostring(a):lower()
-                    if ch == "d" then
+                    local num = tonumber(ch)
+                    if num and num >= 1 and num <= PER_PAGE then
+                        local target = startIdx + num - 1
+                        if icons[target] then
+                            selIdx = target
+                            chosenApp = icons[target]
+                            break
+                        end
+                    elseif ch == "d" then
                         if selIdx < #icons then
                             selIdx = selIdx + 1
                             page = math.ceil(selIdx / PER_PAGE)
@@ -980,25 +1237,24 @@ function CaveOS.run()
                     elseif nAct == "dismissed" then
                         -- Banner dismissed cleanly
                     elseif c == 19 then
-                        local function findIcon(id)
-                            for idx = 1, #icons do
-                                if icons[idx].id == id then return icons[idx] end
-                            end
-                            return nil
-                        end
-                        -- Dock bar taps
+                        -- Dock bar taps (always find real app even when inside a folder)
                         if b >= 2 and b <= 7 then
-                            chosenApp = findIcon("messages")
+                            chosenApp = findRawIcon("messages")
                             break
                         elseif b >= 8 and b <= 13 then
-                            chosenApp = findIcon("gps")
+                            chosenApp = findRawIcon("gps")
                             break
                         elseif b >= 14 and b <= 19 then
-                            chosenApp = findIcon("settings")
+                            chosenApp = findRawIcon("settings")
                             break
                         elseif b >= 20 then
-                            page = (page % totalPages) + 1
-                            selIdx = (page - 1) * PER_PAGE + 1
+                            if totalPages > 1 then
+                                page = (page % totalPages) + 1
+                                selIdx = (page - 1) * PER_PAGE + 1
+                            else
+                                chosenApp = findRawIcon("tables") or findRawIcon("store")
+                                break
+                            end
                         end
                     elseif c == 16 and totalPages > 1 then
                         page = (page % totalPages) + 1
@@ -1021,7 +1277,14 @@ function CaveOS.run()
             end
 
             if chosenApp then
-                shouldExit = launchApp(chosenApp)
+                if chosenApp.isFolder then
+                    local picked = openFolder(chosenApp)
+                    if picked then
+                        shouldExit = launchApp(picked)
+                    end
+                else
+                    shouldExit = launchApp(chosenApp)
+                end
                 hasGps = (GpsClient.getLastFix() ~= nil)
             end
         end
@@ -1031,18 +1294,32 @@ function CaveOS.run()
     parallel.waitForAny(
         osMainLoop,
         function()
+            local lastPresenceAt = 0
+            local lastHadFix = (GpsClient.getLastFix() ~= nil)
             while not shouldExit do
+                local delay = GpsClient.FAIL_BACKOFF or 10
                 if not Transport.hasWireless() then
                     if Transport.openWireless() then
                         os.queueEvent("cave_gps_refreshed")
                     end
                 end
                 if Transport.hasWireless() then
-                    pcall(GpsClient.pingPresence, settings)
-                    pcall(GpsClient.pushBackgroundFix, settings, 1.0)
-                    os.queueEvent("cave_gps_refreshed")
+                    local now = os.epoch and os.epoch("utc") or 0
+                    if lastPresenceAt == 0 or (now - lastPresenceAt) >= 10000 then
+                        pcall(GpsClient.pingPresence, settings)
+                        lastPresenceAt = now
+                    end
+                    local okFix, fix, sent = pcall(GpsClient.pushBackgroundFix, settings, 1.0)
+                    local hasNow = okFix and (fix ~= nil)
+                    if hasNow then
+                        delay = GpsClient.CHECK_INTERVAL or 2
+                    end
+                    if hasNow ~= lastHadFix or (okFix and sent) then
+                        lastHadFix = hasNow
+                        os.queueEvent("cave_gps_refreshed")
+                    end
                 end
-                os.sleep(10)
+                os.sleep(delay)
             end
         end,
         function()

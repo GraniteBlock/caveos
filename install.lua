@@ -61,6 +61,7 @@ local POCKET_FILES = {
     "cave/casino/family_tables.lua",
     "cave/casino/kiosk.lua",
     "cave/apps/tables.lua",
+    "cave/desktop/os.lua",
     "startup.lua",
     "cave/tests/test_app_store.lua",
     "cave/tests/test_runner.lua",
@@ -142,19 +143,41 @@ local function pickRole()
     term.setBackgroundColor(colors.black)
     term.clear()
     term.setCursorPos(1, 1)
+    term.setTextColor(colors.yellow)
+    print("+------------------------------+")
     term.setTextColor(colors.lime)
-    print("CaveOS Installer v1.5.5")
+    print("|  CaveCorp Installer v1.5.13  |")
+    term.setTextColor(colors.yellow)
+    print("+------------------------------+")
     term.setTextColor(colors.white)
     print("")
     print("Choose this computer's role:")
-    print("  1. CaveOS (Pocket Player)" .. (recommended == 1 and "  [rec]" or ""))
-    print("  2. Home Server Hub (only 1)" .. (recommended == 2 and "  [rec]" or ""))
-    print("  3. Wired Worker Node")
-    print("  4. GPS Tower Host (need 4)")
-    print("  5. CaveCasino Table (Monitors)")
-    print("  Q. Cancel")
+    local roles = {
+        { n = "1", lbl = "CaveOS (Pocket Player)", rec = (recommended == 1) },
+        { n = "2", lbl = "Home Server Hub (only 1)", rec = (recommended == 2) },
+        { n = "3", lbl = "Wired Worker Node", rec = false },
+        { n = "4", lbl = "GPS Tower Host (need 4)", rec = false },
+        { n = "5", lbl = "CaveTable (Monitors)", rec = false },
+        { n = "6", lbl = "CaveDesktop OS (PC/Touch)", rec = false },
+    }
+    for i = 1, #roles do
+        local r = roles[i]
+        term.setTextColor(colors.cyan)
+        write("  [" .. r.n .. "] ")
+        term.setTextColor(colors.white)
+        write(r.lbl)
+        if r.rec then
+            term.setTextColor(colors.yellow)
+            write(" [REC]")
+        end
+        print("")
+    end
+    term.setTextColor(colors.lightGray)
+    print("  [Q] Cancel")
     print("")
-    write("Select [1-5]: ")
+    term.setTextColor(colors.yellow)
+    write("Select [1-6]: ")
+    term.setTextColor(colors.white)
     while true do
         local ev, k = os.pullEvent()
         if ev == "char" then
@@ -164,6 +187,7 @@ local function pickRole()
             if c == "3" then return "worker" end
             if c == "4" then return "gps" end
             if c == "5" then return "casino" end
+            if c == "6" then return "desktop" end
             if c == "q" then return nil end
         elseif ev == "key" then
             if k == keys.escape then return nil end
@@ -192,7 +216,7 @@ if not role then
     return
 end
 
-local files = (role == "pocket" or role == "casino") and POCKET_FILES or SERVER_FILES
+local files = (role == "pocket" or role == "casino" or role == "desktop") and POCKET_FILES or SERVER_FILES
 local localSource = detectLocalDisk()
 local baseUrl = cliBaseUrl or DEFAULT_BASE_URL
 
@@ -302,7 +326,7 @@ if role == "gps" then
     local gz = readCoord("Z")
     writeAtomic("/cave_data/gps_host.tbl", textutils.serialize({ x = gx, y = gy, z = gz }))
 end
-writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.5.5" }))
+writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.5.13" }))
 
 term.setTextColor(colors.lime)
 print("")
@@ -318,6 +342,8 @@ elseif role == "gps" then
     print("Tip: Build 4 towers (3 flat, 1 higher) & chunk-load them.")
 elseif role == "casino" then
     print("Tip: Attach 1+ Advanced Monitors (+ optional Ender Modem).")
+elseif role == "desktop" then
+    print("Tip: Use on an Advanced PC (+ optional Monitor & Ender Modem).")
 end
 print("")
 write("Reboot now? [Y/n]: ")

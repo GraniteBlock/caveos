@@ -88,6 +88,13 @@ function AppStoreTests.run(assertFn)
     local wSide = Transport.findWirelessModem()
     _G.peripheral = oldPeriph
     assertFn(wSide == "back", "Wireless modem detected via hasType even when getType differs")
+
+    local GpsClient = require("cave.os.gps_client")
+    local f0 = { x = 10, y = 64, z = 20 }
+    assertFn(GpsClient.shouldSendFix(nil, f0, 0, 1000, 3, 60000) == true, "GPS sends initial fix immediately")
+    assertFn(GpsClient.shouldSendFix(f0, { x = 12, y = 64, z = 21 }, 1000, 5000, 3, 60000) == false, "GPS skips sub-3-block move inside keep-alive window")
+    assertFn(GpsClient.shouldSendFix(f0, { x = 13, y = 64, z = 20 }, 1000, 3000, 3, 60000) == true, "GPS sends when moved >= 3 blocks")
+    assertFn(GpsClient.shouldSendFix(f0, { x = 10, y = 64, z = 20 }, 1000, 61000, 3, 60000) == true, "GPS sends stationary keep-alive after 60s")
 end
 
 return AppStoreTests

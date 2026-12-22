@@ -112,17 +112,18 @@ function SettingsUI.run(settings, theme)
         local _, h = term.getSize()
         term.setBackgroundColor(theme.interface.background)
         term.clear()
-        writePad(1, " Settings", theme.interface.text, theme.interface.panel)
+        writePad(1, " CaveCorp Settings", colors.black, colors.yellow)
+        writePad(2, " " .. string.rep("-", 24), theme.interface.muted, theme.interface.background)
         for i = 1, #items do
             local isSel = (i == cursor)
             writePad(2 + i, (isSel and " > " or "   ") .. items[i].label,
-                isSel and theme.interface.accent or theme.interface.text,
-                isSel and theme.interface.panel or theme.interface.background)
+                isSel and colors.black or theme.interface.text,
+                isSel and colors.yellow or theme.interface.background)
         end
         if status ~= "" then
-            writePad(h - 1, " " .. status, theme.interface.accent, theme.interface.background)
+            writePad(h - 1, " * " .. status, colors.lime, theme.interface.background)
         end
-        writePad(h, " Enter=Toggle  Q=Back", theme.interface.text, theme.interface.panel)
+        writePad(h, " Enter=Toggle  [Q]Back", theme.interface.text, theme.interface.panel)
         require("cave.os.notify").drawBanner(term, theme)
 
         local ev, a, b, c = os.pullEvent()

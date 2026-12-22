@@ -38,17 +38,17 @@ function FilesApp.run(theme)
 
         term.setBackgroundColor(theme.interface.background)
         term.clear()
-        writePad(1, " Files /" .. dir, theme.interface.text, theme.interface.panel)
+        writePad(1, " CaveCorp Files /" .. dir, colors.black, colors.cyan)
         for i = 1, visible do
             local e = entries[scroll + i]
             if not e then break end
             local isSel = (scroll + i == cursor)
-            local prefix = e.isDir and "[D] " or "    "
+            local prefix = e.isDir and "[DIR] " or "      "
             writePad(1 + i, (isSel and ">" or " ") .. prefix .. e.name,
-                isSel and theme.interface.accent or (e.isDir and theme.interface.muted or theme.interface.text),
-                isSel and theme.interface.panel or theme.interface.background)
+                isSel and colors.black or (e.isDir and colors.cyan or theme.interface.text),
+                isSel and colors.cyan or theme.interface.background)
         end
-        writePad(h, " Enter=Open  Q=Back", theme.interface.text, theme.interface.panel)
+        writePad(h, " Enter=Open  [Q]Back", theme.interface.text, theme.interface.panel)
         require("cave.os.notify").drawBanner(term, theme)
 
         local ev, a = os.pullEvent()

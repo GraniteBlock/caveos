@@ -1,5 +1,5 @@
 -- cave/apps/tables.lua
--- CaveOS Phone App: Connect to nearby CaveCasino Monitor Tables!
+-- CaveOS Phone App: Connect to nearby CaveTable Monitor Tables!
 -- Serves TWO purposes:
 --   1. Link your CaveCoins (CC) wallet safely without typing passwords onto public monitors.
 --   2. Hold PRIVATE CARDS & PRIVATE CONTROLS on your Phone for Tabletop UNO & Table Poker!
@@ -65,6 +65,7 @@ function TablesApp.run(settings, theme)
     local priv = nil
     local cursor = 1
     local unoScroll = 1
+    local unoCursor = 1
     local liarQty, liarFace = 1, 2
     local gfScroll, gfRankIdx = 1, 1
     local status = ""
@@ -98,6 +99,7 @@ function TablesApp.run(settings, theme)
                                 side = s.side,
                                 game = s.game,
                                 code = s.code,
+                                linkedUser = s.linkedUser,
                                 near = true,
                             }
                         end
@@ -111,8 +113,16 @@ function TablesApp.run(settings, theme)
                         if not seen[key] then
                             seen[key] = true
                             tables[#tables + 1] = {
-                                kioskID = s.kioskID, side = s.side, game = s.game, code = s.code, near = false,
+                                kioskID = s.kioskID, side = s.side, game = s.game, code = s.code,
+                                linkedUser = s.linkedUser, near = false,
                             }
+                        else
+                            for ti = 1, #tables do
+                                if tostring(tables[ti].kioskID) .. ":" .. tostring(tables[ti].side) == key then
+                                    tables[ti].linkedUser = s.linkedUser
+                                    break
+                                end
+                            end
                         end
                     end
                     if p.activeLink and not activeLink then activeLink = p.activeLink end
@@ -125,28 +135,32 @@ function TablesApp.run(settings, theme)
     end
 
     local function doConnect(kioskID, side, code)
-        if not kioskID and code then
+        local targetEntry = nil
+        if kioskID and side then
             for i = 1, #tables do
-                if tables[i].code == tostring(code) then kioskID = tables[i].kioskID; side = tables[i].side; break end
+                if tables[i].kioskID == kioskID and tables[i].side == side then targetEntry = tables[i]; break end
+            end
+        elseif code then
+            for i = 1, #tables do
+                if tables[i].code == tostring(code) then
+                    kioskID = tables[i].kioskID; side = tables[i].side; targetEntry = tables[i]; break
+                end
             end
         end
-        if kioskID then
-            pcall(Transport.send, kioskID, {
-                type = "table_seat_join", side = side, code = code, username = settings.username,
-            }, tProto)
-            activeLink = { kioskID = kioskID, side = side, code = code, balance = ccBal, canCoins = canCoins }
+        local myLower = tostring(settings.username or ""):lower()
+        if targetEntry and targetEntry.linkedUser and tostring(targetEntry.linkedUser):lower() ~= myLower then
+            status = "In use by " .. tostring(targetEntry.linkedUser)
+            return
         end
         if hubOk and net.serverID then
             ClientNet.send(net, "casino_link_table", { kioskID = kioskID, side = side, code = code })
-            local dl = os.startTimer(2.0)
+            local dl = os.startTimer(2.5)
+            local gotReply = false
             while true do
                 local ev, a, b, c = os.pullEvent()
                 if ev == "rednet_message" then
-                    if c == tProto and type(b) == "table" and b.type == "table_seat_joined" then
-                        activeLink = activeLink or {}; activeLink.kioskID = b.kioskID; activeLink.side = b.side; activeLink.code = b.code
-                    elseif c == tProto and type(b) == "table" and b.type == "table_private" then
-                        priv = b.payload
-                    elseif a == net.serverID and type(b) == "table" and b.type == "casino_link_result" then
+                    if a == net.serverID and type(b) == "table" and b.type == "casino_link_result" then
+                        gotReply = true
                         local p = b.payload or {}
                         if b.success and p.linked then
                             activeLink = {
@@ -158,7 +172,7 @@ function TablesApp.run(settings, theme)
                                 type = "table_seat_join", side = p.side, code = code, username = settings.username,
                             }, tProto)
                         else
-                            status = tostring(p.message or status)
+                            status = tostring(p.message or "Could not link table")
                         end
                         break
                     end
@@ -166,6 +180,15 @@ function TablesApp.run(settings, theme)
                     break
                 end
             end
+            if not gotReply then
+                status = "Hub timeout - try again"
+            end
+        elseif kioskID then
+            pcall(Transport.send, kioskID, {
+                type = "table_seat_join", side = side, code = code, username = settings.username,
+            }, tProto)
+            activeLink = { kioskID = kioskID, side = side, code = code, balance = ccBal, canCoins = canCoins }
+            status = "Connected (offline seat)"
         end
     end
 
@@ -182,58 +205,146 @@ function TablesApp.run(settings, theme)
     refreshTables()
     local hbTimer = os.startTimer(config.network.heartbeatInterval)
 
+    local UNO_NAMES = { R = "RED", Y = "YEL", G = "GRN", B = "BLU", W = "WILD" }
+    local function unoShort(val)
+        val = tostring(val or "")
+        if val == "SKP" then return "SK"
+        elseif val == "REV" then return "RV"
+        elseif val == "WLD" or val == "WILD" then return "WD"
+        elseif val == "+4" or val == "+2" then return val
+        elseif #val == 1 then return " " .. val
+        else return val:sub(1, 2) end
+    end
+
+    local function drawMiniUnoCard(cx, cy, card, okPlay, isSel)
+        local bg = UNO_BG[card.c] or colors.black
+        local fg = UNO_FG[card.c] or colors.white
+        if card.c == "W" then fg = colors.magenta end
+        local topBg = isSel and (card.c == "Y" and colors.white or colors.yellow) or bg
+        local topFg = isSel and colors.black or (okPlay and fg or bg)
+        local topTxt = isSel and "==" or (okPlay and "--" or "  ")
+        local botTxt = isSel and "^^" or (okPlay and ".." or "  ")
+        term.setCursorPos(cx, cy)
+        term.setBackgroundColor(topBg); term.setTextColor(topFg)
+        term.write(topTxt)
+        term.setCursorPos(cx, cy + 1)
+        term.setBackgroundColor(bg); term.setTextColor(fg)
+        term.write(unoShort(card.v))
+        term.setCursorPos(cx, cy + 2)
+        term.setBackgroundColor(topBg); term.setTextColor(topFg)
+        term.write(botTxt)
+    end
+
+    local function drawPhoneCard(cx, cy, code)
+        if not code or code == "--" or code == "__" then
+            term.setBackgroundColor(colors.green); term.setTextColor(colors.lime)
+            term.setCursorPos(cx, cy);     term.write("+---+")
+            term.setCursorPos(cx, cy + 1); term.write("| . |")
+            term.setCursorPos(cx, cy + 2); term.write("+---+")
+            return
+        end
+        if code == "??" then
+            term.setBackgroundColor(colors.blue); term.setTextColor(colors.lightBlue)
+            term.setCursorPos(cx, cy);     term.write("/###\\")
+            term.setCursorPos(cx, cy + 1); term.write("|*C*|")
+            term.setCursorPos(cx, cy + 2); term.write("\\###/")
+            return
+        end
+        local r = tostring(code):sub(1, 1)
+        local s = tostring(code):sub(2, 2)
+        local dispR = (r == "T") and "10" or r
+        local isRed = (s == "H" or s == "D")
+        local fg = isRed and colors.red or colors.black
+        term.setBackgroundColor(colors.white)
+        term.setCursorPos(cx, cy)
+        term.setTextColor(fg); term.write(dispR)
+        term.setTextColor(colors.lightGray); term.write(string.rep(" ", 5 - #dispR))
+        term.setCursorPos(cx, cy + 1)
+        term.setTextColor(colors.lightGray); term.write("| ")
+        term.setTextColor(fg); term.write(s)
+        term.setTextColor(colors.lightGray); term.write(" |")
+        term.setCursorPos(cx, cy + 2)
+        term.setTextColor(colors.lightGray); term.write(string.rep(" ", 5 - #dispR))
+        term.setTextColor(fg); term.write(dispR)
+    end
+
     local function drawConnectedScreen()
         local w, h = term.getSize()
         local g = priv and priv.game or ""
         if g == "table_uno" then
-            writePad(1, " UNO Hand #" .. tostring(priv.code or ""), colors.black, colors.red)
             local top = priv.topCard
-            local topStr = top and (tostring(priv.activeColor) .. " " .. tostring(top.v)) or "Waiting..."
-            writePad(2, " Top: " .. topStr .. " | " .. (priv.isMyTurn and "YOUR TURN!" or ("Wait:" .. tostring(priv.turnName or ""))),
+            local topBg = UNO_BG[priv.activeColor] or colors.red
+            local topFg = UNO_FG[priv.activeColor] or colors.white
+            writePad(1, " UNO Hand #" .. tostring(priv.code or "") .. "  " .. tostring(#(priv.hand or {})) .. " cards", topFg, topBg)
+            local topStr = top and (tostring(UNO_NAMES[priv.activeColor] or priv.activeColor) .. " " .. tostring(top.v)) or "Wait..."
+            writePad(2, " Top:" .. topStr .. " | " .. (priv.isMyTurn and "YOUR TURN!" or tostring(priv.turnName or "Wait"):sub(1, 7)),
                 priv.isMyTurn and colors.lime or colors.yellow, colors.black)
             writePad(3, " " .. tostring(priv.lastAction or ""):sub(1, w - 2), theme.interface.muted, theme.interface.background)
 
             if not priv.started then
-                writePad(7, priv.winner and (" WINNER: " .. priv.winner .. "!") or " Seated at UNO Table!", colors.lime, theme.interface.background)
+                writePad(7, priv.winner and (" *** WINNER: " .. priv.winner .. "! ***") or " Seated at UNO Table!", colors.lime, theme.interface.background)
                 writePad(10, "  [S] START UNO ROUND", colors.black, colors.lime)
             elseif priv.needWildColor then
                 writePad(5, " PICK WILD COLOR:", colors.yellow, theme.interface.background)
-                writePad(7, " [1] RED", colors.white, colors.red)
-                writePad(9, " [2] YELLOW", colors.black, colors.yellow)
-                writePad(11, " [3] GREEN", colors.black, colors.lime)
-                writePad(13, " [4] BLUE", colors.white, colors.blue)
+                writePad(7, "  [1] RED", colors.white, colors.red)
+                writePad(9, "  [2] YELLOW", colors.black, colors.yellow)
+                writePad(11, "  [3] GREEN", colors.black, colors.lime)
+                writePad(13, "  [4] BLUE", colors.white, colors.blue)
             else
                 local hand = priv.hand or {}
-                local perPage = 3
-                if unoScroll > math.max(1, #hand) then unoScroll = 1 end
-                for idx = 0, perPage - 1 do
-                    local hi = unoScroll + idx
+                local perPage = 16 -- 8 cards/row x 2 rows of 2x3 mini-cards!
+                if #hand == 0 then
+                    unoScroll = 1; unoCursor = 1
+                else
+                    if unoCursor < 1 then unoCursor = 1 end
+                    if unoCursor > #hand then unoCursor = #hand end
+                    unoScroll = math.floor((unoCursor - 1) / perPage) * perPage + 1
+                end
+                for slot = 0, perPage - 1 do
+                    local hi = unoScroll + slot
                     local card = hand[hi]
-                    local startY = 5 + (idx * 3)
-                    if card and startY + 2 <= h - 2 then
-                        local okPlay = (priv.playable and priv.playable[hi])
-                        local bg = UNO_BG[card.c] or colors.gray
-                        local fg = UNO_FG[card.c] or colors.white
-                        local bCol = okPlay and colors.yellow or colors.white
-                        writePad(startY,     string.format(" +-------+ "), bCol, bg)
-                        writePad(startY + 1, string.format(" | %s %-3s | %s", tostring(card.c), tostring(card.v), okPlay and "<PLAY>" or ""), fg, bg)
-                        writePad(startY + 2, string.format(" +-------+ "), bCol, bg)
+                    if card then
+                        local row = math.floor(slot / 8)
+                        local col = slot % 8
+                        local cx = 2 + col * 3
+                        local cy = 5 + row * 4
+                        local okPlay = (priv.playable and priv.playable[hi]) == true
+                        local isSel = (hi == unoCursor)
+                        drawMiniUnoCard(cx, cy, card, okPlay, isSel)
                     end
                 end
-                writePad(14, " [<]Prev [>]Next (" .. #hand .. " cards)", theme.interface.muted, theme.interface.panel)
-                writePad(15, " [W]DRAW  [U]UNO!  [K]CATCH", colors.black, colors.yellow)
+                -- Selected card preview banner on row 13
+                local selCard = hand[unoCursor]
+                if selCard then
+                    local okSel = (priv.playable and priv.playable[unoCursor]) == true
+                    local sBg = UNO_BG[selCard.c] or colors.black
+                    local sFg = UNO_FG[selCard.c] or colors.white
+                    if selCard.c == "W" then sFg = colors.magenta end
+                    local cName = UNO_NAMES[selCard.c] or selCard.c
+                    local hint = okSel and "Ent=PLAY" or (priv.isMyTurn and "No match" or "Wait")
+                    writePad(13, string.format(" >[%s %s] %s", cName, tostring(selCard.v), hint), sFg, sBg)
+                else
+                    writePad(13, " (No cards)", theme.interface.muted, theme.interface.background)
+                end
+                local totalPg = math.max(1, math.ceil(#hand / perPage))
+                local curPg = math.floor((unoScroll - 1) / perPage) + 1
+                writePad(15, string.format(" [<]Prev  %d/%d  Next[>]", curPg, totalPg), theme.interface.text, theme.interface.panel)
+                writePad(17, " [W]DRAW [U]UNO! [K]CATCH", colors.black, colors.yellow)
             end
             writePad(h, " [D]Disconnect [Q]Back", theme.interface.text, theme.interface.panel)
         elseif g == "table_poker" then
-            writePad(1, " Hold'em Hand #" .. tostring(activeLink.side or ""), colors.black, colors.green)
+            writePad(1, " Hold'em Seat #" .. tostring(activeLink.side or ""), colors.black, colors.yellow)
             writePad(2, string.format(" Stack:%d  Pot:%d [%s]", tonumber(priv.stack or 0), tonumber(priv.pot or 0), tostring(priv.street or ""):upper()),
                 colors.yellow, colors.black)
+            -- Felt background band for crisp framed hole cards
+            for ry = 3, 11 do writePad(ry, "", colors.white, colors.green) end
+            writePad(4, "  YOUR SECRET HOLE CARDS:", colors.yellow, colors.green)
             local h1 = (priv.hole and priv.hole[1]) or "--"
             local h2 = (priv.hole and priv.hole[2]) or "--"
-            writePad(4, " YOUR SECRET CARDS:", colors.white, theme.interface.background)
-            writePad(6, string.format("   [ %s ]   [ %s ]", tostring(h1), tostring(h2)), colors.black, colors.white)
-            writePad(8, " Rank: " .. tostring(priv.rankName or ""), colors.lime, theme.interface.background)
-            writePad(10, " " .. tostring(priv.lastAction or ""):sub(1, w - 2), theme.interface.muted, theme.interface.background)
+            drawPhoneCard(6, 6, h1)
+            drawPhoneCard(15, 6, h2)
+            writePad(10, " Rank: " .. tostring(priv.rankName or "Waiting"), colors.lime, colors.green)
+            writePad(11, " " .. tostring(priv.lastAction or ""):sub(1, w - 2), colors.white, colors.black)
 
             if priv.canDeal then
                 writePad(13, "  [S] DEAL NEXT HAND", colors.black, colors.lime)
@@ -241,9 +352,9 @@ function TablesApp.run(settings, theme)
             elseif priv.isMyTurn then
                 local toCall = math.floor(tonumber(priv.toCall) or 0)
                 local potAmt = math.max(priv.bb or 10, math.floor((priv.pot or 20) / 2))
-                writePad(12, " >>> YOUR TURN! <<<", colors.black, colors.yellow)
-                writePad(14, " [1]Fold  " .. (toCall == 0 and "[2]Check" or ("[2]Call " .. toCall)), colors.white, colors.black)
-                writePad(15, " [3]Bet " .. potAmt .. "  [4]All-In", colors.lime, colors.black)
+                writePad(13, " >>> YOUR TURN! <<<", colors.black, colors.yellow)
+                writePad(15, " [1]Fold  " .. (toCall == 0 and "[2]Check" or ("[2]Call " .. toCall)), colors.white, colors.black)
+                writePad(16, " [3]Bet " .. potAmt .. "  [4]All-In", colors.lime, colors.black)
             else
                 writePad(14, " Turn: " .. tostring(priv.turnName or "Waiting..."), colors.lightGray, theme.interface.background)
             end
@@ -304,7 +415,7 @@ function TablesApp.run(settings, theme)
             writePad(1, " Wallet Linked to Table", colors.black, colors.lime)
             writePad(3, " Table: #" .. tostring(activeLink.kioskID) .. " (" .. tostring(activeLink.side) .. ")", theme.interface.text, theme.interface.background)
             writePad(5, " Player: " .. tostring(settings.username), theme.interface.muted, theme.interface.background)
-            local balLine = activeLink.canCoins and (" Balance: " .. tostring(activeLink.balance or ccBal) .. " CC") or " Chips / Private Mode"
+            local balLine = activeLink.canCoins and (" Balance: C$" .. tostring(activeLink.balance or ccBal)) or " Chips / Private Mode"
             writePad(7, balLine, activeLink.canCoins and colors.yellow or colors.lightBlue, theme.interface.background)
             writePad(10, " Walk up & tap games on", theme.interface.muted, theme.interface.background)
             writePad(11, " the monitor tabletop!", theme.interface.muted, theme.interface.background)
@@ -321,8 +432,8 @@ function TablesApp.run(settings, theme)
         if activeLink then
             drawConnectedScreen()
         else
-            writePad(1, " Nearby Casino Tables", colors.black, colors.lime)
-            local balTxt = hubOk and (canCoins and ("Wallet: " .. ccBal .. " CC") or "Coins locked (CH/Priv ok)") or "Offline (Direct Tables ok)"
+            writePad(1, " Nearby CaveTable", colors.black, colors.lime)
+            local balTxt = hubOk and (canCoins and ("Wallet: C$" .. ccBal) or "Coins locked (CH/Priv ok)") or "Offline (Direct Tables ok)"
             writePad(2, " " .. balTxt, canCoins and colors.yellow or colors.lightBlue, theme.interface.background)
             writePad(4, " [C] Link by 4-Digit Code", colors.lime, theme.interface.background)
 
@@ -330,12 +441,18 @@ function TablesApp.run(settings, theme)
                 writePad(7, " No monitor tables found.", theme.interface.muted, theme.interface.background)
                 writePad(8, " Tap [R] to scan again.", theme.interface.muted, theme.interface.background)
             else
+                local myLower = tostring(settings.username or ""):lower()
                 for i = 1, math.min(#tables, h - 8) do
                     local t = tables[i]
                     local sel = (i == cursor)
                     local nearTag = t.near and "*" or " "
-                    local line = string.format("%s%s%-5s %-8s #%s", sel and ">" or " ", nearTag, tostring(t.side):sub(1, 5), tostring(t.game):sub(1, 8), tostring(t.code))
-                    writePad(5 + i, line, sel and colors.black or theme.interface.text, sel and theme.interface.accent or theme.interface.background)
+                    local ownerTag = "FREE"
+                    if t.linkedUser and t.linkedUser ~= "" then
+                        ownerTag = (t.linkedUser:lower() == myLower) and "YOU" or tostring(t.linkedUser):sub(1, 5)
+                    end
+                    local line = string.format("%s%s%-4s %-6s #%s %s", sel and ">" or " ", nearTag, tostring(t.side):sub(1, 4), tostring(t.game):sub(1, 6), tostring(t.code), ownerTag)
+                    local rowFg = sel and colors.black or ((ownerTag ~= "FREE" and ownerTag ~= "YOU") and colors.orange or theme.interface.text)
+                    writePad(5 + i, line, rowFg, sel and theme.interface.accent or theme.interface.background)
                 end
             end
             if status ~= "" then writePad(h - 1, " " .. status:sub(1, w - 2), colors.orange, theme.interface.background) end
@@ -348,8 +465,11 @@ function TablesApp.run(settings, theme)
             if hubOk and net.serverID then ClientNet.send(net, "heartbeat", {}) end
             hbTimer = os.startTimer(config.network.heartbeatInterval)
         elseif ev == "rednet_message" then
-            if c == tProto and type(b) == "table" and b.type == "table_private" then
-                priv = b.payload
+            if c == tProto and type(b) == "table" and b.type == "table_private" and activeLink then
+                local pp = b.payload
+                if pp and (not pp.side or pp.side == activeLink.side) and (not activeLink.kioskID or a == activeLink.kioskID) then
+                    priv = pp
+                end
                 if priv and priv.game == "table_liars" then
                     local bq = math.floor(tonumber(priv.bidQty) or 0)
                     local bf = math.floor(tonumber(priv.bidFace) or 2)
@@ -388,9 +508,22 @@ function TablesApp.run(settings, theme)
                         elseif ch == "3" then sendTableAct("uno_color", "G")
                         elseif ch == "4" then sendTableAct("uno_color", "B") end
                     else
+                        local hand = priv.hand or {}
+                        local num = tonumber(ch)
                         if ch == "w" then sendTableAct("uno_draw")
                         elseif ch == "u" then sendTableAct("uno_call")
-                        elseif ch == "k" then sendTableAct("uno_catch") end
+                        elseif ch == "k" then sendTableAct("uno_catch")
+                        elseif ch == " " and hand[unoCursor] then sendTableAct("uno_play", unoCursor)
+                        elseif num and num >= 1 and num <= 8 and hand[unoScroll + num - 1] then
+                            unoCursor = unoScroll + num - 1
+                            sendTableAct("uno_play", unoCursor)
+                        elseif ch == "[" and #hand > 0 then
+                            unoCursor = math.max(1, unoCursor - 16)
+                            unoScroll = math.floor((unoCursor - 1) / 16) * 16 + 1
+                        elseif ch == "]" and #hand > 0 then
+                            unoCursor = math.min(#hand, unoCursor + 16)
+                            unoScroll = math.floor((unoCursor - 1) / 16) * 16 + 1
+                        end
                     end
                 elseif g == "table_poker" then
                     if ch == "s" and priv.canDeal then sendTableAct("lpk_deal")
@@ -435,6 +568,16 @@ function TablesApp.run(settings, theme)
                 if activeLink then doUnlink() end
                 if hubOk then ClientNet.disconnect(net) end
                 return
+            elseif activeLink and priv and priv.game == "table_uno" and priv.started and not priv.needWildColor then
+                local hand = priv.hand or {}
+                if #hand > 0 then
+                    if a == keys.left then unoCursor = (unoCursor > 1) and (unoCursor - 1) or #hand
+                    elseif a == keys.right then unoCursor = (unoCursor < #hand) and (unoCursor + 1) or 1
+                    elseif a == keys.up then unoCursor = math.max(1, unoCursor - 8)
+                    elseif a == keys.down then unoCursor = math.min(#hand, unoCursor + 8)
+                    elseif a == keys.enter and hand[unoCursor] then sendTableAct("uno_play", unoCursor) end
+                    unoScroll = math.floor((unoCursor - 1) / 16) * 16 + 1
+                end
             elseif not activeLink then
                 if a == keys.up and #tables > 0 then cursor = cursor > 1 and cursor - 1 or #tables
                 elseif a == keys.down and #tables > 0 then cursor = cursor < #tables and cursor + 1 or 1
@@ -454,24 +597,36 @@ function TablesApp.run(settings, theme)
                         elseif c == 9 then sendTableAct("uno_color", "Y")
                         elseif c == 11 then sendTableAct("uno_color", "G")
                         elseif c == 13 then sendTableAct("uno_color", "B") end
-                    elseif c >= 5 and c <= 14 then
-                        local idx = unoScroll + (c - 5)
-                        if priv.hand and priv.hand[idx] then sendTableAct("uno_play", idx) end
-                    elseif c == 16 then
-                        local handLen = #(priv.hand or {})
-                        if b <= 9 and unoScroll > 1 then unoScroll = math.max(1, unoScroll - 10)
-                        elseif b > 9 and unoScroll + 10 <= handLen then unoScroll = unoScroll + 10 end
-                    elseif c == 17 then
-                        if b <= 8 then sendTableAct("uno_draw")
-                        elseif b <= 16 then sendTableAct("uno_call")
-                        else sendTableAct("uno_catch") end
+                    else
+                        local hand = priv.hand or {}
+                        local rowHit = nil
+                        if c >= 5 and c <= 7 then rowHit = 0
+                        elseif c >= 9 and c <= 11 then rowHit = 1 end
+                        if rowHit ~= nil and b >= 2 and b <= 24 and ((b - 2) % 3) < 2 then
+                            local colHit = math.floor((b - 2) / 3)
+                            local idx = unoScroll + rowHit * 8 + colHit
+                            if hand[idx] then
+                                local okPlay = (priv.playable and priv.playable[idx]) == true
+                                local wasSel = (unoCursor == idx)
+                                unoCursor = idx
+                                if okPlay or wasSel then sendTableAct("uno_play", idx) end
+                            end
+                        elseif c == 15 and #hand > 0 then
+                            if b <= 9 then unoCursor = math.max(1, unoCursor - 16)
+                            elseif b >= 16 then unoCursor = math.min(#hand, unoCursor + 16) end
+                            unoScroll = math.floor((unoCursor - 1) / 16) * 16 + 1
+                        elseif c == 17 then
+                            if b <= 8 then sendTableAct("uno_draw")
+                            elseif b <= 16 then sendTableAct("uno_call")
+                            else sendTableAct("uno_catch") end
+                        end
                     end
                 elseif g == "table_poker" then
                     if priv.canDeal and c == 13 then sendTableAct("lpk_deal")
                     elseif priv.canDeal and c == 15 then sendTableAct("lpk_rebuy")
-                    elseif priv.isMyTurn and c == 14 then
-                        if b <= 10 then sendTableAct("lpk_fold") else sendTableAct("lpk_call") end
                     elseif priv.isMyTurn and c == 15 then
+                        if b <= 10 then sendTableAct("lpk_fold") else sendTableAct("lpk_call") end
+                    elseif priv.isMyTurn and c == 16 then
                         if b <= 13 then
                             local minT = math.max((priv.currentBet or 0) + (priv.minRaise or priv.bb or 10), priv.bb or 10)
                             local potAmt = math.max(minT, math.floor((priv.pot or 20) / 2))
@@ -516,7 +671,7 @@ function TablesApp.run(settings, theme)
                     elseif b <= 15 then local code = promptCode(theme); if code then doConnect(nil, nil, code) end
                     elseif b <= 22 then refreshTables(); status = "Scanned"
                     else if hubOk then ClientNet.disconnect(net) end return end
-                elseif c >= 6 and c < 6 + #tables then
+                elseif c >= 6 and c < 6 + math.min(#tables, h - 8) then
                     local idx = c - 5
                     if cursor == idx then local t = tables[idx]; doConnect(t.kioskID, t.side, t.code) else cursor = idx end
                 end

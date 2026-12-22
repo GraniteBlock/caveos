@@ -176,8 +176,8 @@ function Notify.drawBanner(target, theme)
         body = body:sub(1, w)
     end
     t.setCursorPos(1, 2)
-    t.setBackgroundColor(colors.gray)
-    t.setTextColor(colors.white)
+    t.setBackgroundColor(colors.black)
+    t.setTextColor(isBroadcast and colors.yellow or colors.white)
     t.write(body)
     return true
 end

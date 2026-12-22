@@ -1,5 +1,5 @@
 -- cave/casino/poker.lua
--- Responsive touchscreen-only Poker for CaveCasino Monitors + Private Pocket Phone Hands!
+-- Responsive touchscreen-only Poker for CaveTable Monitors + Private Pocket Phone Hands!
 -- Supports:
 --   1. Table Poker (1+ Monitors sharing the public felt table, while connected Phones hold private Hole Cards!)
 --   2. Hub Online Poker (cave.server.poker multiplayer across monitors & Pocket Phones)
@@ -328,76 +328,110 @@ function CasinoPoker.drawPokerTable(st, kState, snap, isLocal)
     end
 
     local seats = snap.seats or {}
-    local colW = math.max(8, math.floor((w - 2) / math.max(1, math.min(3, #seats))))
-    for i = 1, math.min(6, #seats) do
-        local s = seats[i]
-        local r = (i <= 3) and 0 or 1; local c = ((i - 1) % 3)
-        local sx = 2 + c * colW; local sy = 4 + r * 2
-        if sx + colW - 1 <= w and sy + 1 <= h then
-            local bg = s.isTurn and colors.lime or colors.black
-            local fg = s.isTurn and colors.black or (s.folded and colors.gray or colors.white)
-            local lbl = (s.isDealer and "D:" or "") .. tostring(s.name or s.username):sub(1, colW - 3)
-            MonitorUI.fillRect(st, sx, sy, colW - 1, 1, bg); MonitorUI.writeAt(st, sx, sy, lbl, fg, bg)
-            local sub = s.allIn and "ALL-IN" or (s.folded and "FOLD" or (tostring(s.stack) .. (s.betRound > 0 and ("(" .. s.betRound .. ")") or "")))
-            MonitorUI.fillRect(st, sx, sy + 1, colW - 1, 1, colors.gray); MonitorUI.writeAt(st, sx, sy + 1, sub:sub(1, colW - 1), colors.yellow, colors.gray)
+    local perRow = (w >= 30) and 3 or ((w >= 20) and 2 or 1)
+    local seatCount = math.min(6, #seats)
+    local seatRows = (seatCount == 0) and 0 or math.ceil(seatCount / perRow)
+    local seatH = (h >= 18) and 2 or 1
+    local seatTop = (h >= 14) and 4 or 3
+    if seatCount > 0 then
+        local cols = math.min(perRow, seatCount)
+        local colW = math.max(6, math.floor((w - 2) / math.max(1, cols)))
+        for i = 1, seatCount do
+            local s = seats[i]
+            local r = math.floor((i - 1) / perRow)
+            local c = (i - 1) % perRow
+            local sx = 2 + c * colW
+            local sy = seatTop + r * seatH
+            local bw = math.min(colW - 1, w - sx + 1)
+            if bw >= 3 and sy <= h - 4 then
+                local bg = s.isTurn and colors.lime or colors.black
+                local fg = s.isTurn and colors.black or (s.folded and colors.gray or colors.white)
+                local lbl = (s.isDealer and "D:" or "") .. tostring(s.name or s.username):sub(1, math.max(1, bw - 2))
+                MonitorUI.fillRect(st, sx, sy, bw, 1, bg); MonitorUI.writeAt(st, sx, sy, lbl, fg, bg)
+                if seatH >= 2 and sy + 1 <= h - 4 then
+                    local sub = s.allIn and "ALL-IN" or (s.folded and "FOLD" or (tostring(s.stack) .. (s.betRound > 0 and ("(" .. s.betRound .. ")") or "")))
+                    MonitorUI.fillRect(st, sx, sy + 1, bw, 1, colors.gray); MonitorUI.writeAt(st, sx, sy + 1, sub:sub(1, bw), colors.yellow, colors.gray)
+                end
+            end
         end
     end
 
-    local seatRows = (#seats > 3) and 4 or 2
-    local boardY = 4 + seatRows + 1
-    MonitorUI.centerAt(st, 1, boardY, w, string.format("POT: %d   [%s]", tonumber(snap.pot or 0), tostring(snap.street):upper()), colors.yellow, colors.green)
-
+    local isWait = (snap.street == "waiting" or snap.street == "showdown")
+    local actRows = (isWait or (snap.isMyTurn and not snap.phonesHoldCards)) and 2 or 1
+    local statY = h - actRows
     local cw, ch = MonitorUI.cardDims(st)
-    local cardsY = boardY + 1
-    local cx0 = math.max(2, math.floor((w - (5 * cw + 4)) / 2) + 1)
-    for i = 1, 5 do
-        MonitorUI.drawCard(st, cx0 + (i - 1) * (cw + 1), cardsY, (snap.community and snap.community[i]) or "__")
-    end
+    if (5 * cw + 4) > w then cw = math.max(2, math.floor((w - 4) / 5)); ch = math.min(ch, 2) end
+    local boardY = math.min(statY - 2, seatTop + seatRows * seatH + ((h >= 16) and 1 or 0))
+    local potBannerW = math.min(w - 2, 28)
+    local potBannerX = math.max(1, math.floor((w - potBannerW) / 2) + 1)
+    MonitorUI.fillRect(st, potBannerX, boardY, potBannerW, 1, colors.black)
+    MonitorUI.centerAt(st, potBannerX, boardY, potBannerW, string.format("POT:%d  [%s]", tonumber(snap.pot or 0), tostring(snap.street):upper()), colors.yellow, colors.black)
 
-    -- Hide hole cards when phones hold them privately; multi-monitor direct seats still have optional [PEEK]
-    local myY = cardsY + ch + 1
-    if snap.phonesHoldCards then
-        MonitorUI.centerAt(st, 1, myY, w, "Private Hole Cards on Phones!", colors.cyan, colors.green)
-    else
-        local hole = snap.myHole or {}
-        local showCards = (st.pokerPeek == true)
-        MonitorUI.writeAt(st, 2, myY, "HOLE:", colors.white, colors.green)
-        if #hole == 2 then
-            MonitorUI.drawCard(st, 8, myY, showCards and hole[1] or "??")
-            MonitorUI.drawCard(st, 8 + cw + 1, myY, showCards and hole[2] or "??")
-            MonitorUI.addBtn(st, 8 + (cw + 1) * 2 + 1, myY, 7, 1, colors.cyan, colors.black, showCards and "HIDE" or "PEEK", "pk_toggle_peek", nil)
-        else
-            MonitorUI.writeAt(st, 8, myY, "-- --", colors.lightGray, colors.green)
+    local cardsY = boardY + 1
+    local availCardH = math.max(1, statY - cardsY - 1)
+    if ch > availCardH then ch = availCardH end
+    local cx0 = math.max(1, math.floor((w - (5 * cw + 4)) / 2) + 1)
+    if (5 * cw + 8) <= w and ch >= 3 and (cardsY + ch + 1) <= statY then
+        MonitorUI.drawDoubleBox(st, cx0 - 2, cardsY - 1, 5 * cw + 8, ch + 2, colors.yellow, colors.green)
+    end
+    for i = 1, 5 do
+        local cx = cx0 + (i - 1) * (cw + 1)
+        if cx + cw - 1 <= w then
+            MonitorUI.drawCard(st, cx, cardsY, (snap.community and snap.community[i]) or "__")
         end
     end
 
-    local statY = math.min(h - 3, myY + ch + 1)
+    local myY = cardsY + ch + ((h >= 18) and 1 or 0)
+    if myY < statY then
+        if snap.phonesHoldCards then
+            MonitorUI.centerAt(st, 1, myY, w, "Private Hole Cards on Phones!", colors.cyan, colors.green)
+        else
+            local hole = snap.myHole or {}
+            local showCards = (st.pokerPeek == true)
+            MonitorUI.writeAt(st, 2, myY, "HOLE:", colors.white, colors.green)
+            if #hole == 2 then
+                MonitorUI.drawCard(st, 8, myY, showCards and hole[1] or "??")
+                MonitorUI.drawCard(st, 8 + cw + 1, myY, showCards and hole[2] or "??")
+                local px = 8 + (cw + 1) * 2 + 1
+                if px + 5 <= w then
+                    MonitorUI.addBtn(st, px, myY, math.min(7, w - px + 1), 1, colors.cyan, colors.black, showCards and "HIDE" or "PEEK", "pk_toggle_peek", nil)
+                end
+            else
+                MonitorUI.writeAt(st, 8, myY, "-- --", colors.lightGray, colors.green)
+            end
+        end
+    end
+
     MonitorUI.fillRect(st, 1, statY, w, 1, colors.black)
     MonitorUI.centerAt(st, 1, statY, w, tostring(snap.lastAction or ""), colors.yellow, colors.black)
 
-    local isWait = (snap.street == "waiting" or snap.street == "showdown")
     if isWait then
-        local half = math.max(6, math.floor((w - 5) / 2))
         if #seats >= 2 then
-            MonitorUI.addBtn(st, 2, h - 1, w - 2, 1, colors.lime, colors.black, "DEAL NEXT HAND", isLocal and "lpk_deal" or "opk_deal", nil)
+            MonitorUI.addBtn(st, 2, h - 1, math.max(8, w - 2), 1, colors.lime, colors.black, "DEAL NEXT HAND", isLocal and "lpk_deal" or "opk_deal", nil)
         else
-            MonitorUI.centerAt(st, 1, h - 1, w, "Connect 2+ Phones (#" .. tostring(st.code) .. ") or Monitors", colors.yellow, colors.green)
+            MonitorUI.centerAt(st, 1, h - 1, w, "Link 2+ Phones (#" .. tostring(st.code) .. ")", colors.yellow, colors.green)
         end
-        MonitorUI.addBtn(st, 2, h, half, 1, colors.cyan, colors.black, isLocal and "+500 CH" or "REBUY", isLocal and "lpk_rebuy" or "opk_rebuy", nil)
-        MonitorUI.addBtn(st, 3 + half, h, w - (3 + half), 1, colors.red, colors.white, "LEAVE", isLocal and "nav_modes" or "opk_leave", nil)
+        MonitorUI.btnRow(st, h, 1, {
+            { bg = colors.cyan, fg = colors.black, l = isLocal and "+500 CH" or "REBUY", a = isLocal and "lpk_rebuy" or "opk_rebuy" },
+            { bg = colors.red, fg = colors.white, l = "LEAVE", a = isLocal and "nav_modes" or "opk_leave" },
+        })
     elseif snap.isMyTurn and not snap.phonesHoldCards then
         local toCall = math.floor(tonumber(snap.toCall) or 0); local myStack = math.floor(tonumber(snap.myStack) or 0)
-        local b3 = math.max(5, math.floor((w - 5) / 3)); local actPrefix = isLocal and "lpk_" or "opk_"
-        MonitorUI.addBtn(st, 2, h - 1, b3, 1, colors.red, colors.white, "FOLD", actPrefix .. "fold", nil)
-        MonitorUI.addBtn(st, 3 + b3, h - 1, b3, 1, colors.lime, colors.black, toCall == 0 and "CHECK" or ("CALL " .. toCall), actPrefix .. "call", nil)
-        MonitorUI.addBtn(st, 4 + b3 * 2, h - 1, w - (4 + b3 * 2), 1, colors.orange, colors.black, "ALL-IN " .. myStack, actPrefix .. "allin", nil)
+        local actPrefix = isLocal and "lpk_" or "opk_"
+        MonitorUI.btnRow(st, h - 1, 1, {
+            { bg = colors.red, fg = colors.white, l = "FOLD", a = actPrefix .. "fold" },
+            { bg = colors.lime, fg = colors.black, l = toCall == 0 and "CHECK" or ("CALL " .. toCall), a = actPrefix .. "call" },
+            { bg = colors.orange, fg = colors.black, l = "ALL " .. myStack, a = actPrefix .. "allin" },
+        })
         local potAmt = math.max(snap.bb or 10, math.floor((snap.pot or 20) / 2))
         local minTarget = math.max((snap.currentBet or 0) + (snap.minRaise or snap.bb or 10), snap.bb or 10)
-        MonitorUI.addBtn(st, 2, h, b3, 1, colors.yellow, colors.black, "MIN " .. minTarget, actPrefix .. "bet", minTarget)
-        MonitorUI.addBtn(st, 3 + b3, h, b3, 1, colors.yellow, colors.black, "1/2P " .. potAmt, actPrefix .. "bet", math.max(minTarget, potAmt))
-        MonitorUI.addBtn(st, 4 + b3 * 2, h, w - (4 + b3 * 2), 1, colors.cyan, colors.black, "CUSTOM", actPrefix .. "bet_custom", minTarget)
+        MonitorUI.btnRow(st, h, 1, {
+            { bg = colors.yellow, fg = colors.black, l = "MIN " .. minTarget, a = actPrefix .. "bet", d = minTarget },
+            { bg = colors.yellow, fg = colors.black, l = "1/2P " .. potAmt, a = actPrefix .. "bet", d = math.max(minTarget, potAmt) },
+            { bg = colors.cyan, fg = colors.black, l = "CUSTOM", a = actPrefix .. "bet_custom", d = minTarget },
+        })
     else
-        MonitorUI.centerAt(st, 1, h, w, "Turn: " .. tostring(snap.turnName or "...") .. " (Act on Phone/Seat)", colors.white, colors.gray)
+        MonitorUI.centerAt(st, 1, h, w, "Turn: " .. tostring(snap.turnName or "...") .. " (Act on Phone)", colors.white, colors.gray)
     end
 end
 
@@ -490,7 +524,7 @@ function CasinoPoker.drawOnlinePoker(st, kState, net)
         return
     end
     MonitorUI.drawBackground(st, colors.green); MonitorUI.drawHeader(st, "Hub Poker Lobby")
-    local w, h = st.w, st.h; local tables = kState.onlinePokerTables or {}; local cur = (st.wallet.canCoins) and "CC" or "CH"
+    local w, h = st.w, st.h; local tables = kState.onlinePokerTables or {}; local cur = (st.wallet.canCoins) and "C$" or "CH"
     local bw = math.max(8, math.floor((w - 5) / 2))
     MonitorUI.addBtn(st, 2, 4, bw, 1, colors.lime, colors.black, "+ NEW TABLE (" .. cur .. ")", "opk_create", cur)
     MonitorUI.addBtn(st, 3 + bw, 4, w - (3 + bw), 1, colors.cyan, colors.black, "REFRESH", "opk_refresh", nil)

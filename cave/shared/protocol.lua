@@ -127,7 +127,7 @@ Protocol.TYPES = {
     market_close = true,
     market_result = true,
 
-    -- Cave Casino & Blackjack (server-authoritative when CaveCoins unlocked)
+    -- CaveTable & Blackjack (server-authoritative when CaveCoins unlocked)
     casino_bet_request = true,
     casino_bet_result = true,
     blackjack_action = true,
@@ -143,7 +143,7 @@ Protocol.TYPES = {
     poker_action = true,
     poker_state = true,
 
-    -- CaveCasino Monitor Table Pairing (Phone <-> Hub <-> Multi-Monitor Kiosk)
+    -- CaveTable Monitor Table Pairing (Phone <-> Hub <-> Multi-Monitor Kiosk)
     casino_table_register = true,
     casino_table_list_request = true,
     casino_table_list = true,

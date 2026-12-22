@@ -91,50 +91,57 @@ function CoinsApp.run(settings, theme)
     ClientNet.send(net, "coins_state_request", {})
 
     while true do
-        local _, h = term.getSize()
+        local w, h = term.getSize()
         term.setBackgroundColor(theme.interface.background); term.clear()
-        writePad(1, " CaveCoins [EXP]", colors.black, colors.yellow)
+        writePad(1, " CaveCorp | CaveCoins", colors.black, colors.yellow)
 
         if tab == "wallet" then
-            writePad(3, " Balance:", theme.interface.muted, theme.interface.background)
-            writePad(4, "  " .. tostring(math.floor(state.balance or 0)) .. " CC", colors.lime, theme.interface.background)
-            writePad(6, " Supply: " .. tostring(math.floor(state.totalMinted or 0)) .. " CC", theme.interface.muted, theme.interface.background)
-            writePad(8, " [S] Send Coins", theme.interface.accent, theme.interface.background)
-            local dTxt = state.dailyReady and (" [C] Claim +" .. tostring(state.dailyAmount or 25) .. " CC") or " [C] Daily Claimed"
-            writePad(9, dTxt, state.dailyReady and colors.yellow or theme.interface.muted, theme.interface.background)
-            writePad(11, " [L] Leaderboard", theme.interface.text, theme.interface.background)
-            writePad(12, " [H] Recent Ledger", theme.interface.text, theme.interface.background)
-            writePad(14, " Only feature in EXP:", theme.interface.muted, theme.interface.background)
-            writePad(15, " CaveCoins (test v1)", theme.interface.muted, theme.interface.background)
+            local balStr = "C$" .. tostring(math.floor(state.balance or 0))
+            local innerW = math.max(12, w - 4)
+            writePad(3, " #" .. string.rep("=", innerW) .. "#", colors.yellow, colors.black)
+            writePad(4, " | " .. tostring(settings.username or ""):sub(1, innerW - 2) .. string.rep(" ", math.max(0, innerW - 2 - #tostring(settings.username or ""))) .. " |", colors.lightGray, colors.black)
+            local bPad = math.max(0, innerW - 2 - #balStr)
+            writePad(5, " | " .. balStr .. string.rep(" ", bPad) .. " |", colors.lime, colors.black)
+            writePad(6, " #" .. string.rep("=", innerW) .. "#", colors.yellow, colors.black)
+            writePad(8, " Supply: C$" .. tostring(math.floor(state.totalMinted or 0)), theme.interface.muted, theme.interface.background)
+            writePad(10, " [S] Send Coins", colors.black, colors.lime)
+            local dTxt = state.dailyReady and (" [C] Claim +C$" .. tostring(state.dailyAmount or 25) .. "!") or " [C] Daily Claimed"
+            writePad(12, dTxt, state.dailyReady and colors.black or theme.interface.muted, state.dailyReady and colors.yellow or theme.interface.panel)
+            writePad(14, " [L] Top Balances", theme.interface.accent, theme.interface.background)
+            writePad(15, " [H] Recent Ledger", theme.interface.accent, theme.interface.background)
+            writePad(17, " CaveCorp Economy [EXP]", theme.interface.muted, theme.interface.background)
         elseif tab == "ranks" then
-            writePad(3, " Top Balances:", colors.yellow, theme.interface.background)
+            writePad(3, " TOP BALANCES (C$)", colors.yellow, theme.interface.background)
+            writePad(4, " " .. string.rep("-", math.max(6, w - 2)), theme.interface.muted, theme.interface.background)
             local lb = state.leaderboard or {}
             if #lb == 0 then
-                writePad(5, " No wallets yet.", theme.interface.muted, theme.interface.background)
+                writePad(6, " No wallets yet.", theme.interface.muted, theme.interface.background)
             else
-                for i = 1, math.min(#lb, h - 5) do
+                for i = 1, math.min(#lb, h - 6) do
                     local r = lb[i]
-                    writePad(3 + i, string.format(" %d. %-12s %dPC", i, tostring(r.username):sub(1, 12), math.floor(r.balance or 0)), theme.interface.text, theme.interface.background)
+                    local rFg = (i == 1) and colors.yellow or ((i == 2) and colors.lightBlue or ((i == 3) and colors.orange or theme.interface.text))
+                    writePad(4 + i, string.format(" #%d %-11s C$%d", i, tostring(r.username):sub(1, 11), math.floor(r.balance or 0)), rFg, theme.interface.background)
                 end
             end
         elseif tab == "log" then
-            writePad(3, " Recent Transactions:", colors.yellow, theme.interface.background)
+            writePad(3, " RECENT TRANSACTIONS", colors.yellow, theme.interface.background)
+            writePad(4, " " .. string.rep("-", math.max(6, w - 2)), theme.interface.muted, theme.interface.background)
             local tx = state.txLog or {}
             if #tx == 0 then
-                writePad(5, " No transactions yet.", theme.interface.muted, theme.interface.background)
+                writePad(6, " No transactions yet.", theme.interface.muted, theme.interface.background)
             else
-                local startIdx = math.max(1, #tx - (h - 6))
-                local ry = 4
+                local startIdx = math.max(1, #tx - (h - 7))
+                local ry = 5
                 for i = #tx, startIdx, -1 do
                     local item = tx[i]
-                    local line = string.format(" %s>%s %d", tostring(item.from):sub(1, 6), tostring(item.to):sub(1, 6), math.floor(item.amount or 0))
+                    local line = string.format(" %-6s -> %-6s C$%d", tostring(item.from):sub(1, 6), tostring(item.to):sub(1, 6), math.floor(item.amount or 0))
                     writePad(ry, line, theme.interface.text, theme.interface.background)
                     ry = ry + 1
                 end
             end
         end
 
-        if status ~= "" then writePad(h - 1, " " .. status, colors.lime, theme.interface.background) end
+        if status ~= "" then writePad(h - 1, " * " .. status, colors.lime, theme.interface.background) end
         writePad(h, " [W]Wal [L]Top [H]Log [Q]X", theme.interface.text, theme.interface.panel)
 
         local ev, a, b, c = os.pullEvent()
@@ -159,7 +166,7 @@ function CoinsApp.run(settings, theme)
             elseif ch == "s" then
                 local toUser = askInput("Send Coins", "Recipient username:", theme, "Works even if offline", false)
                 if toUser then
-                    local rawAmt = askInput("Amount", "How many PC?", theme, "Bal: " .. tostring(state.balance or 0) .. " PC", false)
+                    local rawAmt = askInput("Amount", "How many C$?", theme, "Bal: C$" .. tostring(state.balance or 0), false)
                     local n = tonumber(rawAmt)
                     if n and n > 0 then
                         ClientNet.send(net, "coins_send", { to = toUser, amount = math.floor(n) })
@@ -177,17 +184,22 @@ function CoinsApp.run(settings, theme)
                 elseif b <= 14 then tab = "ranks"; ClientNet.send(net, "coins_state_request", {})
                 elseif b <= 21 then tab = "log"; ClientNet.send(net, "coins_state_request", {})
                 else ClientNet.disconnect(net); return end
-            elseif tab == "wallet" and c == 8 then
+            elseif tab == "wallet" and c == 10 then
                 local toUser = askInput("Send Coins", "Recipient username:", theme, "Works even if offline", false)
                 if toUser then
-                    local rawAmt = askInput("Amount", "How many PC?", theme, "Bal: " .. tostring(state.balance or 0) .. " PC", false)
+                    local rawAmt = askInput("Amount", "How many C$?", theme, "Bal: C$" .. tostring(state.balance or 0), false)
                     local n = tonumber(rawAmt)
                     if n and n > 0 then
                         ClientNet.send(net, "coins_send", { to = toUser, amount = math.floor(n) })
+                        status = "Sending..."
                     end
                 end
-            elseif tab == "wallet" and c == 9 then
+            elseif tab == "wallet" and c == 12 then
                 ClientNet.send(net, "coins_claim_daily", {})
+            elseif tab == "wallet" and c == 14 then
+                tab = "ranks"; status = ""; ClientNet.send(net, "coins_state_request", {})
+            elseif tab == "wallet" and c == 15 then
+                tab = "log"; status = ""; ClientNet.send(net, "coins_state_request", {})
             end
         end
     end

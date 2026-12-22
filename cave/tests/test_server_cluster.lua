@@ -178,8 +178,8 @@ function ServerTests.run(assertFn)
         assertFn(nmFlush == "Str Flush" and nmPair == "Pair" and scFlush > scPair, "Poker 7-card evaluator ranks Straight Flush above Pair")
     end
 
-    -- CaveCasino multi-monitor tables, Dice & Animated Roulette tests (v1.5.5)
-    assertFn(Protocol.TYPES["casino_table_register"] == true and Protocol.TYPES["casino_link_table"] == true and Protocol.SPECTATOR_ALLOWED["casino_table_list_request"] == true, "CaveCasino monitor table pairing protocol enabled")
+    -- CaveTable multi-monitor tables, exclusive 1:1 wallets, Dice & Roulette tests (v1.5.13)
+    assertFn(Protocol.TYPES["casino_table_register"] == true and Protocol.TYPES["casino_link_table"] == true and Protocol.SPECTATOR_ALLOWED["casino_table_list_request"] == true, "CaveTable monitor table pairing protocol enabled")
     local okCT, CasinoTables = pcall(require, "cave.server.casino_tables")
     if okCT and CasinoTables then
         local ts = CasinoTables.newState()
@@ -203,8 +203,24 @@ function ServerTests.run(assertFn)
         CasinoTables.linkPhone(ts, 99, { username = "Alice" }, { kioskID = 42, side = "right", code = "5678" }, { requestID = "req1" }, mockOps, 1200)
         local grantTok = linkReply and linkReply.payload and linkReply.payload.grantToken
         assertFn(linkReply ~= nil and linkReply.payload.linked == true and type(grantTok) == "string", "Phone links to monitor station by side & code")
+        -- Second player MUST be rejected on the same station (strict 1-to-1 wallet lock)
+        linkReply = nil
+        CasinoTables.linkPhone(ts, 100, { username = "Bob" }, { kioskID = 42, side = "right", code = "5678" }, { requestID = "req2" }, mockOps, 1210)
+        assertFn(linkReply ~= nil and linkReply.payload.linked == false, "Second wallet rejected from occupied monitor station")
+        -- Alice moving to left station frees right station for Bob
+        CasinoTables.linkPhone(ts, 99, { username = "Alice" }, { kioskID = 42, side = "left", code = "1234" }, { requestID = "req3" }, mockOps, 1220)
+        CasinoTables.linkPhone(ts, 100, { username = "Bob" }, { kioskID = 42, side = "right", code = "5678" }, { requestID = "req4" }, mockOps, 1230)
+        grantTok = linkReply and linkReply.payload and linkReply.payload.grantToken
+        assertFn(linkReply ~= nil and linkReply.payload.linked == true and linkReply.payload.username == "Bob", "Freed station accepts next wallet cleanly")
+        assertFn(CasinoTables.resolveDelegatedSession(ts, 999, { tableGrant = grantTok, tableSide = "right" }) == nil, "Spoofed kiosk ID cannot reuse wallet grant")
         local rSession = CasinoTables.resolveDelegatedSession(ts, 42, { tableGrant = grantTok, tableSide = "right" })
-        assertFn(rSession ~= nil and rSession.username == "Alice" and type(rSession.recentReqMap) == "table", "Monitor resolves delegated session with dedup map")
+        assertFn(rSession ~= nil and rSession.username == "Bob" and type(rSession.recentReqMap) == "table", "Monitor resolves delegated session with dedup map")
+        -- Detaching monitor revokes its wallet grant
+        CasinoTables.registerKiosk(ts, 42, {
+            name = "MainFloor",
+            stations = { { side = "left", code = "1234", game = "table_uno", label = "Monitor L", size = "50x19" } },
+        }, 1250, mockOps)
+        assertFn(CasinoTables.resolveDelegatedSession(ts, 42, { tableGrant = grantTok, tableSide = "right" }) == nil, "Detached monitor revokes active wallet grant")
         local stake, betErr = CasinoTables.computeRouletteStake({
             bets = { { kind = "red", bet = 10 }, { kind = "straight", pick = 17, bet = 5 } },
         }, 1, 1000)

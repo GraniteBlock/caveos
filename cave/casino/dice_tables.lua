@@ -1,5 +1,5 @@
 -- cave/casino/dice_tables.lua
--- Expanded Tabletop & Dice Games for CaveCasino Monitors (+ Phone Liar's Dice cups!).
+-- Expanded Tabletop & Dice Games for CaveTable Monitors (+ Phone Liar's Dice cups!).
 -- Includes: Liar's Dice (multiplayer), Craps (2d6), Chuck-a-Luck (3d6),
 -- Farkle (6d6 push-your-luck), Yacht (5d6 scorecard), and 3-Card Poker.
 
@@ -57,9 +57,21 @@ function DiceTables.syncLiarsSeats(ld, st)
     end
     for _, s in ipairs(ld.seats or {}) do
         if not s.phoneID and not seen[s.id] then
-            seen[s.id] = true
-            kept[#kept + 1] = s
+            if #kept < 4 then
+                seen[s.id] = true
+                kept[#kept + 1] = s
+            end
         end
+    end
+    local pad = 1
+    while #kept < 4 do
+        local sId = "m:" .. tostring(pad)
+        if not seen[sId] then
+            seen[sId] = true
+            kept[#kept + 1] = { id = sId, name = "Seat " .. tostring(#kept + 1), phoneID = nil, dice = {}, count = 5 }
+        end
+        pad = pad + 1
+        if pad > 8 then break end
     end
     ld.seats = kept
 end
@@ -110,65 +122,91 @@ function DiceTables.drawLiars(st)
     local w, h = st.w, st.h
 
     local seats = ld.seats
+    local seatStartY = (h >= 14) and 4 or 3
+    local seatRowsUsed = 1
     if #seats == 0 then
-        MonitorUI.centerAt(st, 1, 5, w, "Connect Phones (#" .. tostring(st.code) .. ") or +SEAT", colors.yellow, colors.green)
+        MonitorUI.centerAt(st, 1, seatStartY, w, "Link Phones (#" .. tostring(st.code) .. ") or +SEAT", colors.yellow, colors.green)
     else
-        local cw = math.max(8, math.floor((w - 2) / math.max(1, math.min(4, #seats))))
-        for i = 1, math.min(8, #seats) do
+        local perRow = (w >= 34) and 4 or ((w >= 20) and 2 or 1)
+        local count = math.min(8, #seats)
+        local cw = math.max(5, math.floor((w - 2) / math.max(1, math.min(perRow, count))))
+        seatRowsUsed = math.min(2, math.ceil(count / perRow))
+        for i = 1, count do
             local s = seats[i]
-            local sx = 2 + ((i - 1) % 4) * cw
-            local sy = 4 + ((i <= 4) and 0 or 1)
-            local isT = ld.started and (ld.turnIdx == i)
-            local bg = isT and colors.yellow or ((s.count == 0) and colors.gray or colors.black)
-            local fg = isT and colors.black or ((s.count == 0) and colors.lightGray or colors.white)
-            local lbl = string.format("%s[%dd]", tostring(s.name):sub(1, math.max(3, cw - 5)), s.count or 0)
-            MonitorUI.fillRect(st, sx, sy, cw - 1, 1, bg)
-            MonitorUI.writeAt(st, sx, sy, lbl, fg, bg)
+            local row = math.floor((i - 1) / perRow)
+            local col = (i - 1) % perRow
+            if row < seatRowsUsed then
+                local sx = 2 + col * cw
+                local sy = seatStartY + row
+                local bw = math.min(cw - 1, w - sx + 1)
+                if bw >= 3 and sy <= h - 4 then
+                    local isT = ld.started and (ld.turnIdx == i)
+                    local bg = isT and colors.yellow or ((s.count == 0) and colors.gray or colors.black)
+                    local fg = isT and colors.black or ((s.count == 0) and colors.lightGray or colors.white)
+                    local lbl = string.format("%s[%dd]", tostring(s.name):sub(1, math.max(1, bw - 4)), s.count or 0)
+                    MonitorUI.fillRect(st, sx, sy, bw, 1, bg)
+                    MonitorUI.centerAt(st, sx, sy, bw, lbl, fg, bg)
+                end
+            end
         end
     end
 
-    local bidY = (#seats > 4) and 7 or 6
-    if ld.bidQty > 0 then
-        MonitorUI.fillRect(st, 2, bidY, w - 2, 2, colors.black)
-        MonitorUI.centerAt(st, 2, bidY, w - 2, string.format("CURRENT BID: %d x [%d]s  (1s Wild)", ld.bidQty, ld.bidFace), colors.yellow, colors.black)
-        MonitorUI.centerAt(st, 2, bidY + 1, w - 2, "Draft: " .. ld.draftQty .. " x " .. ld.draftFace .. "s", colors.cyan, colors.black)
-    else
-        MonitorUI.centerAt(st, 1, bidY, w, ld.started and ("Opening Bid Draft: " .. ld.draftQty .. " x " .. ld.draftFace .. "s") or "2+ Players Roll 5 Secret Dice", colors.white, colors.green)
-    end
-
-    local midY = bidY + 3
-    if ld.reveal then
-        MonitorUI.centerAt(st, 1, midY, w, ld.reveal, colors.lime, colors.black)
-    elseif ld.started then
-        local cur = seats[ld.turnIdx]
-        if cur and not cur.phoneID then
-            local dw = 3; local gx = math.max(2, math.floor((w - (#cur.dice * 4 - 1)) / 2) + 1)
-            for i = 1, #cur.dice do
-                drawDie(st, gx + (i - 1) * 4, midY, ld.peek and cur.dice[i] or "?", false, dw, 1)
-            end
-            if midY + 1 < h - 2 then
-                MonitorUI.addBtn(st, math.max(2, math.floor(w / 2) - 5), midY + 1, 10, 1, colors.cyan, colors.black, ld.peek and "HIDE" or "PEEK", "ld_peek", nil)
+    local statY = math.max(seatStartY + seatRowsUsed + 1, h - 2)
+    local bidY = seatStartY + seatRowsUsed + ((h >= 16) and 1 or 0)
+    if bidY < statY then
+        if ld.bidQty > 0 then
+            local boxH = (bidY + 1 < statY) and 2 or 1
+            MonitorUI.fillRect(st, 2, bidY, math.max(8, w - 2), boxH, colors.black)
+            MonitorUI.centerAt(st, 2, bidY, math.max(8, w - 2), string.format("BID: %d x [%d]s (1s Wild)", ld.bidQty, ld.bidFace), colors.yellow, colors.black)
+            if boxH == 2 then
+                MonitorUI.centerAt(st, 2, bidY + 1, math.max(8, w - 2), "Draft: " .. ld.draftQty .. " x " .. ld.draftFace .. "s", colors.cyan, colors.black)
             end
         else
-            MonitorUI.centerAt(st, 1, midY, w, "Cups hidden on Phones!", colors.cyan, colors.green)
+            MonitorUI.centerAt(st, 1, bidY, w, ld.started and ("Draft: " .. ld.draftQty .. " x " .. ld.draftFace .. "s") or "2+ Players Roll 5 Secret Dice", colors.white, colors.green)
         end
     end
 
-    local statY = math.min(h - 2, midY + 3)
+    local midY = bidY + ((ld.bidQty > 0 and bidY + 1 < statY) and 2 or 1) + ((h >= 18) and 1 or 0)
+    if midY < statY then
+        if ld.reveal then
+            MonitorUI.centerAt(st, 1, midY, w, ld.reveal, colors.lime, colors.black)
+        elseif ld.started then
+            local cur = seats[ld.turnIdx]
+            if cur and not cur.phoneID then
+                local dw = (w >= 24) and 3 or 2
+                local step = dw + 1
+                local gx = math.max(1, math.floor((w - (#cur.dice * step - 1)) / 2) + 1)
+                for i = 1, #cur.dice do
+                    local dx = gx + (i - 1) * step
+                    if dx + dw - 1 <= w then
+                        drawDie(st, dx, midY, ld.peek and cur.dice[i] or "?", false, dw, 1)
+                    end
+                end
+                if midY + 1 < statY then
+                    MonitorUI.addBtn(st, math.max(2, math.floor(w / 2) - 5), midY + 1, math.min(10, w - 2), 1, colors.cyan, colors.black, ld.peek and "HIDE" or "PEEK", "ld_peek", nil)
+                end
+            else
+                MonitorUI.centerAt(st, 1, midY, w, "Cups hidden on Phones!", colors.cyan, colors.green)
+            end
+        end
+    end
+
     MonitorUI.fillRect(st, 1, statY, w, 1, colors.black)
     MonitorUI.centerAt(st, 1, statY, w, tostring(ld.lastAction or ""), ld.winner and colors.lime or colors.yellow, colors.black)
 
     if not ld.started then
-        local half = math.max(6, math.floor((w - 5) / 2))
-        MonitorUI.addBtn(st, 2, h, half, 1, colors.cyan, colors.black, "+ SEAT", "ld_join_local", nil)
-        MonitorUI.addBtn(st, 3 + half, h, w - (3 + half), 1, (#seats >= 2) and colors.lime or colors.gray, colors.black, "START ROLL", "ld_start", nil)
+        MonitorUI.btnRow(st, h, 1, {
+            { bg = colors.cyan, fg = colors.black, l = "+ SEAT", a = "ld_join_local" },
+            { bg = (#seats >= 2) and colors.lime or colors.gray, fg = colors.black, l = "START ROLL", a = "ld_start" },
+        })
     else
-        local b5 = math.max(4, math.floor((w - 6) / 5))
-        MonitorUI.addBtn(st, 2, h, b5, 1, colors.gray, colors.white, "-QTY", "ld_qdown", nil)
-        MonitorUI.addBtn(st, 3 + b5, h, b5, 1, colors.gray, colors.white, "+QTY", "ld_qup", nil)
-        MonitorUI.addBtn(st, 4 + b5 * 2, h, b5, 1, colors.lightBlue, colors.black, "F:" .. ld.draftFace, "ld_fup", nil)
-        MonitorUI.addBtn(st, 5 + b5 * 3, h, b5, 1, colors.lime, colors.black, "BID!", "ld_bid", nil)
-        MonitorUI.addBtn(st, 6 + b5 * 4, h, w - (6 + b5 * 4), 1, ld.bidQty > 0 and colors.red or colors.gray, colors.white, "LIAR!", "ld_liar", nil)
+        MonitorUI.btnRow(st, h, 1, {
+            { bg = colors.gray, fg = colors.white, l = (w >= 24) and "-QTY" or "-", a = "ld_qdown" },
+            { bg = colors.gray, fg = colors.white, l = (w >= 24) and "+QTY" or "+", a = "ld_qup" },
+            { bg = colors.lightBlue, fg = colors.black, l = "F:" .. ld.draftFace, a = "ld_fup" },
+            { bg = colors.lime, fg = colors.black, l = "BID", a = "ld_bid" },
+            { bg = ld.bidQty > 0 and colors.red or colors.gray, fg = colors.white, l = (w >= 24) and "LIAR!" or "!", a = "ld_liar" },
+        })
     end
 end
 
@@ -243,35 +281,34 @@ function DiceTables.drawCraps(st)
     MonitorUI.drawHeader(st, "Craps (2d6 Table)")
     local w, h = st.w, st.h
     local bal = CasinoGames.getBalance(st); local cur = CasinoGames.getCurrencyTag(st)
-
-    local dw = (st.tier == "large") and 7 or 5; local dh = (st.tier == "large") and 3 or 1
+    local rackH = MonitorUI.chipRackHeight(st)
+    local rackY = h - rackH
+    local modesTop = rackY - ((h >= 16) and 4 or 2)
+    local sy = modesTop - ((h >= 16) and 2 or 1)
+    local dieTop = (h >= 14) and 4 or 3
+    local dh = math.max(1, math.min((st.tier == "large") and 3 or 1, sy - dieTop))
+    local dw = (dh >= 3) and 7 or 5
     local cx = math.floor(w / 2)
-    drawDie(st, cx - dw, 4, cr.d1 or "?", false, dw, dh)
-    drawDie(st, cx + 2, 4, cr.d2 or "?", false, dw, dh)
-    local sy = 4 + dh + 1
+    local dy = dieTop + math.max(0, math.floor((sy - dieTop - dh) / 2))
+    drawDie(st, cx - dw - 1, dy, cr.d1 or "?", false, dw, dh)
+    drawDie(st, cx + 1, dy, cr.d2 or "?", false, dw, dh)
     MonitorUI.fillRect(st, 1, sy, w, 1, colors.black)
     MonitorUI.centerAt(st, 1, sy, w, tostring(cr.status), cr.won and colors.lime or colors.yellow, colors.black)
 
-    local modes = {
-        { l = "PASS LINE", m = "pass", bg = colors.lime, fg = colors.black },
-        { l = "DONT PASS", m = "dont_pass", bg = colors.gray, fg = colors.white },
-        { l = "FIELD 2/3x", m = "field", bg = colors.cyan, fg = colors.black },
-        { l = "ANY 7 (5x)", m = "seven", bg = colors.red, fg = colors.white },
-        { l = "CRAPS 8x", m = "any_craps", bg = colors.orange, fg = colors.black },
-        { l = "DOUBLES 6x", m = "doubles", bg = colors.purple, fg = colors.white },
+    local mRow1 = {
+        { l = (w >= 30) and "PASS LINE" or "PASS", a = "cr_mode", d = "pass", bg = (cr.mode == "pass") and colors.yellow or colors.lime, fg = colors.black },
+        { l = (w >= 30) and "DONT PASS" or "DONT", a = "cr_mode", d = "dont_pass", bg = (cr.mode == "dont_pass") and colors.yellow or colors.gray, fg = (cr.mode == "dont_pass") and colors.black or colors.white },
+        { l = (w >= 30) and "FIELD 2/3x" or "FLD", a = "cr_mode", d = "field", bg = (cr.mode == "field") and colors.yellow or colors.cyan, fg = colors.black },
     }
-    local bw = math.max(8, math.floor((w - 5) / 3))
-    for i = 1, #modes do
-        local m = modes[i]
-        local r = (i <= 3) and 0 or 1; local c = (i - 1) % 3
-        local bx = 2 + c * (bw + 1); local by = sy + 2 + r * 2
-        if by <= h - 3 then
-            local sel = (cr.mode == m.m)
-            MonitorUI.addBtn(st, bx, by, bw, 1, sel and colors.yellow or m.bg, sel and colors.black or m.fg, m.l, "cr_mode", m.m)
-        end
-    end
-    MonitorUI.drawChipRack(st, math.max(sy + 6, h - ((st.tier == "large") and 3 or 2)), cr.bet, bal)
-    MonitorUI.addBtn(st, 2, h, w - 2, 1, colors.lime, colors.black, string.format("ROLL 2d6 (%d %s on %s)", cr.bet, cur, cr.mode:upper()), "cr_roll", nil)
+    local mRow2 = {
+        { l = (w >= 30) and "ANY 7 (5x)" or "7(5x)", a = "cr_mode", d = "seven", bg = (cr.mode == "seven") and colors.yellow or colors.red, fg = (cr.mode == "seven") and colors.black or colors.white },
+        { l = (w >= 30) and "CRAPS 8x" or "CRP", a = "cr_mode", d = "any_craps", bg = (cr.mode == "any_craps") and colors.yellow or colors.orange, fg = colors.black },
+        { l = (w >= 30) and "DOUBLES 6x" or "DBL", a = "cr_mode", d = "doubles", bg = (cr.mode == "doubles") and colors.yellow or colors.purple, fg = (cr.mode == "doubles") and colors.black or colors.white },
+    }
+    MonitorUI.btnRow(st, modesTop, 1, mRow1, 1, 1)
+    MonitorUI.btnRow(st, modesTop + ((h >= 16) and 2 or 1), 1, mRow2, 1, 1)
+    MonitorUI.drawChipRack(st, rackY, cr.bet, bal)
+    MonitorUI.addBtn(st, 2, h, math.max(8, w - 2), 1, colors.lime, colors.black, string.format("ROLL 2d6 (%d %s on %s)", cr.bet, cur, cr.mode:upper()), "cr_roll", nil)
 end
 
 function DiceTables.drawChuck(st)
@@ -280,31 +317,47 @@ function DiceTables.drawChuck(st)
     MonitorUI.drawHeader(st, "Chuck-a-Luck (3d6)")
     local w, h = st.w, st.h
     local bal = CasinoGames.getBalance(st); local cur = CasinoGames.getCurrencyTag(st)
+    local rackH = MonitorUI.chipRackHeight(st)
+    local rackY = h - rackH
+    local my = rackY - ((h >= 16) and 2 or 1)
+    local numRows = (w >= 26) and 1 or 2
+    local ny = my - numRows - ((h >= 18) and 1 or 0)
+    local sy = ny - ((h >= 15) and 2 or 1)
+    local dieTop = (h >= 14) and 4 or 3
+    local dh = math.max(1, math.min((st.tier == "large") and 3 or 1, sy - dieTop))
+    local dw = (dh >= 3) and 5 or 3
+    local sx = math.max(1, math.floor((w - (3 * dw + 4)) / 2) + 1)
+    local dy = dieTop + math.max(0, math.floor((sy - dieTop - dh) / 2))
+    for i = 1, 3 do drawDie(st, sx + (i - 1) * (dw + 2), dy, ck.dice[i] or "?", false, dw, dh) end
 
-    local dw = (st.tier == "large") and 5 or 3; local dh = (st.tier == "large") and 3 or 1
-    local sx = math.max(2, math.floor((w - (3 * dw + 4)) / 2) + 1)
-    for i = 1, 3 do drawDie(st, sx + (i - 1) * (dw + 2), 4, ck.dice[i] or "?", false, dw, dh) end
-
-    local sy = 4 + dh + 1
     MonitorUI.fillRect(st, 1, sy, w, 1, colors.black)
     MonitorUI.centerAt(st, 1, sy, w, tostring(ck.status), ck.won and colors.lime or colors.yellow, colors.black)
 
-    local ny = sy + 2
-    local nw = math.max(3, math.floor((w - 8) / 6)); local nx = math.max(2, math.floor((w - (6 * nw + 5)) / 2) + 1)
-    for n = 1, 6 do
-        local sel = (ck.mode == "num" and ck.pick == n)
-        MonitorUI.addBtn(st, nx, ny, nw, 1, sel and colors.yellow or colors.gray, sel and colors.black or colors.white, "#" .. n, "ck_num", n)
-        nx = nx + nw + 1
+    if numRows == 1 then
+        local nums = {}
+        for n = 1, 6 do
+            local sel = (ck.mode == "num" and ck.pick == n)
+            nums[n] = { l = "#" .. n, a = "ck_num", d = n, bg = sel and colors.yellow or colors.gray, fg = sel and colors.black or colors.white }
+        end
+        MonitorUI.btnRow(st, ny, 1, nums, 1, 1)
+    else
+        local t3, b3 = {}, {}
+        for n = 1, 3 do
+            local s1 = (ck.mode == "num" and ck.pick == n)
+            local s2 = (ck.mode == "num" and ck.pick == n + 3)
+            t3[n] = { l = "#" .. n, a = "ck_num", d = n, bg = s1 and colors.yellow or colors.gray, fg = s1 and colors.black or colors.white }
+            b3[n] = { l = "#" .. (n + 3), a = "ck_num", d = n + 3, bg = s2 and colors.yellow or colors.gray, fg = s2 and colors.black or colors.white }
+        end
+        MonitorUI.btnRow(st, ny, 1, t3, 1, 1)
+        MonitorUI.btnRow(st, ny + 1, 1, b3, 1, 1)
     end
-    local my = ny + 2
-    if my <= h - 3 then
-        local b3 = math.max(5, math.floor((w - 5) / 3))
-        MonitorUI.addBtn(st, 2, my, b3, 1, ck.mode == "low" and colors.yellow or colors.lightBlue, colors.black, "LOW<=10", "ck_mode", "low")
-        MonitorUI.addBtn(st, 3 + b3, my, b3, 1, ck.mode == "high" and colors.yellow or colors.orange, colors.black, "HIGH>=11", "ck_mode", "high")
-        MonitorUI.addBtn(st, 4 + b3 * 2, my, w - (4 + b3 * 2), 1, ck.mode == "triple" and colors.yellow or colors.purple, ck.mode == "triple" and colors.black or colors.white, "TRIPLE 20x", "ck_mode", "triple")
-    end
-    MonitorUI.drawChipRack(st, math.max(my + 2, h - ((st.tier == "large") and 3 or 2)), ck.bet, bal)
-    MonitorUI.addBtn(st, 2, h, w - 2, 1, colors.lime, colors.black, string.format("ROLL CAGE (%d %s)", ck.bet, cur), "ck_roll", nil)
+    MonitorUI.btnRow(st, my, 1, {
+        { l = (w >= 26) and "LOW<=10" or "LOW", a = "ck_mode", d = "low", bg = ck.mode == "low" and colors.yellow or colors.lightBlue, fg = colors.black },
+        { l = (w >= 26) and "HIGH>=11" or "HIGH", a = "ck_mode", d = "high", bg = ck.mode == "high" and colors.yellow or colors.orange, fg = colors.black },
+        { l = (w >= 28) and "TRIPLE 20x" or "3x(20)", a = "ck_mode", d = "triple", bg = ck.mode == "triple" and colors.yellow or colors.purple, fg = ck.mode == "triple" and colors.black or colors.white },
+    })
+    MonitorUI.drawChipRack(st, rackY, ck.bet, bal)
+    MonitorUI.addBtn(st, 2, h, math.max(8, w - 2), 1, colors.lime, colors.black, string.format("ROLL CAGE (%d %s)", ck.bet, cur), "ck_roll", nil)
 end
 
 -- ====================
@@ -344,31 +397,51 @@ function DiceTables.drawFarkle(st)
     MonitorUI.drawHeader(st, "Farkle (6d6)")
     local w, h = st.w, st.h
     local bal = CasinoGames.getBalance(st)
+    local rackH = MonitorUI.chipRackHeight(st)
 
-    MonitorUI.centerAt(st, 1, 4, w, string.format("Turn %d/%d  |  Bank: %d  |  Hand: +%d", fk.turn, fk.maxTurns, fk.bank, fk.turnPts), colors.yellow, colors.green)
-    local dw = (st.tier == "large") and 5 or 3; local dh = (st.tier == "large") and 3 or 1
-    local sx = math.max(2, math.floor((w - (6 * dw + 5)) / 2) + 1)
-    for i = 1, 6 do
-        local bg = fk.locked[i] and colors.lime or (fk.held[i] and colors.yellow or colors.white)
-        local dx = sx + (i - 1) * (dw + 1)
-        MonitorUI.addBtn(st, dx, 6, dw, dh, bg, colors.black, tostring(fk.dice[i] or "?"), "fk_toggle", i)
+    MonitorUI.centerAt(st, 1, (h >= 14) and 4 or 3, w, string.format("T%d/%d Bank:%d +%d", fk.turn, fk.maxTurns, fk.bank, fk.turnPts), colors.yellow, colors.green)
+    local diceTop = (h >= 14) and 6 or 4
+    local wrap = (w < 26)
+    local dh = (st.tier == "large" and h >= 22) and 3 or 1
+    local dw = (dh >= 3) and 5 or 3
+    if wrap then
+        local row1, row2 = {}, {}
+        for i = 1, 3 do
+            row1[i] = { l = tostring(fk.dice[i] or "?"), a = "fk_toggle", d = i, bg = fk.locked[i] and colors.lime or (fk.held[i] and colors.yellow or colors.white), fg = colors.black }
+            row2[i] = { l = tostring(fk.dice[i + 3] or "?"), a = "fk_toggle", d = i + 3, bg = fk.locked[i + 3] and colors.lime or (fk.held[i + 3] and colors.yellow or colors.white), fg = colors.black }
+        end
+        MonitorUI.btnRow(st, diceTop, 1, row1, 1, 1)
+        MonitorUI.btnRow(st, diceTop + 1, 1, row2, 1, 1)
+    else
+        local sx = math.max(1, math.floor((w - (6 * dw + 5)) / 2) + 1)
+        for i = 1, 6 do
+            local bg = fk.locked[i] and colors.lime or (fk.held[i] and colors.yellow or colors.white)
+            local dx = sx + (i - 1) * (dw + 1)
+            MonitorUI.addBtn(st, dx, diceTop, dw, dh, bg, colors.black, tostring(fk.dice[i] or "?"), "fk_toggle", i)
+        end
     end
     local selList = {}
     for i = 1, 6 do if fk.held[i] and not fk.locked[i] then selList[#selList + 1] = fk.dice[i] end end
     local selPts, selValid = DiceTables.scoreFarkleSet(selList)
 
-    local sy = 6 + dh + 1
+    local diceBottom = diceTop + (wrap and 2 or dh)
+    local sy = fk.active and math.min(h - 2, diceBottom + 1) or math.min(h - rackH - 1, diceBottom + 1)
     MonitorUI.fillRect(st, 1, sy, w, 1, colors.black)
     MonitorUI.centerAt(st, 1, sy, w, tostring(fk.status), fk.won and colors.lime or colors.yellow, colors.black)
     if fk.active then
-        MonitorUI.centerAt(st, 1, sy + 1, w, "Selected: +" .. selPts .. (selValid and " (VALID)" or ""), selValid and colors.lime or colors.lightGray, colors.green)
-        local b2 = math.max(6, math.floor((w - 5) / 2))
-        MonitorUI.addBtn(st, 2, h, b2, 1, (selValid and selPts > 0) and colors.orange or colors.gray, colors.black, "ROLL REST", "fk_roll", nil)
-        MonitorUI.addBtn(st, 3 + b2, h, w - (3 + b2), 1, (fk.turnPts + (selValid and selPts or 0) > 0) and colors.lime or colors.gray, colors.black, "BANK POINTS", "fk_bank", nil)
+        if sy + 1 < h then
+            MonitorUI.centerAt(st, 1, sy + 1, w, "Sel: +" .. selPts .. (selValid and " (OK)" or ""), selValid and colors.lime or colors.lightGray, colors.green)
+        end
+        MonitorUI.btnRow(st, h, 1, {
+            { bg = (selValid and selPts > 0) and colors.orange or colors.gray, fg = colors.black, l = "ROLL REST", a = "fk_roll" },
+            { bg = (fk.turnPts + (selValid and selPts or 0) > 0) and colors.lime or colors.gray, fg = colors.black, l = "BANK PTS", a = "fk_bank" },
+        })
     else
-        MonitorUI.centerAt(st, 1, sy + 2, w, "1500+=2x | 2500+=3x | 3500+=5x", colors.lightGray, colors.green)
-        MonitorUI.drawChipRack(st, math.max(sy + 3, h - ((st.tier == "large") and 3 or 2)), fk.bet, bal)
-        MonitorUI.addBtn(st, 2, h, w - 2, 1, colors.lime, colors.black, "START FARKLE (" .. fk.bet .. " CH)", "fk_start", nil)
+        if sy + 1 < h - rackH then
+            MonitorUI.centerAt(st, 1, sy + 1, w, "1500+=2x 2500+=3x 3500+=5x", colors.lightGray, colors.green)
+        end
+        MonitorUI.drawChipRack(st, h - rackH, fk.bet, bal)
+        MonitorUI.addBtn(st, 2, h, math.max(8, w - 2), 1, colors.lime, colors.black, "START FARKLE (" .. fk.bet .. " CH)", "fk_start", nil)
     end
 end
 
@@ -411,35 +484,39 @@ function DiceTables.drawYacht(st)
     MonitorUI.drawBackground(st, colors.green)
     MonitorUI.drawHeader(st, "Yacht (5d6 Card)")
     local w, h = st.w, st.h
+    local rackH = yt.active and 0 or MonitorUI.chipRackHeight(st)
     local tot = 0
     for _, v in pairs(yt.scores) do tot = tot + v end
-    MonitorUI.centerAt(st, 1, 4, w, string.format("Total: %d  |  Rolls Left: %d", tot, yt.rollsLeft or 0), colors.yellow, colors.green)
+    MonitorUI.centerAt(st, 1, (h >= 14) and 4 or 3, w, string.format("Total:%d | Rolls:%d", tot, yt.rollsLeft or 0), colors.yellow, colors.green)
 
-    local dw = (st.tier == "large") and 5 or 3; local dh = (st.tier == "large") and 2 or 1
-    local sx = math.max(2, math.floor((w - (5 * dw + 4)) / 2) + 1)
+    local diceTop = (h >= 14) and 6 or 4
+    local dh = (st.tier == "large" and h >= 22) and 2 or 1
+    local diceItems = {}
     for i = 1, 5 do
-        MonitorUI.addBtn(st, sx + (i - 1) * (dw + 1), 6, dw, dh, yt.held[i] and colors.yellow or colors.white, colors.black, tostring(yt.dice[i]), "yt_hold", i)
+        diceItems[i] = { l = tostring(yt.dice[i]), a = "yt_hold", d = i, bg = yt.held[i] and colors.yellow or colors.white, fg = colors.black }
     end
+    MonitorUI.btnRow(st, diceTop, dh, diceItems, 1, math.max(1, math.floor((w - 29) / 2)))
 
-    local cy = 6 + dh + 1
-    local bw = math.max(8, math.floor((w - 4) / 2))
+    local cy = diceTop + dh + 1
+    local statY = h - rackH - 1
+    local bw = math.max(6, math.floor((w - 3) / 2))
     for i = 1, #YACHT_CATS do
         local c = YACHT_CATS[i]; local row = math.floor((i - 1) / 2); local col = (i - 1) % 2
         local by = cy + row; local bx = 2 + col * (bw + 1)
-        if by <= h - 3 then
+        if by < statY then
             local done = yt.scores[c.id]
-            local lbl = done and (c.name .. ": " .. done) or (c.name .. " (" .. DiceTables.scoreYachtCat(yt.dice, c.id) .. ")")
-            MonitorUI.addBtn(st, bx, by, bw, 1, done and colors.gray or colors.cyan, done and colors.lightGray or colors.black, lbl, done and nil or "yt_pick", c.id)
+            local lbl = done and (c.name .. ":" .. done) or (c.name .. "(" .. DiceTables.scoreYachtCat(yt.dice, c.id) .. ")")
+            MonitorUI.addBtn(st, bx, by, math.min(bw, w - bx + 1), 1, done and colors.gray or colors.cyan, done and colors.lightGray or colors.black, lbl, done and nil or "yt_pick", c.id)
         end
     end
 
-    MonitorUI.fillRect(st, 1, h - 2, w, 1, colors.black)
-    MonitorUI.centerAt(st, 1, h - 2, w, tostring(yt.status), yt.won and colors.lime or colors.yellow, colors.black)
+    MonitorUI.fillRect(st, 1, statY, w, 1, colors.black)
+    MonitorUI.centerAt(st, 1, statY, w, tostring(yt.status), yt.won and colors.lime or colors.yellow, colors.black)
     if yt.active then
-        MonitorUI.addBtn(st, 2, h, w - 2, 1, (yt.rollsLeft > 0) and colors.lime or colors.gray, colors.black, "ROLL UNHELD (" .. yt.rollsLeft .. ")", "yt_roll", nil)
+        MonitorUI.addBtn(st, 2, h, math.max(8, w - 2), 1, (yt.rollsLeft > 0) and colors.lime or colors.gray, colors.black, "ROLL UNHELD (" .. yt.rollsLeft .. ")", "yt_roll", nil)
     else
-        MonitorUI.drawChipRack(st, h - 1, yt.bet, CasinoGames.getBalance(st))
-        MonitorUI.addBtn(st, 2, h, w - 2, 1, colors.lime, colors.black, "START YACHT (" .. yt.bet .. " CH)", "yt_start", nil)
+        MonitorUI.drawChipRack(st, h - rackH, yt.bet, CasinoGames.getBalance(st))
+        MonitorUI.addBtn(st, 2, h, math.max(8, w - 2), 1, colors.lime, colors.black, "START YACHT (" .. yt.bet .. " CH)", "yt_start", nil)
     end
 end
 
@@ -470,21 +547,28 @@ function DiceTables.drawPoker3(st)
     MonitorUI.drawHeader(st, "3-Card Poker")
     local w, h = st.w, st.h
     local cw, ch = MonitorUI.cardDims(st)
-    MonitorUI.writeAt(st, 2, 4, "DEALER (Q+ Qualifies)", colors.yellow, colors.green)
-    for i = 1, 3 do MonitorUI.drawCard(st, 2 + (i - 1) * (cw + 1), 5, p3.active and "??" or (p3.dealer[i] or "__")) end
-    local py = 5 + ch + 1
-    MonitorUI.writeAt(st, 2, py, "YOU  Ante:" .. p3.bet .. " CH", colors.white, colors.green)
-    for i = 1, 3 do MonitorUI.drawCard(st, 2 + (i - 1) * (cw + 1), py + 1, p3.player[i] or "__") end
-    local sy = math.min(h - 3, py + 1 + ch + 1)
-    MonitorUI.fillRect(st, 1, sy, w, 1, colors.black)
-    MonitorUI.centerAt(st, 1, sy, w, tostring(p3.status), p3.won and colors.lime or colors.yellow, colors.black)
+    local rackH = p3.active and 0 or MonitorUI.chipRackHeight(st)
+    local maxCh = math.max(1, math.floor((h - 6 - rackH) / 2))
+    if ch > maxCh then ch = maxCh end
+    local dY = (h >= 13) and 4 or 3
+    MonitorUI.fillRect(st, 2, dY, math.min(w - 2, 24), 1, colors.black)
+    MonitorUI.writeAt(st, 3, dY, "DEALER (Q+ Qualifies)", colors.yellow, colors.black)
+    for i = 1, 3 do MonitorUI.drawCard(st, 2 + (i - 1) * (cw + 1), dY + 1, p3.active and "??" or (p3.dealer[i] or "__")) end
+    local py = dY + 1 + ch + ((h >= 15) and 1 or 0)
+    MonitorUI.fillRect(st, 2, py, math.min(w - 2, 24), 1, p3.won and colors.yellow or colors.black)
+    MonitorUI.writeAt(st, 3, py, "YOU  Ante:" .. p3.bet .. " CH", p3.won and colors.black or colors.lime, p3.won and colors.yellow or colors.black)
+    for i = 1, 3 do MonitorUI.drawCard(st, 2 + (i - 1) * (cw + 1), py + 1, p3.player[i] or "__", p3.won and colors.yellow or colors.white) end
+    local sy = math.min(h - rackH - 1, math.max(py + 1 + ch, h - rackH - 1))
+    MonitorUI.fillRect(st, 1, sy, w, 1, p3.won and colors.yellow or colors.black)
+    MonitorUI.centerAt(st, 1, sy, w, tostring(p3.status), p3.won and colors.black or colors.yellow, p3.won and colors.yellow or colors.black)
     if p3.active then
-        local half = math.max(6, math.floor((w - 5) / 2))
-        MonitorUI.addBtn(st, 2, h, half, 1, colors.lime, colors.black, "PLAY (+1x)", "p3_play", nil)
-        MonitorUI.addBtn(st, 3 + half, h, w - (3 + half), 1, colors.red, colors.white, "FOLD", "p3_fold", nil)
+        MonitorUI.btnRow(st, h, 1, {
+            { bg = colors.lime, fg = colors.black, l = "PLAY (+1x)", a = "p3_play" },
+            { bg = colors.red, fg = colors.white, l = "FOLD", a = "p3_fold" },
+        })
     else
-        MonitorUI.drawChipRack(st, math.max(sy + 1, h - ((st.tier == "large") and 3 or 2)), p3.bet, st.chips)
-        MonitorUI.addBtn(st, 2, h, w - 2, 1, colors.lime, colors.black, "DEAL ANTE (" .. p3.bet .. " CH)", "p3_deal", nil)
+        MonitorUI.drawChipRack(st, h - rackH, p3.bet, st.chips)
+        MonitorUI.addBtn(st, 2, h, math.max(8, w - 2), 1, colors.lime, colors.black, "DEAL ANTE (" .. p3.bet .. " CH)", "p3_deal", nil)
     end
 end
 

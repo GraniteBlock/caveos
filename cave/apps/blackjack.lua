@@ -53,7 +53,7 @@ local function handValue(hand)
     return total
 end
 
-local function drawCards(y, cards)
+local function drawCards(y, cards, highlightWin)
     local x = 2
     for i = 1, #cards do
         local code = tostring(cards[i])
@@ -62,15 +62,30 @@ local function drawCards(y, cards)
         local s = code:sub(2, 2)
         if r == "T" then r = "10" end
         local isRed = (s == "H" or s == "D")
-        local bg = isHidden and colors.blue or colors.white
+        local bg = isHidden and colors.blue or (highlightWin and colors.yellow or colors.white)
         local fg = isHidden and colors.lightBlue or (isRed and colors.red or colors.black)
-        local topTxt = isHidden and "###" or ((#r == 2) and (r .. " ") or (" " .. r .. " "))
-        term.setBackgroundColor(bg)
-        term.setTextColor(fg)
-        term.setCursorPos(x, y)
-        term.write(topTxt)
-        term.setCursorPos(x, y + 1)
-        term.write(isHidden and "###" or ("  " .. s))
+        local trim = (bg == colors.white) and colors.lightGray or colors.orange
+        if isHidden then
+            term.setBackgroundColor(colors.blue)
+            term.setTextColor(colors.lightBlue)
+            term.setCursorPos(x, y);     term.write("/#\\")
+            term.setTextColor(colors.yellow)
+            term.setCursorPos(x, y + 1); term.write("|*|")
+            term.setTextColor(colors.lightBlue)
+            term.setCursorPos(x, y + 2); term.write("\\#/")
+        else
+            term.setBackgroundColor(bg)
+            term.setCursorPos(x, y)
+            term.setTextColor(fg); term.write(r)
+            if #r == 1 then term.setTextColor(trim); term.write(" .") else term.setTextColor(trim); term.write(" ") end
+            term.setCursorPos(x, y + 1)
+            term.setTextColor(trim); term.write("|")
+            term.setTextColor(fg); term.write(s)
+            term.setTextColor(trim); term.write("|")
+            term.setCursorPos(x, y + 2)
+            term.setTextColor(trim); term.write(". ")
+            term.setTextColor(fg); term.write(s)
+        end
         x = x + 4
         if x > 23 then break end
     end
@@ -114,7 +129,7 @@ function BlackjackApp.run(settings, theme)
     local localDeck = {}
     local localHand = nil
 
-    local function unit() return useCoins and "CC" or "CH" end
+    local function unit() return useCoins and "C$" or "CH" end
     local function getBal() return useCoins and coinBal or math.floor(chipData.chips) end
 
     local function askCustomBet()
@@ -298,15 +313,14 @@ function BlackjackApp.run(settings, theme)
         writePad(2, string.format(" Bet:%d%s  W:%d L:%d BJ:%d", bet, unit(), stats.wins, stats.losses, stats.bjs), colors.white, colors.gray)
 
         writePad(4, " Dealer (" .. tostring(st.dealerVal or 0) .. "):", colors.white, colors.green)
-        if st.dealer and #st.dealer > 0 then drawCards(5, st.dealer) end
+        if st.dealer and #st.dealer > 0 then drawCards(5, st.dealer, false) end
 
-        writePad(9, " You (" .. tostring(st.playerVal or 0) .. "):", colors.yellow, colors.green)
-        if st.player and #st.player > 0 then drawCards(10, st.player) end
+        local isWin = (st.outcome == "win" or st.outcome == "blackjack")
+        writePad(9, " You (" .. tostring(st.playerVal or 0) .. "):", isWin and colors.black or colors.yellow, isWin and colors.yellow or colors.green)
+        if st.player and #st.player > 0 then drawCards(10, st.player, isWin) end
 
-        local mBg = colors.green
-        local mFg = colors.yellow
-        if st.outcome == "win" or st.outcome == "blackjack" then mFg = colors.lime
-        elseif st.outcome == "lose" or st.outcome == "bust" then mFg = colors.red end
+        local mBg = isWin and colors.yellow or ((st.outcome == "lose" or st.outcome == "bust") and colors.black or colors.green)
+        local mFg = isWin and colors.black or ((st.outcome == "lose" or st.outcome == "bust") and colors.red or colors.yellow)
         writePad(14, " " .. tostring(st.message or ""), mFg, mBg)
 
         if st.active then

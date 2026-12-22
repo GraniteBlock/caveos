@@ -47,7 +47,8 @@ function Directory.run(settings, theme)
     while true do
         local _, h = term.getSize()
         term.setBackgroundColor(theme.interface.background); term.clear()
-        writePad(1, tab == "online" and " People Online" or " Top Winners", theme.interface.text, theme.interface.panel)
+        writePad(1, tab == "online" and " CaveCorp | Online" or " CaveCorp | Winners", colors.black, colors.yellow)
+        writePad(2, " " .. string.rep("-", 24), theme.interface.muted, theme.interface.background)
         local list = tab == "online" and online or leaders
         if #list == 0 then
             writePad(4, " None yet.", theme.interface.muted, theme.interface.background)
@@ -60,9 +61,12 @@ function Directory.run(settings, theme)
                 if tab == "online" then
                     line = string.format(" %-15s %s", disp:sub(1, 15), tostring(item.status):sub(1, 8))
                 else
-                    line = string.format(" %d. %-13s %dW", i, disp:sub(1, 13), item.wins or 0)
+                    line = string.format(" #%d %-13s %dW", i, disp:sub(1, 13), item.wins or 0)
                 end
-                local rowFg = item.role == "owner" and colors.yellow or (item.role == "admin" and colors.cyan or theme.interface.text)
+                local rowFg = item.role == "owner" and colors.yellow
+                    or (item.role == "admin" and colors.cyan
+                    or (tab ~= "online" and ((i == 1 and colors.yellow) or (i == 2 and colors.lightBlue) or (i == 3 and colors.orange)))
+                    or theme.interface.text)
                 writePad(2 + i, line, rowFg, theme.interface.background)
             end
         end

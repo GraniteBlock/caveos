@@ -19,7 +19,7 @@ AppStore.DEFAULT_OFF = {}
 
 AppStore.FEATURED_APPS = {
     { id = "market", name = "Market", label = "Market", version = config.version, description = "WTB/WTS/SVC/JOB board & DMs", category = "Social", module = "cave.apps.market", builtin = true },
-    { id = "casino", name = "Casino", label = "Casino", version = config.version, description = "CoinFlip, Dice, Slots", category = "Games", module = "cave.apps.casino", builtin = true },
+    { id = "casino", name = "CaveTable", label = "Table", version = config.version, description = "CoinFlip, Dice, Slots", category = "Games", module = "cave.apps.casino", builtin = true },
     { id = "blackjack", name = "Blackjack", label = "Cards", version = config.version, description = "Classic 21 (CC or Chips)", category = "Games", module = "cave.apps.blackjack", builtin = true },
     { id = "sketch", name = "Sketchpad", label = "Sketch", version = config.version, description = "12x8 draw + send doodles", category = "Create", module = "cave.apps.sketch", builtin = true },
 }
@@ -36,11 +36,11 @@ AppStore.ALL_APPS = {
     { id = "battleship", name = "Battleship", category = "Games", description = "Online naval battles" },
     { id = "checkers", name = "Checkers", category = "Games", description = "Classic Checkers" },
     { id = "minesweeper", name = "Minesweeper", category = "Games", description = "Single-player puzzle" },
-    { id = "casino", name = "Casino", category = "Games", description = "CoinFlip, Dice & Slots" },
+    { id = "casino", name = "CaveTable", category = "Games", description = "CoinFlip, Dice & Slots" },
     { id = "blackjack", name = "Blackjack", category = "Games", description = "Classic 21 (CC/Chips)" },
     { id = "poker", name = "Poker", category = "Games", description = "Multi Texas Hold'em" },
     { id = "solitaire", name = "Solitaire", category = "Games", description = "Classic Draw-1 cards" },
-    { id = "tables", name = "Tables", category = "Games", description = "Link CaveCasino tables" },
+    { id = "tables", name = "Tables", category = "Games", description = "Link CaveTable screens" },
     { id = "sketch", name = "Sketchpad", category = "Create", description = "12x8 draw & send doodle" },
     { id = "coins", name = "CaveCoins", category = "Extras", description = "EXP wallet & ledger" },
     { id = "status", name = "Hub Status", category = "Tools", description = "Server status & update" },
@@ -353,7 +353,7 @@ function AppStore.runUI(settings, theme)
 
             term.setBackgroundColor(theme.interface.background)
             term.clear()
-            writePad(1, " All Apps (" .. #apps .. ")", colors.black, colors.lime)
+            writePad(1, " CaveCorp Store (" .. #apps .. ")", colors.black, colors.lime)
             for row = 1, vis do
                 local i = scroll + row
                 local a = apps[i]
@@ -363,13 +363,13 @@ function AppStore.runUI(settings, theme)
                 local flag = isProt and "[SYS]" or (isOn and "[ON] " or "[OFF]")
                 local label = tostring(a.name):sub(1, 16)
                 local line = (i == idx and ">" or " ") .. " " .. label .. string.rep(" ", math.max(1, w - 3 - #label - #flag)) .. flag
-                local fg = (i == idx) and colors.black or (isProt and colors.cyan or (isOn and theme.interface.text or theme.interface.muted))
+                local fg = (i == idx) and colors.black or (isProt and colors.cyan or (isOn and colors.lime or theme.interface.muted))
                 local bg = (i == idx) and theme.interface.accent or theme.interface.background
                 writePad(1 + row, line, fg, bg)
             end
             writePad(h - 2, " " .. tostring(apps[idx].description or ""):sub(1, w - 2), theme.interface.muted, theme.interface.background)
-            writePad(h - 1, " " .. status:sub(1, w - 2), colors.lime, theme.interface.background)
-            writePad(h, " Ent=Toggle [A]All [Q]X", theme.interface.text, theme.interface.panel)
+            writePad(h - 1, " * " .. status:sub(1, w - 4), colors.yellow, theme.interface.background)
+            writePad(h, " Ent=Tog [A]All [Q]Back", theme.interface.text, theme.interface.panel)
             require("cave.os.notify").drawBanner(term, theme)
 
             local ev, a, b, c = os.pullEvent()
@@ -452,16 +452,17 @@ function AppStore.runUI(settings, theme)
             local w, h = term.getSize()
             term.setBackgroundColor(theme.interface.background)
             term.clear()
-            writePad(1, " Get Apps (" .. #apps .. ")", theme.interface.text, theme.interface.panel)
+            writePad(1, " CaveCorp Get Apps (" .. #apps .. ")", colors.black, colors.lime)
+            writePad(2, " " .. string.rep("-", math.max(6, w - 2)), theme.interface.muted, theme.interface.background)
             for i = 1, math.min(#apps, h - 4) do
                 local a = apps[i]
-                local flag = installed[a.id] and (installed[a.id].version == tostring(a.version) and " OK" or " UP") or ""
-                local line = (i == idx and ">" or " ") .. " " .. tostring(a.name):sub(1, 17) .. flag
-                writePad(2 + i, line, i == idx and theme.interface.accent or theme.interface.text,
-                    i == idx and theme.interface.panel or theme.interface.background)
+                local flag = installed[a.id] and (installed[a.id].version == tostring(a.version) and " [OK]" or " [UP]") or ""
+                local line = (i == idx and ">" or " ") .. " " .. tostring(a.name):sub(1, 16) .. flag
+                writePad(2 + i, line, i == idx and colors.black or theme.interface.text,
+                    i == idx and colors.lime or theme.interface.background)
             end
             writePad(h - 1, " " .. tostring(apps[idx].description or ""):sub(1, w - 2), theme.interface.muted, theme.interface.background)
-            writePad(h, " Enter=Install  Q=Back", theme.interface.text, theme.interface.panel)
+            writePad(h, " Enter=Install  [Q]Back", theme.interface.text, theme.interface.panel)
             require("cave.os.notify").drawBanner(term, theme)
 
             local ev, a = os.pullEvent()
@@ -555,16 +556,17 @@ function AppStore.runUI(settings, theme)
         local w, h = term.getSize()
         term.setBackgroundColor(theme.interface.background)
         term.clear()
-        writePad(1, " CaveOS App Store", theme.interface.text, theme.interface.panel)
+        writePad(1, " CaveCorp App Store", colors.black, colors.lime)
+        writePad(2, " " .. string.rep("-", math.max(6, w - 2)), theme.interface.muted, theme.interface.background)
         for i = 1, #menu do
             local isSel = (i == cursor)
             writePad(3 + i, (isSel and " > " or "   ") .. menu[i].label,
-                isSel and theme.interface.accent or theme.interface.text,
-                isSel and theme.interface.panel or theme.interface.background)
+                isSel and colors.black or theme.interface.text,
+                isSel and colors.lime or theme.interface.background)
         end
         writePad(h - 2, " GitHub / Gist / Pastebin", theme.interface.muted, theme.interface.background)
-        writePad(h - 1, " " .. status:sub(1, w - 2), theme.interface.accent, theme.interface.background)
-        writePad(h, " Tap/Enter Select  Q=Back", theme.interface.text, theme.interface.panel)
+        writePad(h - 1, " * " .. status:sub(1, w - 4), colors.yellow, theme.interface.background)
+        writePad(h, " Tap/Enter=Open [Q]Back", theme.interface.text, theme.interface.panel)
         require("cave.os.notify").drawBanner(term, theme)
 
         local ev, a, b, c = os.pullEvent()

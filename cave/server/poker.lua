@@ -206,7 +206,7 @@ local function withdrawCoins(username, amt, reason, ops)
     if amt <= 0 then return false, "Invalid amount" end
     local lower = username:lower()
     local cur = ops.ensureCoinWallet(username)
-    if cur < amt then return false, "Not enough CaveCoins (" .. cur .. " CC)" end
+    if cur < amt then return false, "Not enough CaveCoins (C$" .. cur .. ")" end
     ops.coinsState.balances[lower] = cur - amt
     ops.pushCoinTx(username, "Poker", amt, reason or "Buy-in")
     ops.saveCoins()

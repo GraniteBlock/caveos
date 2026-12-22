@@ -29,27 +29,29 @@ function GpsHost.run()
     term.setBackgroundColor(colors.black)
     term.clear()
     term.setCursorPos(1, 1)
-    term.setBackgroundColor(colors.gray)
-    term.setTextColor(colors.white)
+    term.setBackgroundColor(colors.lightBlue)
+    term.setTextColor(colors.black)
     local w = term.getSize()
-    local title = " Cave GPS Tower Host"
+    local title = " CaveCorp GPS Tower Host"
     term.write(title .. string.rep(" ", math.max(0, w - #title)))
     term.setBackgroundColor(colors.black)
     term.setCursorPos(1, 3)
     if not ok then
         term.setTextColor(colors.red)
-        print("ERROR: " .. tostring(sideOrErr))
-        print("Attach an Ender Modem and reboot.")
+        print(" ERROR: " .. tostring(sideOrErr))
+        print(" Attach an Ender Modem and reboot.")
         Storage.waitAnyKey()
         return
     end
 
-    term.setTextColor(colors.lime)
-    print(string.format(" Coords: X=%d Y=%d Z=%d", data.x, data.y, data.z))
-    term.setTextColor(colors.lightGray)
-    print(" Modem:  " .. tostring(sideOrErr))
-    print(" Keep this chunk loaded.")
-    print("")
+    local boxW = math.min(w - 2, 40)
+    local hBar = "+" .. string.rep("-", math.max(2, boxW - 2)) .. "+"
+    term.setTextColor(colors.lightBlue); term.setCursorPos(2, 3); print(hBar)
+    term.setTextColor(colors.lime);      term.setCursorPos(2, 4); print(string.format("  COORDS: X=%d  Y=%d  Z=%d", data.x, data.y, data.z))
+    term.setTextColor(colors.yellow);    term.setCursorPos(2, 5); print("  MODEM:  " .. tostring(sideOrErr) .. " (active)")
+    term.setTextColor(colors.lightGray); term.setCursorPos(2, 6); print("  TIP:    Keep this chunk loaded!")
+    term.setTextColor(colors.lightBlue); term.setCursorPos(2, 7); print(hBar)
+    term.setCursorPos(1, 9)
     term.setTextColor(colors.white)
     shell.run("gps", "host", tostring(data.x), tostring(data.y), tostring(data.z))
 end

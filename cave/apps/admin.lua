@@ -137,8 +137,8 @@ local function playerActionMenu(net, p, isOwner, expEnabled, theme, hbRef)
             label = (p.role == "admin") and "Remove Admin" or "Make Admin",
         }
         acts[#acts + 1] = { id = "reset_password", label = "Reset Password" }
-        acts[#acts + 1] = { id = "coins_mint", label = "Mint Coins (+CC)" }
-        acts[#acts + 1] = { id = "coins_set", label = "Set Coins (=CC)" }
+        acts[#acts + 1] = { id = "coins_mint", label = "Mint Coins (+C$)" }
+        acts[#acts + 1] = { id = "coins_set", label = "Set Coins (=C$)" }
     end
     if p.role ~= "owner" and (isOwner or p.role ~= "admin") then
         acts[#acts + 1] = { id = "delete_account", label = "Delete Account" }
@@ -152,7 +152,7 @@ local function playerActionMenu(net, p, isOwner, expEnabled, theme, hbRef)
         term.clear()
         local rTag = p.role == "owner" and "OWN" or (p.role == "admin" and "ADM" or "PLY")
         writePad(1, " " .. tostring(p.username):sub(1, 14) .. " [" .. rTag .. "]", colors.black, colors.yellow)
-        writePad(2, string.format(" %s | %d CC", p.online and "ONLINE" or "OFFLINE", math.floor(p.coins or 0)), theme.interface.muted, theme.interface.background)
+        writePad(2, string.format(" %s | C$%d", p.online and "ONLINE" or "OFFLINE", math.floor(p.coins or 0)), theme.interface.muted, theme.interface.background)
         if p.banned then writePad(3, " Status: BANNED", colors.red, theme.interface.background)
         elseif p.muted then writePad(3, " Status: MUTED", colors.orange, theme.interface.background) end
 
@@ -170,7 +170,7 @@ local function playerActionMenu(net, p, isOwner, expEnabled, theme, hbRef)
             local act = acts[cursor]
             local payload = { action = act.id, username = p.username }
             if act.id == "coins_mint" or act.id == "coins_set" then
-                local rawAmt = askInput(act.label, "Amount of CC:", theme, expEnabled and "CaveCoins active" or "EXP mode (pre-adjust)", false)
+                local rawAmt = askInput(act.label, "Amount of C$:", theme, expEnabled and "CaveCoins active" or "EXP mode (pre-adjust)", false)
                 local n = tonumber(rawAmt)
                 if not n then return end
                 payload.amount = math.floor(n)
@@ -411,25 +411,27 @@ function AdminApp.run(settings, theme)
         end
 
         if tab == "overview" then
-            writePad(4, string.format(" Online: %d   Accts: %d", st.onlineCount or 0, st.accountCount or 0), theme.interface.text, theme.interface.background)
-            writePad(5, string.format(" Lobbies: %d  Up: %ds", st.lobbyCount or 0, st.uptimeSec or 0), theme.interface.text, theme.interface.background)
-            writePad(6, " Owner: " .. tostring(st.ownerUsername or "Granite"), colors.yellow, theme.interface.background)
-            writePad(7, " Maint: " .. (st.maintenance and "ON" or "OFF"), st.maintenance and colors.red or colors.lime, theme.interface.background)
-            writePad(8, " Exp(Coins): " .. (st.expEnabled and "ON" or "LOCKED"), st.expEnabled and colors.lime or colors.orange, theme.interface.background)
+            writePad(3, " +" .. string.rep("-", w - 4) .. "+", colors.yellow, theme.interface.background)
+            writePad(4, string.format(" | ON:%-3d ACCTS:%-3d      |", st.onlineCount or 0, st.accountCount or 0), theme.interface.text, theme.interface.background)
+            writePad(5, string.format(" | LOB:%-2d UP:%-6ds     |", st.lobbyCount or 0, st.uptimeSec or 0), theme.interface.text, theme.interface.background)
+            writePad(6, " | OWN: " .. tostring(st.ownerUsername or "Granite"):sub(1, 16), colors.yellow, theme.interface.background)
+            writePad(7, " +" .. string.rep("-", w - 4) .. "+", colors.yellow, theme.interface.background)
+            writePad(8, " Maint: " .. (st.maintenance and "[ON]" or "[OFF]") .. "  Coins: " .. (st.expEnabled and "[ON]" or "[LOCK]"),
+                st.maintenance and colors.red or colors.lime, theme.interface.background)
 
             local actions = {
                 "[B] Broadcast Alert",
                 "[L] Add Lobby",
             }
             if isOwner then
-                actions[#actions + 1] = "[A] Manage Admins (" .. tostring(type(st.admins) == "table" and #st.admins or 0) .. ")"
+                actions[#actions + 1] = "[A] Admins (" .. tostring(type(st.admins) == "table" and #st.admins or 0) .. ")"
                 actions[#actions + 1] = "[M] Toggle Maintenance"
                 actions[#actions + 1] = "[O] Change Owner Name"
             end
             for i = 1, #actions do
-                writePad(9 + i, " " .. actions[i], theme.interface.accent, theme.interface.background)
+                writePad(9 + i, " > " .. actions[i], theme.interface.accent, theme.interface.background)
             end
-            if banner ~= "" then writePad(h - 1, " " .. banner, colors.lime, theme.interface.background) end
+            if banner ~= "" then writePad(h - 1, " * " .. banner, colors.lime, theme.interface.background) end
             writePad(h, " [1-4]Tab [R]Ref [Q]Exit", theme.interface.text, theme.interface.panel)
         elseif tab == "players" then
             local maxRows = h - 4
@@ -442,10 +444,11 @@ function AdminApp.run(settings, theme)
                 local p = players[idx]
                 if not p then break end
                 local sel = (idx == cursor)
-                local tag = p.banned and "B" or (p.muted and "M" or (p.online and "*" or " "))
+                local tag = p.banned and "B" or (p.muted and "M" or (p.online and "*" or "."))
                 local rt = p.role == "owner" and "O" or (p.role == "admin" and "A" or " ")
-                local line = string.format("%s%s%s %-13s %dPC", sel and ">" or " ", rt, tag, tostring(p.username):sub(1, 13), math.floor(p.coins or 0))
-                writePad(2 + i, line, sel and colors.black or (p.banned and colors.red or theme.interface.text), sel and theme.interface.accent or theme.interface.background)
+                local line = string.format("%s%s%s %-12s C$%d", sel and ">" or " ", rt, tag, tostring(p.username):sub(1, 12), math.floor(p.coins or 0))
+                local rowFg = sel and colors.black or (p.banned and colors.red or (p.role == "owner" and colors.yellow or (p.role == "admin" and colors.cyan or theme.interface.text)))
+                writePad(2 + i, line, rowFg, sel and theme.interface.accent or theme.interface.background)
             end
             if #players == 0 then writePad(4, " Loading players...", theme.interface.muted, theme.interface.background) end
             writePad(h, " Ent=Act [1-4]Tab [Q]Back", theme.interface.text, theme.interface.panel)
@@ -461,25 +464,26 @@ function AdminApp.run(settings, theme)
                 if not t then break end
                 local sel = (idx == cursor)
                 local kt = t.kind == "global" and "E" or (t.kind == "group" and "G" or "D")
-                local line = string.format("%s[%s] %-14s %d", sel and ">" or " ", kt, tostring(t.name or t.id):sub(1, 14), t.msgCount or 0)
+                local line = string.format("%s[%s] %-14s (%d)", sel and ">" or " ", kt, tostring(t.name or t.id):sub(1, 14), t.msgCount or 0)
                 writePad(2 + i, line, sel and colors.black or theme.interface.text, sel and theme.interface.accent or theme.interface.background)
             end
             if #threads == 0 then writePad(4, " No chats found.", theme.interface.muted, theme.interface.background) end
             writePad(h, " Ent=Read [1-4]Tab [Q]Back", theme.interface.text, theme.interface.panel)
         elseif tab == "exp" then
-            writePad(4, " Experimental Mode:", colors.yellow, theme.interface.background)
-            writePad(5, "  Only: CaveCoins (v1)", theme.interface.muted, theme.interface.background)
-            writePad(7, "  Status: " .. (st.expEnabled and "ENABLED" or "LOCKED"), st.expEnabled and colors.lime or colors.orange, theme.interface.background)
-            writePad(8, "  Pw Set: " .. (st.expHasPassword and "YES" or "NO"), st.expHasPassword and colors.lime or colors.red, theme.interface.background)
-            writePad(9, "  Supply: " .. tostring(math.floor(st.totalMinted or 0)) .. " CC", theme.interface.text, theme.interface.background)
+            writePad(4, " +" .. string.rep("-", w - 4) .. "+", colors.yellow, theme.interface.background)
+            writePad(5, " | EXPERIMENTAL: COINS  |", colors.yellow, theme.interface.background)
+            writePad(6, " | Status: " .. (st.expEnabled and "ENABLED      " or "LOCKED       ") .. "|", st.expEnabled and colors.lime or colors.orange, theme.interface.background)
+            writePad(7, " | Pw Set: " .. (st.expHasPassword and "YES          " or "NO           ") .. "|", st.expHasPassword and colors.lime or colors.red, theme.interface.background)
+            writePad(8, " | Supply: " .. string.format("C$%-9d |", math.floor(st.totalMinted or 0)), theme.interface.text, theme.interface.background)
+            writePad(9, " +" .. string.rep("-", w - 4) .. "+", colors.yellow, theme.interface.background)
             if isOwner then
-                writePad(11, " [X] Set/Change Exp Pw", theme.interface.accent, theme.interface.background)
-                writePad(12, " [E] Toggle Exp (Pw req)", theme.interface.accent, theme.interface.background)
-                writePad(13, " [C] Open CaveCoins", theme.interface.accent, theme.interface.background)
+                writePad(11, " > [X] Set/Change Exp Pw", theme.interface.accent, theme.interface.background)
+                writePad(12, " > [E] Toggle Exp (Pw req)", theme.interface.accent, theme.interface.background)
+                writePad(13, " > [C] Open CaveCoins", theme.interface.accent, theme.interface.background)
             else
                 writePad(11, " Owner only controls.", theme.interface.muted, theme.interface.background)
             end
-            if banner ~= "" then writePad(h - 1, " " .. banner, colors.lime, theme.interface.background) end
+            if banner ~= "" then writePad(h - 1, " * " .. banner, colors.lime, theme.interface.background) end
             writePad(h, " [1-4]Tab [Q]Exit", theme.interface.text, theme.interface.panel)
         end
 

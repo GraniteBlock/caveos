@@ -1,5 +1,5 @@
 -- cave/casino/family_tables.lua
--- General Family Fun Tabletop Games for CaveCasino Touchscreen Monitors (+ Go Fish Phone Hands!).
+-- General Family Fun Tabletop Games for CaveTable Touchscreen Monitors (+ Go Fish Phone Hands!).
 -- Includes: Go Fish (2-6P Phone/Seat), Connect 4 (2P/Bot), Shut the Box (1-4P 2d6),
 -- Memory Match (4x4 1-4P), Mancala (2P/Bot wooden board), and Pig Dice 100 (1-4P/Bot).
 
@@ -65,9 +65,21 @@ function FamilyTables.syncGoFishSeats(gf, st)
     end
     for _, s in ipairs(gf.seats or {}) do
         if not s.phoneID and not seen[s.id] then
-            seen[s.id] = true
-            kept[#kept + 1] = s
+            if #kept < 4 then
+                seen[s.id] = true
+                kept[#kept + 1] = s
+            end
         end
+    end
+    local pad = 1
+    while #kept < 4 do
+        local sId = "m:" .. tostring(pad)
+        if not seen[sId] then
+            seen[sId] = true
+            kept[#kept + 1] = { id = sId, name = "Seat " .. tostring(#kept + 1), phoneID = nil, hand = {}, books = {} }
+        end
+        pad = pad + 1
+        if pad > 8 then break end
     end
     gf.seats = kept
 end
@@ -174,28 +186,41 @@ function FamilyTables.drawGoFish(st)
     local w, h = st.w, st.h
 
     local seats = gf.seats
+    local seatStartY = (h >= 14) and 4 or 3
+    local seatRowsUsed = 1
     if #seats == 0 then
-        MonitorUI.centerAt(st, 1, 5, w, "Connect Phones (#" .. tostring(st.code) .. ") or +SEAT", colors.yellow, colors.green)
+        MonitorUI.centerAt(st, 1, seatStartY, w, "Link Phones (#" .. tostring(st.code) .. ") or +SEAT", colors.yellow, colors.green)
     else
-        local cw = math.max(9, math.floor((w - 2) / math.max(1, math.min(3, #seats))))
-        for i = 1, math.min(6, #seats) do
+        local perRow = (w >= 32) and 3 or ((w >= 20) and 2 or 1)
+        local count = math.min(6, #seats)
+        local cw = math.max(5, math.floor((w - 2) / math.max(1, math.min(perRow, count))))
+        seatRowsUsed = math.min(2, math.ceil(count / perRow))
+        for i = 1, count do
             local s = seats[i]
-            local sx = 2 + ((i - 1) % 3) * cw
-            local sy = 4 + ((i <= 3) and 0 or 1)
-            local isT = gf.started and (gf.turnIdx == i)
-            local isTgt = gf.started and (gf.targetIdx == i) and not isT
-            local bg = isT and colors.yellow or (isTgt and colors.cyan or colors.black)
-            local fg = (isT or isTgt) and colors.black or colors.white
-            local lbl = string.format("%s %dc/%dB", tostring(s.name):sub(1, math.max(3, cw - 7)), #s.hand, #s.books)
-            MonitorUI.addBtn(st, sx, sy, cw - 1, 1, bg, fg, lbl, "gf_pick_tgt", i)
+            local row = math.floor((i - 1) / perRow)
+            local col = (i - 1) % perRow
+            if row < seatRowsUsed then
+                local sx = 2 + col * cw
+                local sy = seatStartY + row
+                local bw = math.min(cw - 1, w - sx + 1)
+                if bw >= 3 and sy <= h - 3 then
+                    local isT = gf.started and (gf.turnIdx == i)
+                    local isTgt = gf.started and (gf.targetIdx == i) and not isT
+                    local bg = isT and colors.yellow or (isTgt and colors.cyan or colors.black)
+                    local fg = (isT or isTgt) and colors.black or colors.white
+                    local lbl = string.format("%s %dc/%dB", tostring(s.name):sub(1, math.max(1, bw - 6)), #s.hand, #s.books)
+                    MonitorUI.addBtn(st, sx, sy, bw, 1, bg, fg, lbl, "gf_pick_tgt", i)
+                end
+            end
         end
     end
 
-    local midY = (#seats > 3) and 7 or 6
-    if gf.started then
+    local statY = math.max(seatStartY + seatRowsUsed + 1, h - 2)
+    local midY = seatStartY + seatRowsUsed + ((h >= 16) and 1 or 0)
+    if gf.started and midY < statY then
         local cur = seats[gf.turnIdx]
         local tgt = seats[gf.targetIdx]
-        MonitorUI.centerAt(st, 1, midY, w, string.format("Turn: %s  ->  Ask: %s", cur and cur.name or "?", tgt and tgt.name or "?"), colors.white, colors.green)
+        MonitorUI.centerAt(st, 1, midY, w, string.format("Turn:%s -> Ask:%s", cur and cur.name or "?", tgt and tgt.name or "?"), colors.white, colors.green)
         if cur and not cur.phoneID then
             local rkList = getRankCounts(cur.hand)
             if gf.selRankIdx > #rkList then gf.selRankIdx = 1 end
@@ -203,40 +228,41 @@ function FamilyTables.drawGoFish(st)
                 local rx = 2
                 for idx, item in ipairs(rkList) do
                     local bw = 5
-                    if rx + bw <= w - 1 and midY + 2 < h - 2 then
+                    if rx + bw <= w - 1 and midY + 1 < statY then
                         local sel = (idx == gf.selRankIdx)
-                        MonitorUI.addBtn(st, rx, midY + 2, bw, 1, sel and colors.yellow or colors.white, colors.black, item.rank .. "x" .. item.count, "gf_rank", idx)
+                        MonitorUI.addBtn(st, rx, midY + 1, bw, 1, sel and colors.yellow or colors.white, colors.black, item.rank .. "x" .. item.count, "gf_rank", idx)
                         rx = rx + bw + 1
                     end
                 end
-            else
-                MonitorUI.centerAt(st, 1, midY + 2, w, "Local Seat: tap PEEK to pick a card rank", colors.lightBlue, colors.green)
+            elseif midY + 1 < statY then
+                MonitorUI.centerAt(st, 1, midY + 1, w, "Local: tap PEEK to pick rank", colors.lightBlue, colors.green)
             end
-            if midY + 3 < h - 1 then
-                MonitorUI.addBtn(st, math.max(2, math.floor(w / 2) - 5), midY + 3, 10, 1, colors.cyan, colors.black, gf.peek and "HIDE" or "PEEK", "gf_peek", nil)
+            if midY + 2 < statY then
+                MonitorUI.addBtn(st, math.max(2, math.floor(w / 2) - 5), midY + 2, math.min(10, w - 2), 1, colors.cyan, colors.black, gf.peek and "HIDE" or "PEEK", "gf_peek", nil)
             end
-        else
-            MonitorUI.centerAt(st, 1, midY + 2, w, "Secret cards are on " .. (cur and cur.name or "") .. "'s Phone!", colors.lime, colors.green)
+        elseif midY + 1 < statY then
+            MonitorUI.centerAt(st, 1, midY + 1, w, "Cards on " .. (cur and cur.name or "") .. "'s Phone!", colors.lime, colors.green)
         end
-    else
-        MonitorUI.centerAt(st, 1, midY + 1, w, gf.winner and ("WINNER: " .. gf.winner .. "!") or "Collect 4-of-a-Kind Books!", colors.yellow, colors.green)
+    elseif midY < statY then
+        MonitorUI.centerAt(st, 1, midY, w, gf.winner and ("WINNER: " .. gf.winner .. "!") or "Collect 4-of-a-Kind Books!", colors.yellow, colors.green)
     end
 
-    local statY = math.min(h - 2, midY + 5)
     MonitorUI.fillRect(st, 1, statY, w, 1, colors.black)
     MonitorUI.centerAt(st, 1, statY, w, tostring(gf.lastAction), gf.winner and colors.lime or colors.yellow, colors.black)
 
     if not gf.started then
-        local half = math.max(6, math.floor((w - 5) / 2))
-        MonitorUI.addBtn(st, 2, h, half, 1, colors.cyan, colors.black, "+ SEAT", "gf_join_local", nil)
-        MonitorUI.addBtn(st, 3 + half, h, w - (3 + half), 1, (#seats >= 2) and colors.lime or colors.gray, colors.black, "DEAL GO FISH", "gf_start", nil)
+        MonitorUI.btnRow(st, h, 1, {
+            { bg = colors.cyan, fg = colors.black, l = "+ SEAT", a = "gf_join_local" },
+            { bg = (#seats >= 2) and colors.lime or colors.gray, fg = colors.black, l = "DEAL GO FISH", a = "gf_start" },
+        })
     else
-        local b2 = math.max(6, math.floor((w - 5) / 2))
-        MonitorUI.addBtn(st, 2, h, b2, 1, colors.cyan, colors.black, "NEXT TARGET", "gf_tgt", nil)
         local cur = seats[gf.turnIdx]
         local rkList = (cur and not cur.phoneID) and getRankCounts(cur.hand) or {}
         local selR = rkList[gf.selRankIdx] and rkList[gf.selRankIdx].rank or "?"
-        MonitorUI.addBtn(st, 3 + b2, h, w - (3 + b2), 1, (cur and not cur.phoneID and gf.peek) and colors.lime or colors.gray, colors.black, "ASK FOR " .. selR, "gf_ask_local", nil)
+        MonitorUI.btnRow(st, h, 1, {
+            { bg = colors.cyan, fg = colors.black, l = "NEXT TGT", a = "gf_tgt" },
+            { bg = (cur and not cur.phoneID and gf.peek) and colors.lime or colors.gray, fg = colors.black, l = "ASK " .. selR, a = "gf_ask_local" },
+        })
     end
 end
 
@@ -284,13 +310,16 @@ function FamilyTables.drawConnect4(st)
     MonitorUI.drawHeader(st, c4.vsBot and "Connect 4 (1P vs Bot)" or "Connect 4 (2P Couch)")
     local w, h = st.w, st.h
 
+    local sy = h - 1
+    local availH = math.max(6, sy - 3)
+    local cellH = (availH >= 18) and 3 or ((availH >= 12) and 2 or 1)
     local cw = (w >= 46) and 5 or ((w >= 26) and 3 or 2)
-    local cellH = (h >= 20) and 2 or 1
     local boardW = 7 * cw
+    local boardH = 6 * cellH
     local bx0 = math.max(1, math.floor((w - boardW) / 2) + 1)
-    local by0 = 4
+    local by0 = 3 + math.max(0, math.floor((availH - boardH) / 2))
 
-    MonitorUI.fillRect(st, bx0, by0, boardW, 6 * cellH, colors.blue)
+    MonitorUI.fillRect(st, bx0, by0, boardW, boardH, colors.blue)
     for c = 1, 7 do
         local cx = bx0 + (c - 1) * cw
         for r = 1, 6 do
@@ -302,13 +331,12 @@ function FamilyTables.drawConnect4(st)
         end
     end
 
-    local sy = math.min(h - 2, by0 + 6 * cellH + 1)
     MonitorUI.fillRect(st, 1, sy, w, 1, colors.gray)
     MonitorUI.centerAt(st, 1, sy, w, c4.status, (c4.winner > 0) and colors.lime or colors.yellow, colors.gray)
-
-    local half = math.max(6, math.floor((w - 5) / 2))
-    MonitorUI.addBtn(st, 2, h, half, 1, colors.cyan, colors.black, c4.vsBot and "MODE: 1P BOT" or "MODE: 2P", "c4_mode", nil)
-    MonitorUI.addBtn(st, 3 + half, h, w - (3 + half), 1, colors.lime, colors.black, "NEW BOARD", "c4_reset", nil)
+    MonitorUI.btnRow(st, h, 1, {
+        { bg = colors.cyan, fg = colors.black, l = c4.vsBot and "MODE: 1P BOT" or "MODE: 2P", a = "c4_mode" },
+        { bg = colors.lime, fg = colors.black, l = "NEW BOARD", a = "c4_reset" },
+    })
 end
 
 -- ====================
@@ -335,41 +363,57 @@ function FamilyTables.drawShutBox(st)
         local sc = s.total and tostring(s.total) or ((sb.started and i == sb.turnIdx) and "*" or "-")
         pLine = pLine .. (i > 1 and " | " or "") .. s.name .. ":" .. sc
     end
-    MonitorUI.centerAt(st, 1, 4, w, pLine, colors.yellow, colors.brown)
+    MonitorUI.centerAt(st, 1, (h >= 14) and 4 or 3, w, pLine, colors.yellow, colors.brown)
 
-    local tw = math.max(2, math.floor((w - 10) / 9))
-    local tx0 = math.max(1, math.floor((w - (9 * tw + 8)) / 2) + 1)
-    local th = (h >= 18) and 3 or 2
     local pickedSum = 0
-    for i = 1, 9 do
-        if sb.picked[i] then pickedSum = pickedSum + i end
-        local isOpen = sb.open[i]
-        local bg = not isOpen and colors.black or (sb.picked[i] and colors.yellow or colors.lime)
-        local fg = not isOpen and colors.gray or colors.black
-        local act = (sb.started and sb.rolled and isOpen) and "sb_tile" or nil
-        MonitorUI.addBtn(st, tx0 + (i - 1) * (tw + 1), 6, tw, th, bg, fg, isOpen and tostring(i) or "X", act, i)
+    for i = 1, 9 do if sb.picked[i] then pickedSum = pickedSum + i end end
+    local wrap = (w < 28)
+    local tilesTop = (h >= 14) and 6 or 4
+    local th = (not wrap and h >= 18) and 3 or ((not wrap and h >= 14) and 2 or 1)
+    if wrap then
+        local r1, r2 = {}, {}
+        for i = 1, 5 do
+            local isOpen = sb.open[i]
+            r1[i] = { l = isOpen and tostring(i) or "X", a = (sb.started and sb.rolled and isOpen) and "sb_tile" or nil, d = i, bg = not isOpen and colors.black or (sb.picked[i] and colors.yellow or colors.lime), fg = not isOpen and colors.gray or colors.black }
+        end
+        for i = 6, 9 do
+            local isOpen = sb.open[i]
+            r2[i - 5] = { l = isOpen and tostring(i) or "X", a = (sb.started and sb.rolled and isOpen) and "sb_tile" or nil, d = i, bg = not isOpen and colors.black or (sb.picked[i] and colors.yellow or colors.lime), fg = not isOpen and colors.gray or colors.black }
+        end
+        MonitorUI.btnRow(st, tilesTop, 1, r1, 1, 1)
+        MonitorUI.btnRow(st, tilesTop + 1, 1, r2, 1, 1)
+    else
+        local items = {}
+        for i = 1, 9 do
+            local isOpen = sb.open[i]
+            items[i] = { l = isOpen and tostring(i) or "X", a = (sb.started and sb.rolled and isOpen) and "sb_tile" or nil, d = i, bg = not isOpen and colors.black or (sb.picked[i] and colors.yellow or colors.lime), fg = not isOpen and colors.gray or colors.black }
+        end
+        MonitorUI.btnRow(st, tilesTop, th, items, 1, 1)
     end
 
-    local dy = 6 + th + 1
+    local dy = tilesTop + (wrap and 2 or th) + ((h >= 15) and 1 or 0)
     local dSum = (sb.d1 or 0) + (sb.d2 or 0)
-    local rollTxt = sb.rolled and string.format("DICE: %d + %d = %d  (Picked: %d)", sb.d1, sb.d2, dSum, pickedSum) or "Tap ROLL DICE!"
-    MonitorUI.centerAt(st, 1, dy, w, rollTxt, colors.white, colors.brown)
-
-    local sy = math.min(h - 2, dy + 2)
+    local rollTxt = sb.rolled and string.format("DICE: %d+%d=%d (Sel:%d)", sb.d1, sb.d2, dSum, pickedSum) or "Tap ROLL DICE!"
+    local sy = math.max(dy + 1, h - 2)
+    if dy < sy then
+        MonitorUI.centerAt(st, 1, dy, w, rollTxt, colors.white, colors.brown)
+    end
     MonitorUI.fillRect(st, 1, sy, w, 1, colors.black)
     MonitorUI.centerAt(st, 1, sy, w, sb.status, colors.yellow, colors.black)
 
     if not sb.started then
-        local half = math.max(6, math.floor((w - 5) / 2))
-        MonitorUI.addBtn(st, 2, h, half, 1, colors.cyan, colors.black, "+ PLAYER (" .. #sb.seats .. "/4)", "sb_addp", nil)
-        MonitorUI.addBtn(st, 3 + half, h, w - (3 + half), 1, colors.lime, colors.black, "START BOX", "sb_start", nil)
+        MonitorUI.btnRow(st, h, 1, {
+            { bg = colors.cyan, fg = colors.black, l = "+P (" .. #sb.seats .. "/4)", a = "sb_addp" },
+            { bg = colors.lime, fg = colors.black, l = "START BOX", a = "sb_start" },
+        })
     elseif not sb.rolled then
-        MonitorUI.addBtn(st, 2, h, w - 2, 1, colors.lime, colors.black, "ROLL DICE", "sb_roll", nil)
+        MonitorUI.addBtn(st, 2, h, math.max(8, w - 2), 1, colors.lime, colors.black, "ROLL DICE", "sb_roll", nil)
     else
-        local half = math.max(6, math.floor((w - 5) / 2))
         local canShut = (pickedSum == dSum and dSum > 0)
-        MonitorUI.addBtn(st, 2, h, half, 1, canShut and colors.lime or colors.gray, colors.black, "SHUT TILES!", "sb_shut", nil)
-        MonitorUI.addBtn(st, 3 + half, h, w - (3 + half), 1, colors.orange, colors.black, "END TURN", "sb_end", nil)
+        MonitorUI.btnRow(st, h, 1, {
+            { bg = canShut and colors.lime or colors.gray, fg = colors.black, l = "SHUT!", a = "sb_shut" },
+            { bg = colors.orange, fg = colors.black, l = "END TURN", a = "sb_end" },
+        })
     end
 end
 
@@ -402,12 +446,19 @@ function FamilyTables.drawMemory(st)
     end
     MonitorUI.centerAt(st, 1, 3, w, scStr, colors.yellow, colors.green)
 
-    local bw = math.max(3, math.floor((w - 8) / 4))
-    local bh = (h >= 21) and 3 or ((h >= 15) and 2 or 1)
-    local gx0 = math.max(2, math.floor((w - (4 * bw + 3)) / 2) + 1)
+    local sy = h - 1
+    local availH = math.max(4, sy - 4)
+    local bh = (availH >= 15) and 3 or ((availH >= 11) and 2 or 1)
+    local rowGap = (bh >= 2 and (4 * bh + 3) <= availH) and 1 or 0
+    local gridH = 4 * bh + 3 * rowGap
+    local gy0 = 4 + math.max(0, math.floor((availH - gridH) / 2))
+    local colGap = (w >= 20) and 1 or 0
+    local bw = math.max(2, math.min(10, math.floor((w - (colGap * 3) - (colGap == 1 and 2 or 0)) / 4)))
+    local gx0 = math.max(1, math.floor((w - (4 * bw + 3 * colGap)) / 2) + 1)
+
     for i = 1, 16 do
         local row = math.floor((i - 1) / 4); local col = (i - 1) % 4
-        local x = gx0 + col * (bw + 1); local y = 5 + row * (bh + (bh >= 2 and 1 or 0))
+        local x = gx0 + col * (bw + colGap); local y = gy0 + row * (bh + rowGap)
         local shown = mm.matched[i] or (mm.pick1 == i) or (mm.pick2 == i)
         local p = mm.cards[i] and MEM_PAIRS[mm.cards[i]] or nil
         if shown and p then
@@ -417,17 +468,17 @@ function FamilyTables.drawMemory(st)
         end
     end
 
-    local sy = h - 1
     MonitorUI.fillRect(st, 1, sy, w, 1, colors.black)
     MonitorUI.centerAt(st, 1, sy, w, mm.status, colors.yellow, colors.black)
     if not mm.started then
-        local half = math.max(6, math.floor((w - 5) / 2))
-        MonitorUI.addBtn(st, 2, h, half, 1, colors.cyan, colors.black, "+ PLAYER (" .. #mm.players .. "/4)", "mm_addp", nil)
-        MonitorUI.addBtn(st, 3 + half, h, w - (3 + half), 1, colors.lime, colors.black, "DEAL 4x4", "mm_start", nil)
+        MonitorUI.btnRow(st, h, 1, {
+            { bg = colors.cyan, fg = colors.black, l = "+P (" .. #mm.players .. "/4)", a = "mm_addp" },
+            { bg = colors.lime, fg = colors.black, l = "DEAL 4x4", a = "mm_start" },
+        })
     elseif mm.mismatchLock then
-        MonitorUI.addBtn(st, 2, h, w - 2, 1, colors.orange, colors.black, "OK - HIDE & NEXT TURN", "mm_pick", 0)
+        MonitorUI.addBtn(st, 2, h, math.max(8, w - 2), 1, colors.orange, colors.black, "OK - HIDE & NEXT", "mm_pick", 0)
     else
-        MonitorUI.addBtn(st, 2, h, w - 2, 1, colors.gray, colors.white, "RESTART 4x4", "mm_start", nil)
+        MonitorUI.addBtn(st, 2, h, math.max(8, w - 2), 1, colors.gray, colors.white, "RESTART 4x4", "mm_start", nil)
     end
 end
 
@@ -439,25 +490,33 @@ function FamilyTables.drawMancala(st)
     MonitorUI.drawBackground(st, colors.brown)
     MonitorUI.drawHeader(st, mc.vsBot and "Mancala (1P vs Bot)" or "Mancala (2P Couch)")
     local w, h = st.w, st.h
-    local pw = math.max(3, math.floor((w - 14) / 6))
-    local gx0 = math.max(2, math.floor((w - (6 * pw + 5 + 10)) / 2) + 1)
+    local storeW = (w >= 34) and 4 or ((w >= 24) and 3 or 2)
+    local gap = (w >= 30) and 1 or 0
+    local pw = math.max(1, math.floor((w - (storeW * 2) - 7 * gap - ((w >= 26) and 2 or 0)) / 6))
+    local totalW = storeW * 2 + 6 * pw + 7 * gap
+    local gx0 = math.max(1, math.floor((w - totalW) / 2) + 1)
+    local sy = math.min(h - 2, (h >= 16) and 12 or (h - 2))
+    local boardTop = (h >= 14) and 5 or 3
+    local pitH = (h >= 16) and 2 or 1
+    local rowGap = (h >= 14) and 1 or 0
+    local boardH = pitH * 2 + rowGap
 
-    MonitorUI.addBtn(st, gx0, 5, 4, 5, colors.black, colors.cyan, "P2:" .. mc.pits[14], nil, nil)
+    MonitorUI.addBtn(st, gx0, boardTop, storeW, boardH, colors.black, colors.cyan, (storeW >= 4 and "P2:" or "") .. mc.pits[14], nil, nil)
     for col = 1, 6 do
         local p2Idx = 14 - col
         local p1Idx = col
-        local px = gx0 + 5 + (col - 1) * (pw + 1)
-        MonitorUI.addBtn(st, px, 5, pw, 2, (mc.turn == 2 and not mc.vsBot and mc.pits[p2Idx] > 0) and colors.cyan or colors.gray, colors.white, tostring(mc.pits[p2Idx]), "mc_sow", p2Idx)
-        MonitorUI.addBtn(st, px, 8, pw, 2, (mc.turn == 1 and mc.pits[p1Idx] > 0) and colors.lime or colors.gray, (mc.turn == 1 and mc.pits[p1Idx] > 0) and colors.black or colors.white, tostring(mc.pits[p1Idx]), "mc_sow", p1Idx)
+        local px = gx0 + storeW + gap + (col - 1) * (pw + gap)
+        MonitorUI.addBtn(st, px, boardTop, pw, pitH, (mc.turn == 2 and not mc.vsBot and mc.pits[p2Idx] > 0) and colors.cyan or colors.gray, colors.white, tostring(mc.pits[p2Idx]), "mc_sow", p2Idx)
+        MonitorUI.addBtn(st, px, boardTop + pitH + rowGap, pw, pitH, (mc.turn == 1 and mc.pits[p1Idx] > 0) and colors.lime or colors.gray, (mc.turn == 1 and mc.pits[p1Idx] > 0) and colors.black or colors.white, tostring(mc.pits[p1Idx]), "mc_sow", p1Idx)
     end
-    MonitorUI.addBtn(st, gx0 + 5 + 6 * (pw + 1), 5, 4, 5, colors.black, colors.lime, "P1:" .. mc.pits[7], nil, nil)
+    MonitorUI.addBtn(st, gx0 + storeW + gap + 6 * (pw + gap), boardTop, storeW, boardH, colors.black, colors.lime, (storeW >= 4 and "P1:" or "") .. mc.pits[7], nil, nil)
 
-    local sy = math.min(h - 2, 12)
     MonitorUI.fillRect(st, 1, sy, w, 1, colors.black)
     MonitorUI.centerAt(st, 1, sy, w, mc.status, colors.yellow, colors.black)
-    local half = math.max(6, math.floor((w - 5) / 2))
-    MonitorUI.addBtn(st, 2, h, half, 1, colors.cyan, colors.black, mc.vsBot and "MODE: 1P BOT" or "MODE: 2P", "mc_mode", nil)
-    MonitorUI.addBtn(st, 3 + half, h, w - (3 + half), 1, colors.lime, colors.black, "NEW BOARD", "mc_reset", nil)
+    MonitorUI.btnRow(st, h, 1, {
+        { bg = colors.cyan, fg = colors.black, l = mc.vsBot and "MODE: 1P BOT" or "MODE: 2P", a = "mc_mode" },
+        { bg = colors.lime, fg = colors.black, l = "NEW BOARD", a = "mc_reset" },
+    })
 end
 
 function FamilyTables.drawPig(st)
@@ -466,31 +525,38 @@ function FamilyTables.drawPig(st)
     MonitorUI.drawHeader(st, "Pig Dice (First to 100)")
     local w, h = st.w, st.h
 
+    local sy = h - 2
+    local dieY = sy - 1
+    local rowStep = (h >= 16) and 2 or 1
+    local startY = (h >= 14) and 4 or 3
     for i, s in ipairs(pg.seats) do
         local isT = pg.started and (i == pg.turnIdx)
-        local row = 4 + (i - 1) * 2
-        if row <= h - 4 then
+        local row = startY + (i - 1) * rowStep
+        if row < dieY then
             local fill = math.min(10, math.floor((s.score / 100) * 10))
-            local bar = "[" .. string.rep("#", fill) .. string.rep("-", 10 - fill) .. "]"
-            MonitorUI.fillRect(st, 2, row, w - 2, 1, isT and colors.yellow or colors.black)
-            MonitorUI.writeAt(st, 3, row, string.format("%-6s %3d/100 %s", s.name:sub(1,6), s.score, bar), isT and colors.black or colors.white, isT and colors.yellow or colors.black)
+            local bar = (w >= 26) and (" [" .. string.rep("#", fill) .. string.rep("-", 10 - fill) .. "]") or ""
+            MonitorUI.fillRect(st, 2, row, math.max(8, w - 2), 1, isT and colors.yellow or colors.black)
+            MonitorUI.writeAt(st, 3, row, string.format("%-5s %3d/100%s", s.name:sub(1, 5), s.score, bar), isT and colors.black or colors.white, isT and colors.yellow or colors.black)
         end
     end
 
-    local sy = math.min(h - 3, 4 + #pg.seats * 2 + 1)
-    MonitorUI.centerAt(st, 1, sy - 1, w, string.format("Die: [%s]   Turn Pot: +%d", tostring(pg.lastRoll or "?"), pg.turnPts), colors.white, colors.green)
+    if dieY > startY then
+        MonitorUI.centerAt(st, 1, dieY, w, string.format("Die:[%s]  Pot:+%d", tostring(pg.lastRoll or "?"), pg.turnPts), colors.white, colors.green)
+    end
     MonitorUI.fillRect(st, 1, sy, w, 1, colors.black)
     MonitorUI.centerAt(st, 1, sy, w, pg.status, pg.winner and colors.lime or colors.yellow, colors.black)
 
     if not pg.started then
-        local b3 = math.max(5, math.floor((w - 5) / 3))
-        MonitorUI.addBtn(st, 2, h, b3, 1, colors.cyan, colors.black, "+ SEAT", "pg_addp", nil)
-        MonitorUI.addBtn(st, 3 + b3, h, b3, 1, colors.orange, colors.black, pg.vsBot and "BOT:ON" or "BOT:OFF", "pg_bot", nil)
-        MonitorUI.addBtn(st, 4 + b3 * 2, h, w - (4 + b3 * 2), 1, colors.lime, colors.black, "START", "pg_start", nil)
+        MonitorUI.btnRow(st, h, 1, {
+            { bg = colors.cyan, fg = colors.black, l = "+ SEAT", a = "pg_addp" },
+            { bg = colors.orange, fg = colors.black, l = pg.vsBot and "BOT:ON" or "BOT:OFF", a = "pg_bot" },
+            { bg = colors.lime, fg = colors.black, l = "START", a = "pg_start" },
+        })
     else
-        local half = math.max(6, math.floor((w - 5) / 2))
-        MonitorUI.addBtn(st, 2, h, half, 1, colors.lime, colors.black, "ROLL 1d6", "pg_roll", nil)
-        MonitorUI.addBtn(st, 3 + half, h, w - (3 + half), 1, (pg.turnPts > 0) and colors.yellow or colors.gray, colors.black, "HOLD (+" .. pg.turnPts .. ")", "pg_hold", nil)
+        MonitorUI.btnRow(st, h, 1, {
+            { bg = colors.lime, fg = colors.black, l = "ROLL 1d6", a = "pg_roll" },
+            { bg = (pg.turnPts > 0) and colors.yellow or colors.gray, fg = colors.black, l = "HOLD (+" .. pg.turnPts .. ")", a = "pg_hold" },
+        })
     end
 end
 

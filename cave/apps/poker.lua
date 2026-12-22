@@ -20,21 +20,37 @@ local function writePad(y, text, fg, bg)
 end
 
 local function drawCard(x, y, card, theme)
-    term.setCursorPos(x, y)
     if not card or card == "__" then
-        term.setBackgroundColor(theme.interface.panel)
-        term.setTextColor(theme.interface.muted)
-        term.write("__")
+        term.setBackgroundColor(colors.green)
+        term.setTextColor(colors.lime)
+        term.setCursorPos(x, y);     term.write("+-+")
+        term.setCursorPos(x, y + 1); term.write("|.|")
+        term.setCursorPos(x, y + 2); term.write("+-+")
     elseif card == "??" then
         term.setBackgroundColor(colors.blue)
         term.setTextColor(colors.lightBlue)
-        term.write("##")
+        term.setCursorPos(x, y);     term.write("/#\\")
+        term.setTextColor(colors.yellow)
+        term.setCursorPos(x, y + 1); term.write("|*|")
+        term.setTextColor(colors.lightBlue)
+        term.setCursorPos(x, y + 2); term.write("\\#/")
     else
+        local r = card:sub(1, 1)
         local s = card:sub(2, 2)
+        local dispR = (r == "T") and "10" or r
         local isRed = (s == "H" or s == "D")
+        local fg = isRed and colors.red or colors.black
         term.setBackgroundColor(colors.white)
-        term.setTextColor(isRed and colors.red or colors.black)
-        term.write(card:sub(1, 2))
+        term.setCursorPos(x, y)
+        term.setTextColor(fg); term.write(dispR)
+        if #dispR == 1 then term.setTextColor(colors.lightGray); term.write(" .") else term.setTextColor(colors.lightGray); term.write(" ") end
+        term.setCursorPos(x, y + 1)
+        term.setTextColor(colors.lightGray); term.write("|")
+        term.setTextColor(fg); term.write(s)
+        term.setTextColor(colors.lightGray); term.write("|")
+        term.setCursorPos(x, y + 2)
+        term.setTextColor(colors.lightGray); term.write(". ")
+        term.setTextColor(fg); term.write(s)
     end
 end
 
@@ -79,8 +95,8 @@ local function pickCurrency(canCoins, ccBal, theme)
     while true do
         term.setBackgroundColor(theme.interface.background); term.clear()
         writePad(1, " Table Currency", colors.black, colors.lime)
-        writePad(3, " Bal: " .. ccBal .. " CC", colors.yellow, theme.interface.background)
-        writePad(6, " [1] CaveCoins (CC)", colors.lime, theme.interface.background)
+        writePad(3, " Bal: C$" .. ccBal, colors.yellow, theme.interface.background)
+        writePad(6, " [1] CaveCoins (C$)", colors.lime, theme.interface.background)
         writePad(8, " [2] Practice Chips (CH)", colors.lightBlue, theme.interface.background)
         writePad(h, " Pick [1/2]  [Q]Cancel", theme.interface.text, theme.interface.panel)
         local ev, a, _, c = os.pullEvent()
@@ -166,32 +182,34 @@ local function playTable(net, initialSnap, myUser, theme)
 
         -- Pot & Street
         local potTxt = string.format(" POT:%-5d  [%s]", tonumber(snap.pot or 0), tostring(snap.street or "wait"):upper())
-        writePad(6, potTxt, colors.yellow, colors.green)
+        writePad(6, potTxt, colors.yellow, colors.black)
 
-        -- 5 Community Cards on row 8
+        -- 5 Framed 3x3 Community Cards on rows 7..9
         writePad(7, "", colors.white, colors.green)
         writePad(8, "", colors.white, colors.green)
         writePad(9, "", colors.white, colors.green)
         local comm = snap.community or {}
         for i = 1, 5 do
-            drawCard(4 + (i - 1) * 4, 8, comm[i] or "__", theme)
+            drawCard(4 + (i - 1) * 4, 7, comm[i] or "__", theme)
         end
 
-        -- Viewer Hole Cards & Hand Rank on row 11
+        -- Viewer Hole Cards & Hand Rank on rows 10..12
         local mySeat = nil
         for i = 1, #(snap.seats or {}) do
             if snap.seats[i].lower == myLower or tostring(snap.seats[i].username):lower() == myLower then
                 mySeat = snap.seats[i]; break
             end
         end
+        writePad(10, "", colors.white, colors.green)
         writePad(11, "", colors.white, colors.green)
+        writePad(12, "", colors.white, colors.green)
         term.setCursorPos(2, 11); term.setBackgroundColor(colors.green); term.setTextColor(colors.white)
         term.write("YOU:")
         if mySeat and #(mySeat.hole or {}) == 2 then
-            drawCard(7, 11, mySeat.hole[1], theme)
-            drawCard(10, 11, mySeat.hole[2], theme)
-            term.setCursorPos(13, 11); term.setBackgroundColor(colors.green); term.setTextColor(colors.yellow)
-            term.write(tostring(mySeat.rankName or ""):sub(1, 13))
+            drawCard(6, 10, mySeat.hole[1], theme)
+            drawCard(10, 10, mySeat.hole[2], theme)
+            term.setCursorPos(14, 11); term.setBackgroundColor(colors.green); term.setTextColor(colors.yellow)
+            term.write(tostring(mySeat.rankName or ""):sub(1, 12))
         else
             term.setCursorPos(7, 11); term.setTextColor(colors.lightGray)
             term.write("-- --")
@@ -229,7 +247,7 @@ local function playTable(net, initialSnap, myUser, theme)
             writePad(17, " [Q] Fold & Cash Out", colors.lightGray, colors.gray)
         end
 
-        local balNote = (snap.currency == "CC" and snap.ccBalance) and ("Wallet:" .. snap.ccBalance .. "CC") or ("Stack:" .. (mySeat and mySeat.stack or 0))
+        local balNote = (snap.currency == "CC" and snap.ccBalance) and ("Wallet:C$" .. snap.ccBalance) or ("Stack:" .. (mySeat and mySeat.stack or 0))
         writePad(h, " " .. balNote:sub(1, 16) .. "  [Q]Exit", colors.black, colors.lightGray)
         Notify.drawBanner(term, theme)
     end
@@ -452,7 +470,7 @@ function PokerApp.run(settings, theme)
         local w, h = term.getSize()
         term.setBackgroundColor(theme.interface.background); term.clear()
         writePad(1, " Texas Hold'em Poker", colors.black, colors.lime)
-        local balTxt = canCoins and ("CC:" .. ccBal .. " | Practice CH ok") or "Practice Chips (CH)"
+        local balTxt = canCoins and ("C$" .. ccBal .. " | Practice CH ok") or "Practice Chips (CH)"
         writePad(2, " " .. balTxt, canCoins and colors.yellow or colors.lightBlue, theme.interface.background)
         writePad(4, " [N] Open New Table", colors.lime, theme.interface.background)
 

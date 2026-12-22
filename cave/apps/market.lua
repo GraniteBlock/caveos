@@ -260,9 +260,9 @@ function MarketApp.run(settings, theme)
         if not cat then return end
         local title = askInput("Post " .. cat, "Short title (max 28):", theme, "e.g. 64 Iron Ingots")
         if not title then return end
-        local price = askInput("Price / Reward", "Price or trade offer:", theme, "e.g. 8 diamonds / 50 CC") or "Offer"
+        local price = askInput("Price / Reward", "Price or trade offer:", theme, "e.g. 8 diamonds / C$50") or "Offer"
         local desc = askInput("Details", "Optional description:", theme, "Meeting spot, qty, notes") or ""
-        local coinRaw = askInput("CaveCoins?", "Optional CC amount (0=none):", theme, "Purely informational")
+        local coinRaw = askInput("CaveCoins?", "Optional C$ amount (0=none):", theme, "Purely informational")
         local coinVal = math.max(0, math.floor(tonumber(coinRaw) or 0))
         ClientNet.send(net, "market_post", {
             category = cat,
@@ -286,7 +286,7 @@ function MarketApp.run(settings, theme)
         local w, h = term.getSize()
         term.setBackgroundColor(theme.interface.background)
         term.clear()
-        writePad(1, " Market & Jobs Board", colors.black, colors.lime)
+        writePad(1, " CaveCorp Market & Jobs", colors.black, colors.lime)
 
         -- Category filter bar (row 2)
         writePad(2, "", theme.interface.muted, theme.interface.panel)
@@ -330,7 +330,7 @@ function MarketApp.run(settings, theme)
                 term.write(tostring(item.title):sub(1, w - 7))
                 local sub = "  " .. tostring(item.author):sub(1, 10) .. " | " .. tostring(item.price):sub(1, 10)
                 if item.status == "claimed" then sub = "  [CLAIMED] " .. tostring(item.claimedBy or "") end
-                writePad(ry + 1, sub, item.status == "claimed" and colors.orange or theme.interface.muted, bg)
+                writePad(ry + 1, sub, item.status == "claimed" and colors.orange or colors.yellow, bg)
             end
         end
 

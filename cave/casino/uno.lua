@@ -1,5 +1,5 @@
 -- cave/casino/uno.lua
--- Interactable Tabletop UNO for CaveCasino Monitors + Private Pocket Phone Hands!
+-- Interactable Tabletop UNO for CaveTable Monitors + Private Pocket Phone Hands!
 -- Shared Monitor shows top card, tappable Draw Pile, turn direction, seats, and UNO! catch button.
 -- Each connected Phone (or directional monitor) holds & taps ONLY its own private hand!
 
@@ -107,9 +107,21 @@ function CasinoUno.syncPlayers(uno, st, kState)
     end
     for _, s in ipairs(uno.seats or {}) do
         if not s.phoneID and not seen[s.id] then
-            seen[s.id] = true
-            kept[#kept + 1] = s
+            if #kept < 4 or s.custom then
+                seen[s.id] = true
+                kept[#kept + 1] = s
+            end
         end
+    end
+    local pad = 1
+    while #kept < 4 do
+        local sId = "m:" .. tostring(pad)
+        if not seen[sId] then
+            seen[sId] = true
+            kept[#kept + 1] = { id = sId, name = "Seat " .. tostring(#kept + 1), phoneID = nil, side = st.side, hand = {}, saidUno = false }
+        end
+        pad = pad + 1
+        if pad > 8 then break end
     end
     uno.seats = kept
 end
@@ -335,77 +347,137 @@ function CasinoUno.drawMonitor(st, kState)
     MonitorUI.drawHeader(st, "Table UNO")
     local w, h = st.w, st.h
 
-    -- Seated players across row 4..5
+    -- Seated players with active-turn spotlight and UNO! red alert badge
     local seats = uno.seats
+    local seatStartY = (h >= 14) and 4 or 3
+    local seatRowsUsed = 1
     if #seats == 0 then
-        MonitorUI.centerAt(st, 1, 5, w, "Connect Phones (#" .. tostring(st.code) .. ") or +SEAT", colors.yellow, colors.green)
+        MonitorUI.centerAt(st, 1, seatStartY, w, "Link Phones (#" .. tostring(st.code) .. ") or +SEAT", colors.yellow, colors.green)
     else
-        local cw = math.max(7, math.floor((w - 2) / math.max(1, math.min(4, #seats))))
-        for i = 1, math.min(8, #seats) do
+        local perRow = (w >= 38) and 4 or ((w >= 20) and 2 or 1)
+        local count = math.min(8, #seats)
+        local cols = math.min(perRow, count)
+        local cw = math.max(5, math.floor((w - 2) / math.max(1, cols)))
+        seatRowsUsed = math.ceil(count / perRow)
+        if seatStartY + seatRowsUsed > h - 4 then seatRowsUsed = math.max(1, h - 4 - seatStartY) end
+        for i = 1, count do
             local s = seats[i]
-            local row = (i <= 4) and 0 or 1
-            local col = (i - 1) % 4
-            local sx = 2 + col * cw
-            local sy = 4 + row
-            if sx + cw - 1 <= w and sy <= h - 4 then
-                local isTurn = uno.started and (uno.turnIdx == i)
-                local bg = isTurn and colors.yellow or ((#s.hand == 1) and colors.red or colors.black)
-                local fg = (bg == colors.yellow) and colors.black or colors.white
-                local lbl = string.format("%s(%d)", tostring(s.name):sub(1, math.max(3, cw - 5)), #s.hand)
-                MonitorUI.fillRect(st, sx, sy, cw - 1, 1, bg)
-                MonitorUI.writeAt(st, sx, sy, lbl, fg, bg)
+            local row = math.floor((i - 1) / perRow)
+            local col = (i - 1) % perRow
+            if row < seatRowsUsed then
+                local sx = 2 + col * cw
+                local sy = seatStartY + row
+                local bw = math.min(cw - 1, w - sx + 1)
+                if bw >= 3 and sy <= h - 3 then
+                    local isTurn = uno.started and (uno.turnIdx == i)
+                    local isUnoAlert = uno.started and (#s.hand == 1)
+                    local bg = isTurn and colors.yellow or (isUnoAlert and colors.red or colors.black)
+                    local fg = (bg == colors.yellow) and colors.black or colors.white
+                    local nameMax = math.max(1, bw - (isTurn and 5 or 3))
+                    local tag = isUnoAlert and "!" or ""
+                    local core = string.format("%s(%d)%s", tostring(s.name):sub(1, nameMax), #s.hand, tag)
+                    local lbl = isTurn and (">" .. core .. "<") or core
+                    MonitorUI.fillRect(st, sx, sy, bw, 1, bg)
+                    MonitorUI.centerAt(st, sx, sy, bw, lbl, fg, bg)
+                end
             end
         end
     end
 
-    -- Center Shared Tabletop: Big Draw Pile + Huge Colored Top Discard Card
+    -- Center Shared Tabletop: Ornate Draw Pile + Color-Coded Giant Discard Card
     local top = uno.discard[#uno.discard]
-    local dirStr = (uno.dir == 1) and "CW >>" or "<< CCW"
+    local dirStr = (uno.dir == 1) and "CW >>>" or "<<< CCW"
     local colTxt = COLOR_NAMES[uno.activeColor] or "WILD"
-    local centerY = (#seats > 4) and 7 or 6
-    MonitorUI.centerAt(st, 1, centerY, w, string.format("ACTIVE: %s   DIR: %s", colTxt, dirStr), colors.white, colors.green)
-
-    local cardW = (st.tier == "large") and 12 or ((st.tier == "medium") and 9 or 6)
-    local cardH = (st.tier == "large") and 5 or ((st.tier == "medium") and 3 or 3)
-    local pileY = centerY + 1
-    local leftX = math.max(2, math.floor(w / 2) - cardW - 2)
-    local rightX = leftX + cardW + 3
-
-    MonitorUI.fillRect(st, leftX, pileY, cardW, cardH, colors.blue)
-    MonitorUI.drawBox(st, leftX, pileY, cardW, cardH, colors.lightBlue)
-    MonitorUI.centerAt(st, leftX, pileY + math.floor(cardH / 2), cardW, "DECK", colors.white, colors.blue)
-    if top then
-        local cBg = COLOR_BG[uno.activeColor] or COLOR_BG[top.c] or colors.black
-        local cFg = COLOR_FG[uno.activeColor] or colors.white
-        MonitorUI.fillRect(st, rightX, pileY, cardW, cardH, cBg)
-        MonitorUI.drawBox(st, rightX, pileY, cardW, cardH, cFg)
-        MonitorUI.centerAt(st, rightX, pileY + math.floor(cardH / 2), cardW, tostring(top.v), cFg, cBg)
-    else
-        MonitorUI.fillRect(st, rightX, pileY, cardW, cardH, colors.gray)
-        MonitorUI.drawBox(st, rightX, pileY, cardW, cardH, colors.white)
-        MonitorUI.centerAt(st, rightX, pileY + math.floor(cardH / 2), cardW, "UNO", colors.white, colors.gray)
+    local activeBg = COLOR_BG[uno.activeColor] or colors.black
+    local activeFg = COLOR_FG[uno.activeColor] or colors.white
+    local statY = math.max(seatStartY + seatRowsUsed + 2, h - 2)
+    local centerY = seatStartY + seatRowsUsed + ((h >= 16) and 1 or 0)
+    if centerY < statY - 1 then
+        local pillW = math.min(w - 2, 26)
+        local pillX = math.max(1, math.floor((w - pillW) / 2) + 1)
+        MonitorUI.fillRect(st, pillX, centerY, pillW, 1, activeBg)
+        MonitorUI.centerAt(st, pillX, centerY, pillW, string.format(" %s  |  %s ", colTxt, dirStr), activeFg, activeBg)
     end
 
-    local statY = math.min(h - 2, pileY + cardH + 1)
-    MonitorUI.fillRect(st, 1, statY, w, 1, colors.black)
-    MonitorUI.centerAt(st, 1, statY, w, tostring(uno.lastAction or ""), uno.winner and colors.lime or colors.yellow, colors.black)
+    local pileY = centerY + 1
+    local availH = math.max(1, statY - pileY - ((h >= 16) and 1 or 0))
+    local cardH = math.max(1, math.min(7, availH))
+    local cardW = math.max(5, math.min(13, math.floor((w - 8) / 2)))
+    if cardW >= 4 and cardH >= 2 and cardW % 2 == 0 and cardW > 6 then cardW = cardW - 1 end
+    local gap = (w >= 28) and 4 or 2
+    local totalW = cardW * 2 + gap
+    local leftX = math.max(1, math.floor((w - totalW) / 2) + 1)
+    local rightX = leftX + cardW + gap
+    if cardH >= 5 and availH > cardH then
+        pileY = pileY + math.floor((availH - cardH) / 2)
+    end
+
+    if pileY <= statY - 1 then
+        -- Draw pile card back with diagonal gold accent
+        MonitorUI.fillRect(st, leftX, pileY, cardW, cardH, colors.blue)
+        if cardH >= 3 and cardW >= 5 then
+            MonitorUI.drawDoubleBox(st, leftX, pileY, cardW, cardH, colors.lightBlue, colors.blue)
+        end
+        if cardH >= 5 and cardW >= 7 then
+            MonitorUI.centerAt(st, leftX + 1, pileY + 1, cardW - 2, "CAVE", colors.lightBlue, colors.blue)
+            MonitorUI.centerAt(st, leftX + 1, pileY + cardH - 2, cardW - 2, tostring(#uno.deck) .. " LEFT", colors.cyan, colors.blue)
+        end
+        local midL = pileY + math.floor((cardH - 1) / 2)
+        local dLbl = (cardW >= 6) and "DECK" or "DK"
+        MonitorUI.centerAt(st, leftX + 1, midL, math.max(1, cardW - 2), dLbl, colors.yellow, colors.blue)
+
+        -- Framed top discard card with crisp inner white badge
+        local cBg = top and (COLOR_BG[uno.activeColor] or COLOR_BG[top.c] or colors.black) or colors.gray
+        local cFg = top and (COLOR_FG[uno.activeColor] or colors.white) or colors.white
+        local valStr = top and tostring(top.v) or "UNO"
+        MonitorUI.fillRect(st, rightX, pileY, cardW, cardH, cBg)
+        if cardH >= 3 and cardW >= 5 then
+            MonitorUI.drawDoubleBox(st, rightX, pileY, cardW, cardH, colors.white, cBg)
+            if cardH >= 5 and cardW >= 7 then
+                MonitorUI.writeAt(st, rightX + 1, pileY + 1, valStr:sub(1, 3), cFg, cBg)
+                MonitorUI.writeAt(st, rightX + cardW - 1 - math.min(3, #valStr), pileY + cardH - 2, valStr:sub(1, 3), cFg, cBg)
+            end
+        end
+        local midR = pileY + math.floor((cardH - 1) / 2)
+        if cardW >= 7 and cardH >= 5 then
+            local badgeW = math.min(cardW - 4, math.max(5, #valStr + 2))
+            local badgeX = rightX + math.floor((cardW - badgeW) / 2)
+            MonitorUI.fillRect(st, badgeX, midR, badgeW, 1, colors.white)
+            local badgeFg = (cBg == colors.yellow or cBg == colors.lime) and colors.black or cBg
+            MonitorUI.centerAt(st, badgeX, midR, badgeW, valStr, badgeFg, colors.white)
+        else
+            MonitorUI.centerAt(st, rightX, midR, cardW, valStr, cFg, cBg)
+        end
+    end
+
+    -- Status / Win Banner
+    if uno.winner then
+        MonitorUI.fillRect(st, 1, statY, w, 1, colors.yellow)
+        MonitorUI.centerAt(st, 1, statY, w, "*** WINNER: " .. tostring(uno.winner):upper() .. "! ***", colors.black, colors.yellow)
+    else
+        MonitorUI.fillRect(st, 1, statY, w, 1, colors.black)
+        MonitorUI.centerAt(st, 1, statY, w, tostring(uno.lastAction or ""), colors.yellow, colors.black)
+    end
 
     -- Bottom Tabletop Buttons
     if not uno.started then
-        local half = math.max(6, math.floor((w - 5) / 2))
-        MonitorUI.addBtn(st, 2, h, half, 1, colors.cyan, colors.black, "+ SEAT", "uno_join_local", nil)
-        MonitorUI.addBtn(st, 3 + half, h, w - (3 + half), 1, (#seats >= 2) and colors.lime or colors.gray, colors.black, "START UNO", "uno_start", nil)
+        MonitorUI.btnRow(st, h, 1, {
+            { bg = colors.cyan, fg = colors.black, l = "+ SEAT", a = "uno_join_local" },
+            { bg = (#seats >= 2) and colors.lime or colors.gray, fg = colors.black, l = "START UNO", a = "uno_start" },
+        })
     elseif uno.pendingWildSeat then
-        local cw4 = math.max(3, math.floor((w - 6) / 4))
-        MonitorUI.addBtn(st, 2, h, cw4, 1, colors.red, colors.white, "RED", "uno_color", "R")
-        MonitorUI.addBtn(st, 3 + cw4, h, cw4, 1, colors.yellow, colors.black, "YEL", "uno_color", "Y")
-        MonitorUI.addBtn(st, 4 + cw4 * 2, h, cw4, 1, colors.lime, colors.black, "GRN", "uno_color", "G")
-        MonitorUI.addBtn(st, 5 + cw4 * 3, h, w - (5 + cw4 * 3), 1, colors.blue, colors.white, "BLU", "uno_color", "B")
+        MonitorUI.btnRow(st, h, 1, {
+            { bg = colors.red, fg = colors.white, l = "RED", a = "uno_color", d = "R" },
+            { bg = colors.yellow, fg = colors.black, l = "YEL", a = "uno_color", d = "Y" },
+            { bg = colors.lime, fg = colors.black, l = "GRN", a = "uno_color", d = "G" },
+            { bg = colors.blue, fg = colors.white, l = "BLU", a = "uno_color", d = "B" },
+        })
     else
-        local b3 = math.max(5, math.floor((w - 5) / 3))
-        MonitorUI.addBtn(st, 2, h, b3, 1, colors.lightBlue, colors.black, "DRAW", "uno_draw", nil)
-        MonitorUI.addBtn(st, 3 + b3, h, b3, 1, colors.orange, colors.black, "CATCH!", "uno_catch", nil)
-        MonitorUI.addBtn(st, 4 + b3 * 2, h, w - (4 + b3 * 2), 1, colors.yellow, colors.black, "UNO!", "uno_call", nil)
+        MonitorUI.btnRow(st, h, 1, {
+            { bg = colors.lightBlue, fg = colors.black, l = "DRAW", a = "uno_draw" },
+            { bg = colors.orange, fg = colors.black, l = "CATCH!", a = "uno_catch" },
+            { bg = colors.yellow, fg = colors.black, l = "UNO!", a = "uno_call" },
+        })
     end
 end
 
