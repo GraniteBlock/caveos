@@ -191,7 +191,7 @@ function ServerTests.run(assertFn)
             },
         }, 1000)
         local tList = CasinoTables.listTables(ts, 1100)
-        assertFn(#tList == 2, "Hub tracks multiple directional monitor stations per computer")
+        assertFn(#tList == 2 and tList[1].code == "????" and tList[2].code == "????", "Hub tracks multiple directional stations and redacts PINs remotely")
         local linkReply = nil
         local mockOps = {
             canAccessCoins = function() return true end,
@@ -200,6 +200,10 @@ function ServerTests.run(assertFn)
             sendNet = function() end,
             pushLog = function() end,
         }
+        -- Missing/blank PIN must be rejected even with valid kioskID + side
+        CasinoTables.linkPhone(ts, 99, { username = "Alice" }, { kioskID = 42, side = "right" }, { requestID = "req_nopin" }, mockOps, 1190)
+        assertFn(linkReply ~= nil and linkReply.payload.linked == false, "Table link rejects missing PIN even when kioskID and side are given")
+        linkReply = nil
         CasinoTables.linkPhone(ts, 99, { username = "Alice" }, { kioskID = 42, side = "right", code = "5678" }, { requestID = "req1" }, mockOps, 1200)
         local grantTok = linkReply and linkReply.payload and linkReply.payload.grantToken
         assertFn(linkReply ~= nil and linkReply.payload.linked == true and type(grantTok) == "string", "Phone links to monitor station by side & code")
@@ -214,13 +218,18 @@ function ServerTests.run(assertFn)
         assertFn(linkReply ~= nil and linkReply.payload.linked == true and linkReply.payload.username == "Bob", "Freed station accepts next wallet cleanly")
         assertFn(CasinoTables.resolveDelegatedSession(ts, 999, { tableGrant = grantTok, tableSide = "right" }) == nil, "Spoofed kiosk ID cannot reuse wallet grant")
         local rSession = CasinoTables.resolveDelegatedSession(ts, 42, { tableGrant = grantTok, tableSide = "right" })
-        assertFn(rSession ~= nil and rSession.username == "Bob" and type(rSession.recentReqMap) == "table", "Monitor resolves delegated session with dedup map")
+        assertFn(rSession ~= nil and rSession.username == "Bob" and rSession.sessionID ~= nil and type(rSession.recentReqMap) == "table", "Monitor resolves delegated session with dedup map and sessionID")
+        -- Admin revocation immediately kills table grant
+        CasinoTables.revokeByUser(ts, "Bob", mockOps, "Banned")
+        assertFn(CasinoTables.resolveDelegatedSession(ts, 42, { tableGrant = grantTok, tableSide = "right" }) == nil, "revokeByUser immediately invalidates active table grant")
         -- Detaching monitor revokes its wallet grant
+        CasinoTables.linkPhone(ts, 99, { username = "Alice" }, { kioskID = 42, side = "left", code = "1234" }, { requestID = "req5" }, mockOps, 1240)
+        local aliceTok = linkReply and linkReply.payload and linkReply.payload.grantToken
         CasinoTables.registerKiosk(ts, 42, {
             name = "MainFloor",
-            stations = { { side = "left", code = "1234", game = "table_uno", label = "Monitor L", size = "50x19" } },
+            stations = { { side = "right", code = "5678", game = "roulette", label = "Monitor R", size = "50x19" } },
         }, 1250, mockOps)
-        assertFn(CasinoTables.resolveDelegatedSession(ts, 42, { tableGrant = grantTok, tableSide = "right" }) == nil, "Detached monitor revokes active wallet grant")
+        assertFn(CasinoTables.resolveDelegatedSession(ts, 42, { tableGrant = aliceTok, tableSide = "left" }) == nil, "Detached monitor revokes active wallet grant")
         local stake, betErr = CasinoTables.computeRouletteStake({
             bets = { { kind = "red", bet = 10 }, { kind = "straight", pick = 17, bet = 5 } },
         }, 1, 1000)
@@ -324,6 +333,84 @@ function ServerTests.run(assertFn)
         lastNet = nil
         Shops.buy(shState, 201, { username = "Alice" }, { requestID = "b1", payload = { shopID = 89, itemId = "create:brass_ingot", bundles = 2, delivery = "drone" } }, 1120, shOps)
         assertFn(lastNet ~= nil and lastNet.type == "shop_dispense" and lastNet.payload.delivery == "drone" and lastNet.payload.coords and lastNet.payload.coords.x == 12 and coinsMock.balances["alice"] == 80, "Drone shop order deducts C$ and dispatches GPS coordinates")
+        assertFn(coinsMock.balances["granite"] == 50, "Escrow holds C$ until shop confirms physical dispense")
+        local okOid = lastNet.payload.orderID
+        Shops.handleDispenseAck(shState, 89, { orderID = okOid, ok = true, detail = "Delivered" }, shOps)
+        assertFn(coinsMock.balances["granite"] == 70, "Confirmed dispense releases escrowed C$ to seller")
+        -- Failed dispense when seller has 0 balance refunds buyer cleanly without creating free C$
+        coinsMock.balances["granite"] = 0
+        lastNet = nil
+        Shops.buy(shState, 201, { username = "Alice" }, { requestID = "b2", payload = { shopID = 89, itemId = "create:brass_ingot", bundles = 2 } }, 1130, shOps)
+        local failOid = lastNet and lastNet.payload and lastNet.payload.orderID
+        assertFn(coinsMock.balances["alice"] == 60 and coinsMock.balances["granite"] == 0, "Pending escrow keeps buyer C$ out of seller wallet")
+        Shops.handleDispenseAck(shState, 89, { orderID = failOid, ok = false, reason = "Empty" }, shOps)
+        assertFn(coinsMock.balances["alice"] == 80 and coinsMock.balances["granite"] == 0, "Failed order refunds buyer cleanly with zero inflation")
+        -- #CODE hijack and forged owner authToken must be blocked
+        local shop89Code = shState.byId[89].code
+        Shops.register(shState, 90, { name = "Hijack", owner = "Alice", code = shop89Code, items = {} }, 1140, shOps)
+        assertFn(shState.byId[90] and shState.byId[90].code ~= shop89Code and shState.byCode[shop89Code] == 89, "Shop cannot hijack another shop's #CODE")
+        local authOps = {}
+        for k, v in pairs(shOps) do authOps[k] = v end
+        authOps.verifyShopOwner = function(owner, tok) return owner == "Granite" and tok == "valid_granite_token_123456" end
+        lastNet = nil
+        Shops.register(shState, 91, { name = "FakeGranite", owner = "Granite", authToken = "wrong_tok" }, 1150, authOps)
+        assertFn(lastNet ~= nil and lastNet.payload and lastNet.payload.authorized == false, "Spoofed owner authToken rejected by Hub shop registry")
+    end
+
+    -- Non-finite (NaN / Inf) payload rejection & safe integer helpers
+    assertFn(Storage.isFiniteNumber(42) == true and Storage.isFiniteNumber(0 / 0) == false and Storage.isFiniteNumber(math.huge) == false, "Storage.isFiniteNumber rejects NaN and Inf")
+    assertFn(Storage.safeInt(25, 1, 100) == 25 and Storage.safeInt(0 / 0, 1, 100) == nil and Storage.safeInt(-5, 1, 100) == nil, "Storage.safeInt validates bounds and non-finite inputs")
+    local okNan, errNan = Protocol.validate({
+        protocolVersion = Protocol.VERSION,
+        type = "coins_send",
+        senderRole = "client",
+        timestamp = 1000,
+        payload = { to = "Bob", amount = 0 / 0 },
+    })
+    assertFn(okNan == false, "Protocol.validate blocks NaN values (" .. tostring(errNan) .. ")")
+    local okInf = Protocol.validate({
+        protocolVersion = Protocol.VERSION,
+        type = "casino_bet_request",
+        senderRole = "client",
+        timestamp = 1000,
+        payload = { game = "coinflip", bet = math.huge },
+    })
+    assertFn(okInf == false, "Protocol.validate blocks Inf values")
+
+    -- Poker mid-hand disconnect preserves chips via deadBets
+    if okPk and Poker then
+        local pkState = Poker.newState()
+        local pkCoins = { balances = { p1 = 500, p2 = 500, p3 = 500 } }
+        local pkOps = {
+            canAccessCoins = function() return true end,
+            ensureCoinWallet = function(nm) return pkCoins.balances[nm:lower()] or 0 end,
+            coinsState = pkCoins,
+            pushCoinTx = function() end,
+            saveCoins = function() end,
+            sendReply = function() end,
+            sendNet = function() end,
+        }
+        local pkSess = Sessions.new()
+        local sp1 = Sessions.register(pkSess, 301, "P1")
+        local sp2 = Sessions.register(pkSess, 302, "P2")
+        local sp3 = Sessions.register(pkSess, 303, "P3")
+        Poker.handleMessage(pkState, 301, sp1, { type = "poker_create", requestID = "pc1", payload = { currency = "CC", sb = 5, buyIn = 200 } }, pkSess, pkOps)
+        local tid = pkState.order[1]
+        Poker.handleMessage(pkState, 302, sp2, { type = "poker_join", requestID = "pj1", payload = { tableID = tid, buyIn = 200 } }, pkSess, pkOps)
+        Poker.handleMessage(pkState, 303, sp3, { type = "poker_join", requestID = "pj2", payload = { tableID = tid, buyIn = 200 } }, pkSess, pkOps)
+        Poker.handleMessage(pkState, 301, sp1, { type = "poker_start", requestID = "ps1", payload = {} }, pkSess, pkOps)
+        local tbl = pkState.tables[tid]
+        assertFn(tbl ~= nil and tbl.street == "preflop", "Poker test table started hand")
+        -- P3 disconnects mid-hand; remaining players fold so hand resolves cleanly and conserves 100% of chips
+        Poker.leaveOrCashout(pkState, "P3", "Leave", pkSess, pkOps)
+        assertFn((tbl.deadBets or 0) > 0, "Mid-hand disconnect saves departed player's pot contribution in deadBets")
+        local acting = tbl.seats[tbl.turnSeat]
+        local actSess = acting.lower == "p1" and sp1 or sp2
+        local actCid = actSess.computerID
+        Poker.handleMessage(pkState, actCid, actSess, { type = "poker_action", requestID = "pf1", payload = { action = "fold" } }, pkSess, pkOps)
+        local remCash = pkCoins.balances["p1"] + pkCoins.balances["p2"] + pkCoins.balances["p3"]
+        for _, st in ipairs(tbl.seats) do remCash = remCash + st.stack end
+        assertFn(remCash == 1500, "Poker deadBets preserves total chip supply across mid-hand leave + showdown (sum=" .. tostring(remCash) .. ")")
     end
 end
 

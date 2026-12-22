@@ -119,6 +119,8 @@ function Hub.run()
     local playerStats = ServerPersistence.loadPlayers()
     local accounts = Storage.loadTable(config.paths.serverAccounts, {})
     local loginFailures = {} -- "cid:lowerName" -> { count, lockedUntil }
+    local expFailures = {}   -- tostring(senderID) -> { count, lockedUntil }
+    local regByComputer = {} -- tostring(senderID) -> { windowStart, count }
     local chatHistory = Storage.loadTable(config.paths.serverChat, {})
     local mailboxes = Storage.loadTable(config.paths.serverMail, {})
     local groups = Storage.loadTable(config.paths.serverGroups, {})
@@ -156,6 +158,7 @@ function Hub.run()
     if type(coinsState.balances) ~= "table" then coinsState.balances = {} end
     if type(coinsState.txLog) ~= "table" then coinsState.txLog = {} end
     if type(coinsState.lastDaily) ~= "table" then coinsState.lastDaily = {} end
+    if type(coinsState.starterByComputer) ~= "table" then coinsState.starterByComputer = {} end
     coinsState.totalMinted = tonumber(coinsState.totalMinted) or 0
     local marketState = Storage.loadTable(config.paths.serverMarket, {
         nextId = 1,
@@ -678,13 +681,19 @@ function Hub.run()
         return tostring(math.floor(ms / 86400000))
     end
 
-    local function ensureCoinWallet(username)
+    local function ensureCoinWallet(username, starterComputerID)
         local l = tostring(username or ""):lower()
         if l == "" then return 0 end
         if coinsState.balances[l] == nil then
-            local starter = (config.admin and config.admin.starterCoinBalance) or 100
+            local cidKey = starterComputerID and tostring(starterComputerID) or nil
+            local grantedCount = cidKey and (tonumber(coinsState.starterByComputer[cidKey]) or 0) or 999
+            local canStarter = (cidKey ~= nil and grantedCount < 2)
+            local starter = canStarter and ((config.admin and config.admin.starterCoinBalance) or 100) or 0
             coinsState.balances[l] = starter
-            coinsState.totalMinted = (coinsState.totalMinted or 0) + starter
+            if starter > 0 then
+                coinsState.starterByComputer[cidKey] = grantedCount + 1
+                coinsState.totalMinted = (coinsState.totalMinted or 0) + starter
+            end
             saveCoins()
         end
         return math.floor(tonumber(coinsState.balances[l]) or 0)
@@ -873,9 +882,9 @@ function Hub.run()
         }
     end
 
-    local function buildCoinsState(session)
+    local function buildCoinsState(session, computerID)
         local lower = session.username:lower()
-        local bal = ensureCoinWallet(session.username)
+        local bal = ensureCoinWallet(session.username, computerID or session.computerID)
         local day = currentDayKey()
         local dailyReady = (coinsState.lastDaily[lower] ~= day)
         return {
@@ -974,6 +983,9 @@ function Hub.run()
         elseif action == "kick" then
             if target == "" then return false, "Username required" end
             if getRole(target) == "owner" and not actorIsOwner then return false, "Cannot kick Owner" end
+            if CasinoTables and CasinoTables.revokeByUser then
+                CasinoTables.revokeByUser(casinoTablesState, target, { sendNet = sendNet }, "Kicked by " .. actorName)
+            end
             return kickUserByName(target, p.reason or ("Kicked by " .. actorName))
         elseif action == "mute" then
             if target == "" then return false, "Username required" end
@@ -994,6 +1006,9 @@ function Hub.run()
             if getRole(target) == "admin" and not actorIsOwner then return false, "Only Owner can ban Admin" end
             adminState.banned[tLower] = { by = actorName, at = Storage.nowEpoch(), reason = tostring(p.reason or "Banned") }
             saveAdmin()
+            if CasinoTables and CasinoTables.revokeByUser then
+                CasinoTables.revokeByUser(casinoTablesState, target, { sendNet = sendNet }, "Banned by CaveCorp")
+            end
             kickUserByName(target, "Banned by CaveCorp")
             pushLog("Banned: " .. target)
             return true, "Banned " .. target
@@ -1059,6 +1074,9 @@ function Hub.run()
             if target == "" or not accounts[tLower] then return false, "Account not found" end
             accounts[tLower] = nil
             Storage.saveTable(config.paths.serverAccounts, accounts)
+            if CasinoTables and CasinoTables.revokeByUser then
+                CasinoTables.revokeByUser(casinoTablesState, target, { sendNet = sendNet }, "Password reset")
+            end
             kickUserByName(target, "Password reset. Rejoin to set new pass.")
             pushLog("Password reset: " .. target)
             return true, "Reset password for " .. target
@@ -1072,6 +1090,9 @@ function Hub.run()
                 or mailboxes[tLower] or adminState.admins[tLower] or adminState.shopkeeps[tLower] or adminState.muted[tLower] or adminState.banned[tLower]
                 or wordleData.players[tLower] or phonePresence[tLower] or Sessions.findByUsername(sessions, target)
             if not hasData then return false, "Account not found" end
+            if CasinoTables and CasinoTables.revokeByUser then
+                CasinoTables.revokeByUser(casinoTablesState, target, { sendNet = sendNet }, "Account deleted")
+            end
             Poker.leaveOrCashout(pokerState, target, "Account deleted", sessions, {
                 coinsState = coinsState,
                 ensureCoinWallet = ensureCoinWallet,
@@ -1134,8 +1155,8 @@ function Hub.run()
             if not accounts[tLower] and not Sessions.findByUsername(sessions, target) then
                 return false, "Player account not found"
             end
-            local amt = math.floor(tonumber(p.amount) or -1)
-            if amt < 0 or amt > 10000000 then return false, "Invalid amount" end
+            local amt = Storage.safeInt(p.amount, 0, 10000000)
+            if not amt then return false, "Invalid amount" end
             local prev = math.floor(tonumber(coinsState.balances[tLower]) or 0)
             coinsState.balances[tLower] = amt
             coinsState.totalMinted = math.max(0, (coinsState.totalMinted or 0) + (amt - prev))
@@ -1149,8 +1170,8 @@ function Hub.run()
             if not accounts[tLower] and not Sessions.findByUsername(sessions, target) then
                 return false, "Player account not found"
             end
-            local amt = math.floor(tonumber(p.amount) or 0)
-            if amt <= 0 or amt > 1000000 then return false, "Invalid amount" end
+            local amt = Storage.safeInt(p.amount, 1, 1000000)
+            if not amt then return false, "Invalid amount" end
             local cur = ensureCoinWallet(target)
             coinsState.balances[tLower] = cur + amt
             coinsState.totalMinted = (coinsState.totalMinted or 0) + amt
@@ -1281,6 +1302,14 @@ function Hub.run()
         bjPublicState = bjPublicState,
         getRole = getRole,
         isShopkeep = isShopkeep,
+        verifyShopOwner = function(ownerName, authToken)
+            local l = tostring(ownerName or ""):lower()
+            local acct = accounts[l]
+            if not acct or type(authToken) ~= "string" or #authToken < 16 then
+                return false
+            end
+            return Auth.verifyServer(authToken, acct.salt, acct.hash)
+        end,
         isOwnerSession = isOwnerSession,
         isAdminSession = isAdminSession,
         currentDayKey = currentDayKey,
@@ -1379,6 +1408,20 @@ function Hub.run()
 
             local acct = accounts[lowerUser]
             if not acct then
+                local rk = tostring(senderID)
+                local ri = regByComputer[rk]
+                if not ri or (nowMs - (ri.windowStart or 0)) > 600000 then
+                    ri = { windowStart = nowMs, count = 0 }
+                end
+                if ri.count >= 4 then
+                    ops.sendNet(senderID, Protocol.makeEnvelope("join_result", {
+                        message = "Registration limit reached on this device. Try later.",
+                        code = "rate_limited",
+                    }, { requestID = msg.requestID, success = false }))
+                    return
+                end
+                ri.count = ri.count + 1
+                regByComputer[rk] = ri
                 -- First login claims and locks this username with a salted hash.
                 local hash, salt = Auth.hashForServer(authToken)
                 accounts[lowerUser] = {
@@ -1500,14 +1543,27 @@ function Hub.run()
         if mtype == "gps_update" then
             local authSession = msg.sessionID and Sessions.authenticate(sessions, senderID, msg.sessionID) or nil
             local targetUsername = authSession and authSession.username or payload.username
+            local nowReg = Storage.nowEpoch()
             if not authSession then
                 local validU = Storage.isValidUsername(targetUsername)
                 local tok = payload.authToken
                 if not validU or type(tok) ~= "string" or #tok < 16 then return end
                 local lowerCheck = targetUsername:lower()
+                if adminState.banned[lowerCheck] ~= nil then return end
+                if adminState.maintenance and ops.getRole(targetUsername) == "player" then return end
+                local failKey = tostring(senderID) .. ":" .. lowerCheck
+                local failInfo = loginFailures[failKey]
+                if failInfo and failInfo.lockedUntil and nowReg < failInfo.lockedUntil then return end
                 local acct = accounts[lowerCheck]
-                local nowReg = Storage.nowEpoch()
                 if not acct then
+                    local rk = tostring(senderID)
+                    local ri = regByComputer[rk]
+                    if not ri or (nowReg - (ri.windowStart or 0)) > 600000 then
+                        ri = { windowStart = nowReg, count = 0 }
+                    end
+                    if ri.count >= 4 then return end
+                    ri.count = ri.count + 1
+                    regByComputer[rk] = ri
                     local hash, salt = Auth.hashForServer(tok)
                     accounts[lowerCheck] = {
                         username = targetUsername,
@@ -1519,17 +1575,21 @@ function Hub.run()
                     Storage.saveTable(config.paths.serverAccounts, accounts)
                     ops.pushLog("Registered account: " .. targetUsername)
                 elseif not Auth.verifyServer(tok, acct.salt, acct.hash) then
+                    local count = (failInfo and failInfo.count or 0) + 1
+                    loginFailures[failKey] = (count >= 5) and { count = 0, lockedUntil = nowReg + 15000 } or { count = count, lockedUntil = nil }
                     return
+                else
+                    loginFailures[failKey] = nil
                 end
             else
+                if adminState.banned[targetUsername:lower()] ~= nil then return end
                 Sessions.touch(authSession)
             end
 
-            local x = tonumber(payload.x)
-            local y = tonumber(payload.y)
-            local z = tonumber(payload.z)
+            local x = Storage.safeCoord(payload.x)
+            local y = Storage.safeCoord(payload.y)
+            local z = Storage.safeCoord(payload.z)
             if not x or not y or not z then return end
-            if math.abs(x) > 30000000 or math.abs(y) > 30000000 or math.abs(z) > 30000000 then return end
             x = math.floor(x * 10 + 0.5) / 10
             y = math.floor(y * 10 + 0.5) / 10
             z = math.floor(z * 10 + 0.5) / 10
@@ -1562,8 +1622,21 @@ function Hub.run()
                 local tok = payload.authToken
                 if not validU or type(tok) ~= "string" or #tok < 16 then return end
                 local lowerCheck = targetUsername:lower()
+                if adminState.banned[lowerCheck] ~= nil then return end
+                if adminState.maintenance and ops.getRole(targetUsername) == "player" then return end
+                local failKey = tostring(senderID) .. ":" .. lowerCheck
+                local failInfo = loginFailures[failKey]
+                if failInfo and failInfo.lockedUntil and now < failInfo.lockedUntil then return end
                 local acct = accounts[lowerCheck]
                 if not acct then
+                    local rk = tostring(senderID)
+                    local ri = regByComputer[rk]
+                    if not ri or (now - (ri.windowStart or 0)) > 600000 then
+                        ri = { windowStart = now, count = 0 }
+                    end
+                    if ri.count >= 4 then return end
+                    ri.count = ri.count + 1
+                    regByComputer[rk] = ri
                     local hash, salt = Auth.hashForServer(tok)
                     accounts[lowerCheck] = {
                         username = targetUsername,
@@ -1575,9 +1648,14 @@ function Hub.run()
                     Storage.saveTable(config.paths.serverAccounts, accounts)
                     ops.pushLog("Registered account: " .. targetUsername)
                 elseif not Auth.verifyServer(tok, acct.salt, acct.hash) then
+                    local count = (failInfo and failInfo.count or 0) + 1
+                    loginFailures[failKey] = (count >= 5) and { count = 0, lockedUntil = now + 15000 } or { count = count, lockedUntil = nil }
                     return
+                else
+                    loginFailures[failKey] = nil
                 end
             else
+                if adminState.banned[targetUsername:lower()] ~= nil then return end
                 Sessions.touch(authSession, now)
             end
             ops.recordPhonePresence(targetUsername, senderID, now)
@@ -1619,6 +1697,13 @@ function Hub.run()
         end
         if not session then
             ops.sendNet(senderID, Protocol.makeError(msg.requestID, "auth_required", "Valid session required"))
+            return
+        end
+        if adminState.banned[session.username:lower()] ~= nil then
+            if CasinoTables and CasinoTables.revokeByUser then
+                CasinoTables.revokeByUser(casinoTablesState, session.username, ops, "Banned by CaveCorp")
+            end
+            ops.sendNet(senderID, Protocol.makeError(msg.requestID, "banned", "You are banned from CaveCorp"))
             return
         end
         if not delGrant then
@@ -2461,8 +2546,20 @@ function Hub.run()
         end
 
         if mtype == "exp_unlock_request" then
+            local nowMs = Storage.nowEpoch()
+            local eKey = tostring(senderID)
+            local eFail = expFailures[eKey]
+            if eFail and eFail.lockedUntil and nowMs < eFail.lockedUntil then
+                local waitSec = math.ceil((eFail.lockedUntil - nowMs) / 1000)
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("exp_unlock_result", {
+                    unlocked = false,
+                    message = "Too many tries. Wait " .. tostring(waitSec) .. "s",
+                }, { requestID = msg.requestID, success = false }))
+                return
+            end
             local okPw, pwErr = ops.verifyExpPasswordToken(payload.passwordToken)
             if okPw then
+                expFailures[eKey] = nil
                 session.expUnlocked = true
                 ops.pushLog("Exp unlocked by " .. session.username)
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("exp_unlock_result", {
@@ -2470,6 +2567,8 @@ function Hub.run()
                     message = "Experimental mode unlocked",
                 }, { requestID = msg.requestID, success = true }))
             else
+                local cnt = (eFail and eFail.count or 0) + 1
+                expFailures[eKey] = (cnt >= 5) and { count = 0, lockedUntil = nowMs + 15000 } or { count = cnt, lockedUntil = nil }
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("exp_unlock_result", {
                     unlocked = false,
                     message = pwErr or "Wrong password",
@@ -2486,7 +2585,7 @@ function Hub.run()
                 }, { requestID = msg.requestID, success = false }))
                 return
             end
-            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_state", ops.buildCoinsState(session), {
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_state", ops.buildCoinsState(session, senderID), {
                 requestID = msg.requestID,
                 success = true,
             }))
@@ -2506,12 +2605,12 @@ function Hub.run()
             if coinsState.lastDaily[lower] == day then
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", {
                     message = "Daily already claimed today",
-                    state = ops.buildCoinsState(session),
+                    state = ops.buildCoinsState(session, senderID),
                 }, { requestID = msg.requestID, success = false }))
                 return
             end
             local reward = (config.admin and config.admin.dailyCoinReward) or 25
-            local cur = ops.ensureCoinWallet(session.username)
+            local cur = ops.ensureCoinWallet(session.username, senderID)
             coinsState.balances[lower] = cur + reward
             coinsState.lastDaily[lower] = day
             coinsState.totalMinted = (coinsState.totalMinted or 0) + reward
@@ -2519,7 +2618,7 @@ function Hub.run()
             ops.saveCoins()
             ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", {
                 message = "Claimed +C$" .. reward .. "!",
-                state = ops.buildCoinsState(session),
+                state = ops.buildCoinsState(session, senderID),
             }, { requestID = msg.requestID, success = true }))
             return
         end
@@ -2533,8 +2632,8 @@ function Hub.run()
                 return
             end
             local toName = type(payload.to) == "string" and payload.to:gsub("^%s+", ""):gsub("%s+$", "") or ""
-            local amt = math.floor(tonumber(payload.amount) or 0)
             local maxTx = (config.admin and config.admin.maxCoinTx) or 1000000
+            local amt = Storage.safeInt(payload.amount, 1, maxTx)
             if not Storage.isValidUsername(toName) then
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", { message = "Invalid recipient" }, { requestID = msg.requestID, success = false }))
                 return
@@ -2543,7 +2642,7 @@ function Hub.run()
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", { message = "Pick another player" }, { requestID = msg.requestID, success = false }))
                 return
             end
-            if amt <= 0 or amt > maxTx then
+            if not amt then
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", { message = "Invalid amount" }, { requestID = msg.requestID, success = false }))
                 return
             end
@@ -2553,7 +2652,7 @@ function Hub.run()
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", { message = "Player account not found" }, { requestID = msg.requestID, success = false }))
                 return
             end
-            local fromBal = ops.ensureCoinWallet(session.username)
+            local fromBal = ops.ensureCoinWallet(session.username, senderID)
             if fromBal < amt then
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", { message = "Not enough CaveCoins" }, { requestID = msg.requestID, success = false }))
                 return
@@ -2565,7 +2664,7 @@ function Hub.run()
             ops.saveCoins()
             ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("coins_result", {
                 message = "Sent C$" .. amt .. " to " .. toName,
-                state = ops.buildCoinsState(session),
+                state = ops.buildCoinsState(session, senderID),
             }, { requestID = msg.requestID, success = true }))
             return
         end
@@ -2595,7 +2694,7 @@ function Hub.run()
             local title = tostring(payload.title or ""):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, maxT)
             local desc = tostring(payload.desc or ""):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, maxD)
             local price = tostring(payload.price or "Offer"):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, maxP)
-            local coinPrice = math.max(0, math.floor(tonumber(payload.coinPrice) or 0))
+            local coinPrice = Storage.safeInt(payload.coinPrice, 0, 10000000) or 0
             if title == "" then
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("market_result", { message = "Title required" }, { requestID = msg.requestID, success = false }))
                 return
@@ -2700,7 +2799,7 @@ function Hub.run()
             local minBet = (config.casino and config.casino.minBet) or 1
             local maxBet = (config.casino and config.casino.maxBet) or 100000
             local game = tostring(payload.game or "coinflip")
-            local bet = math.floor(tonumber(payload.bet) or 0)
+            local bet = Storage.safeInt(payload.bet, minBet, maxBet) or 0
             local rStakeErr = nil
             if game == "roulette" then
                 bet, rStakeErr = CasinoTables.computeRouletteStake(payload, minBet, maxBet)
@@ -2709,12 +2808,12 @@ function Hub.run()
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
                     tableSide = payload.tableSide,
                     message = rStakeErr or ("Bet C$" .. minBet .. "..C$" .. maxBet),
-                    balance = ops.ensureCoinWallet(session.username),
+                    balance = ops.ensureCoinWallet(session.username, senderID),
                 }, { requestID = msg.requestID, success = false }))
                 return
             end
             local lower = session.username:lower()
-            local bal = ops.ensureCoinWallet(session.username)
+            local bal = ops.ensureCoinWallet(session.username, senderID)
             if bal < bet then
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_bet_result", {
                     tableSide = payload.tableSide,
@@ -2752,7 +2851,7 @@ function Hub.run()
                 elseif mode == "high" and roll >= 5 then
                     winMult = 2
                     msgText = "Rolled " .. roll .. " (HIGH) +C$" .. bet
-                elseif mode == "exact" and math.floor(tonumber(payload.pick) or 0) == roll then
+                elseif mode == "exact" and Storage.safeInt(payload.pick, 1, 8) == roll then
                     winMult = 5
                     msgText = "EXACT " .. roll .. "! Won C$" .. (bet * 5)
                 else
@@ -2861,17 +2960,25 @@ function Hub.run()
             end
 
             if act == "deal" then
+                if hand and hand.active then
+                    local st = ops.bjPublicState(hand, true)
+                    st.balance = ops.ensureCoinWallet(session.username, senderID)
+                    st.tableSide = payload.tableSide
+                    st.message = "Finish your active hand first"
+                    ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", st, { requestID = msg.requestID, success = false }))
+                    return
+                end
                 local minBet = (config.casino and config.casino.minBet) or 1
                 local maxBet = (config.casino and config.casino.maxBet) or 100000
-                local bet = math.floor(tonumber(payload.bet) or minBet)
+                local bet = (payload.bet == nil) and minBet or (Storage.safeInt(payload.bet, minBet, maxBet) or -1)
                 if bet < minBet or bet > maxBet then
                     ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", {
                         message = "Bet C$" .. minBet .. "..C$" .. maxBet,
-                        balance = ops.ensureCoinWallet(session.username),
+                        balance = ops.ensureCoinWallet(session.username, senderID),
                     }, { requestID = msg.requestID, success = false }))
                     return
                 end
-                local bal = ops.ensureCoinWallet(session.username)
+                local bal = ops.ensureCoinWallet(session.username, senderID)
                 if bal < bet then
                     ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("blackjack_state", {
                         message = "Not enough C$",
@@ -3733,6 +3840,7 @@ function Hub.run()
         end
     end
 
+    if Shops and Shops.refundAll then Shops.refundAll(shopsState, ops) end
     Poker.refundAll(pokerState, ops)
     ServerPersistence.saveHubState(lobbies)
     Storage.onAfterWrite = nil

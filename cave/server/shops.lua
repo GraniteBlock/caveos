@@ -4,6 +4,7 @@
 
 local config = require("cave.shared.config")
 local Protocol = require("cave.shared.protocol")
+local Storage = require("cave.shared.storage")
 
 local Shops = {}
 
@@ -50,13 +51,10 @@ local function pruneStale(state, nowMs, ops)
             state.pending[oid] = nil
             if ops then
                 local buyerLower = tostring(ord.buyer or ""):lower()
-                local ownerLower = tostring(ord.owner or ""):lower()
-                if ownerLower ~= "" and buyerLower ~= "" and ownerLower ~= buyerLower then
-                    local oBal = ops.ensureCoinWallet(ord.owner)
+                if ord.escrowed and buyerLower ~= "" then
                     local bBal = ops.ensureCoinWallet(ord.buyer)
-                    ops.coinsState.balances[ownerLower] = math.max(0, oBal - ord.total)
                     ops.coinsState.balances[buyerLower] = bBal + ord.total
-                    ops.pushCoinTx(ord.owner, ord.buyer, ord.total, "Refund: timeout")
+                    ops.pushCoinTx("Escrow", ord.buyer, ord.total, "Refund: timeout")
                     ops.saveCoins()
                 end
                 if ord.buyerPhoneID then
@@ -72,14 +70,53 @@ local function pruneStale(state, nowMs, ops)
     end
 end
 
+function Shops.refundAll(state, ops)
+    if not state or type(state.pending) ~= "table" then return 0 end
+    local count = 0
+    for oid, ord in pairs(state.pending) do
+        state.pending[oid] = nil
+        count = count + 1
+        if ops then
+            local buyerLower = tostring(ord.buyer or ""):lower()
+            if ord.escrowed and buyerLower ~= "" then
+                local bBal = ops.ensureCoinWallet(ord.buyer)
+                ops.coinsState.balances[buyerLower] = bBal + ord.total
+                ops.pushCoinTx("Escrow", ord.buyer, ord.total, "Refund: Hub stop")
+            end
+            if ord.buyerPhoneID then
+                ops.sendNet(ord.buyerPhoneID, Protocol.makeEnvelope("shop_buy_result", {
+                    orderID = oid,
+                    refunded = true,
+                    message = "Refunded C$" .. tostring(ord.total) .. ": Hub restarting",
+                    balance = ops.ensureCoinWallet(ord.buyer),
+                }, { success = false }))
+            end
+        end
+    end
+    if count > 0 and ops and ops.saveCoins then
+        ops.saveCoins()
+    end
+    return count
+end
+
 function Shops.register(state, senderID, payload, nowMs, ops)
     pruneStale(state, nowMs, ops)
     local p = type(payload) == "table" and payload or {}
     local existing = state.byId[senderID]
-    local code = (existing and existing.code) or (type(p.code) == "string" and #p.code == 4 and p.code) or genCode(state)
+    local reqCode = (type(p.code) == "string" and p.code:match("^%d%d%d%d$")) and p.code or nil
+    local code
+    if existing and existing.code then
+        code = existing.code
+    elseif reqCode and (not state.byCode[reqCode] or state.byCode[reqCode] == senderID) then
+        code = reqCode
+    else
+        code = genCode(state)
+    end
     local ownerName = tostring(p.owner or ""):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 20)
 
-    local authorized = (ops and ops.isShopkeep) and (ownerName ~= "" and ops.isShopkeep(ownerName)) or false
+    local roleOk = (ops and ops.isShopkeep) and (ownerName ~= "" and ops.isShopkeep(ownerName)) or false
+    local ownerAuthOk = (not ops or not ops.verifyShopOwner) or ops.verifyShopOwner(ownerName, p.authToken)
+    local authorized = roleOk and ownerAuthOk
     if not authorized then
         if existing then
             if existing.code and state.byCode[existing.code] == senderID then
@@ -87,9 +124,14 @@ function Shops.register(state, senderID, payload, nowMs, ops)
             end
             state.byId[senderID] = nil
         end
-        local denyMsg = (ownerName == "")
-            and "Set verified Owner in [S] Setup"
-            or ("Unverified shopkeep: Owner must approve " .. ownerName)
+        local denyMsg
+        if ownerName == "" then
+            denyMsg = "Set verified Owner in [S] Setup"
+        elseif not roleOk then
+            denyMsg = "Unverified shopkeep: Owner must approve " .. ownerName
+        else
+            denyMsg = "Verify Shopkeep password in [S] Setup"
+        end
         ops.sendNet(senderID, Protocol.makeEnvelope("shop_register_ack", {
             authorized = false,
             code = code,
@@ -108,12 +150,15 @@ function Shops.register(state, senderID, payload, nowMs, ops)
         for i = 1, math.min(#p.items, 48) do
             local it = p.items[i]
             if type(it) == "table" and type(it.id) == "string" and it.id ~= "" then
+                local price = Storage.safeInt(it.price, 1, 10000000) or 1
+                local qty = Storage.safeInt(it.qty, 1, 64) or 1
+                local stock = Storage.safeInt(it.stock, 0, 1000000) or 0
                 items[#items + 1] = {
                     id = it.id:sub(1, 64),
                     name = tostring(it.name or it.id):sub(1, 24),
-                    price = math.max(1, math.floor(tonumber(it.price) or 1)),
-                    qty = math.max(1, math.floor(tonumber(it.qty) or 1)),
-                    stock = math.max(0, math.floor(tonumber(it.stock) or 0)),
+                    price = price,
+                    qty = qty,
+                    stock = stock,
                     mode = tostring(it.mode or p.deliveryMode or "chest"),
                 }
             end
@@ -148,7 +193,7 @@ function Shops.register(state, senderID, payload, nowMs, ops)
         deliveryModes = modes,
         stations = stations,
         droneEnabled = (p.droneEnabled == true),
-        stockKeepers = math.max(0, math.floor(tonumber(p.stockKeepers) or 0)),
+        stockKeepers = Storage.safeInt(p.stockKeepers, 0, 64) or 0,
         items = items,
         lastSeen = nowMs,
     }
@@ -166,22 +211,9 @@ end
 
 function Shops.listPublic(state, senderID, session, msg, nowMs, ops)
     pruneStale(state, nowMs, ops)
-    local allowed = (ops and ops.isShopkeep) and ops.isShopkeep(session.username) or false
-    if not allowed then
-        ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("shop_list", {
-            shops = {},
-            denied = true,
-            isShopkeep = false,
-            canCoins = false,
-            balance = ops.ensureCoinWallet(session.username),
-            message = "Verified Shopkeeps only (ask Owner)",
-        }, { requestID = msg.requestID, success = false }))
-        return
-    end
-
     local out = {}
     for _, s in pairs(state.byId) do
-        if ops.isShopkeep(s.owner) then
+        if not ops or not ops.isShopkeep or ops.isShopkeep(s.owner) then
             out[#out + 1] = {
                 shopID = s.shopID,
                 code = s.code,
@@ -201,7 +233,7 @@ function Shops.listPublic(state, senderID, session, msg, nowMs, ops)
     local gps = ops.getGpsCoords and ops.getGpsCoords(session.username) or nil
     ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("shop_list", {
         shops = out,
-        isShopkeep = true,
+        isShopkeep = (ops and ops.isShopkeep) and ops.isShopkeep(session.username) or false,
         gps = gps,
         canCoins = ops.canAccessCoins(session),
         balance = ops.ensureCoinWallet(session.username),
@@ -211,16 +243,6 @@ end
 function Shops.buy(state, senderID, session, msg, nowMs, ops)
     pruneStale(state, nowMs, ops)
     local p = msg.payload or {}
-    local allowed = (ops and ops.isShopkeep) and ops.isShopkeep(session.username) or false
-    if not allowed then
-        ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("shop_buy_result", {
-            denied = true,
-            message = "Verified Shopkeep access only",
-            balance = ops.ensureCoinWallet(session.username),
-        }, { requestID = msg.requestID, success = false }))
-        return
-    end
-
     if not ops.canAccessCoins(session) then
         ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("shop_buy_result", {
             message = "CaveCoins locked on Hub",
@@ -229,7 +251,7 @@ function Shops.buy(state, senderID, session, msg, nowMs, ops)
         return
     end
 
-    local shopID = tonumber(p.shopID) or (p.code and state.byCode[tostring(p.code)])
+    local shopID = Storage.safeInt(p.shopID, 1, 2000000000) or (p.code and state.byCode[tostring(p.code)])
     local shop = shopID and state.byId[shopID]
     if not shop or not ops.isShopkeep(shop.owner) then
         ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("shop_buy_result", {
@@ -240,7 +262,14 @@ function Shops.buy(state, senderID, session, msg, nowMs, ops)
     end
 
     local itemId = tostring(p.itemId or "")
-    local bundles = math.max(1, math.min(64, math.floor(tonumber(p.bundles) or 1)))
+    local bundles = (p.bundles == nil) and 1 or Storage.safeInt(p.bundles, 1, 64)
+    if not bundles then
+        ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("shop_buy_result", {
+            message = "Invalid bundle count (1-64)",
+            balance = ops.ensureCoinWallet(session.username),
+        }, { requestID = msg.requestID, success = false }))
+        return
+    end
     local item = nil
     for _, it in ipairs(shop.items) do
         if it.id == itemId then item = it; break end
@@ -256,18 +285,41 @@ function Shops.buy(state, senderID, session, msg, nowMs, ops)
     local delivery = tostring(p.delivery or shop.deliveryMode or "chest")
     local station = tostring(p.station or ""):sub(1, 24)
     local coords = nil
-    if type(p.coords) == "table" and tonumber(p.coords.x) and tonumber(p.coords.y) and tonumber(p.coords.z) then
-        coords = {
-            x = math.floor(tonumber(p.coords.x) + 0.5),
-            y = math.floor(tonumber(p.coords.y) + 0.5),
-            z = math.floor(tonumber(p.coords.z) + 0.5),
-        }
-    elseif ops.getGpsCoords then
+    if type(p.coords) == "table" then
+        local cx = Storage.safeCoord(p.coords.x)
+        local cy = Storage.safeCoord(p.coords.y)
+        local cz = Storage.safeCoord(p.coords.z)
+        if cx and cy and cz then
+            coords = {
+                x = math.floor(cx + 0.5),
+                y = math.floor(cy + 0.5),
+                z = math.floor(cz + 0.5),
+            }
+        end
+    end
+    if not coords and ops.getGpsCoords then
         coords = ops.getGpsCoords(session.username)
     end
 
-    local totalQty = item.qty * bundles
-    local totalCost = item.price * bundles
+    local unitPrice = Storage.safeInt(item.price, 1, 10000000)
+    local unitQty = Storage.safeInt(item.qty, 1, 64)
+    if not unitPrice or not unitQty then
+        ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("shop_buy_result", {
+            message = "Invalid shop item listing",
+            balance = ops.ensureCoinWallet(session.username),
+        }, { requestID = msg.requestID, success = false }))
+        return
+    end
+    local totalQty = Storage.safeInt(unitQty * bundles, 1, 4096)
+    local totalCost = Storage.safeInt(unitPrice * bundles, 1, 10000000)
+    if not totalQty or not totalCost then
+        ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("shop_buy_result", {
+            message = "Order exceeds maximum size",
+            balance = ops.ensureCoinWallet(session.username),
+        }, { requestID = msg.requestID, success = false }))
+        return
+    end
+
     local buyerLower = session.username:lower()
     local buyerBal = ops.ensureCoinWallet(session.username)
     if buyerBal < totalCost then
@@ -280,11 +332,10 @@ function Shops.buy(state, senderID, session, msg, nowMs, ops)
 
     local ownerName = (shop.owner ~= "") and shop.owner or "CaveCorp"
     local ownerLower = ownerName:lower()
-    if ownerLower ~= buyerLower then
-        local ownerBal = ops.ensureCoinWallet(ownerName)
+    local escrowed = (ownerLower ~= buyerLower)
+    if escrowed then
         ops.coinsState.balances[buyerLower] = buyerBal - totalCost
-        ops.coinsState.balances[ownerLower] = ownerBal + totalCost
-        ops.pushCoinTx(session.username, ownerName, totalCost, ("Shop: " .. item.name):sub(1, 20))
+        ops.pushCoinTx(session.username, "Escrow", totalCost, ("Shop: " .. item.name):sub(1, 20))
         ops.saveCoins()
     end
 
@@ -297,6 +348,7 @@ function Shops.buy(state, senderID, session, msg, nowMs, ops)
         buyerPhoneID = senderID,
         owner = ownerName,
         total = totalCost,
+        escrowed = escrowed,
         itemId = item.id,
         itemName = item.name,
         qty = totalQty,
@@ -353,6 +405,13 @@ function Shops.handleDispenseAck(state, senderID, payload, ops)
     state.pending[oid] = nil
 
     if p.ok == true then
+        if ord.escrowed then
+            local ownerLower = tostring(ord.owner or ""):lower()
+            local oBal = ops.ensureCoinWallet(ord.owner)
+            ops.coinsState.balances[ownerLower] = oBal + ord.total
+            ops.pushCoinTx(ord.buyer, ord.owner, ord.total, ("Shop: " .. ord.itemName):sub(1, 20))
+            ops.saveCoins()
+        end
         if ord.buyerPhoneID then
             local detail = type(p.detail) == "string" and p.detail ~= "" and p.detail or nil
             local outMsg = detail or ("Delivered " .. ord.qty .. "x " .. ord.itemName .. "!")
@@ -367,15 +426,12 @@ function Shops.handleDispenseAck(state, senderID, payload, ops)
             }, { success = true }))
         end
     else
-        -- Auto-refund buyer cleanly (idempotent because ord removed from state.pending)
-        local buyerLower = ord.buyer:lower()
-        local ownerLower = ord.owner:lower()
-        if ownerLower ~= buyerLower then
-            local oBal = ops.ensureCoinWallet(ord.owner)
+        -- Auto-refund buyer cleanly from Hub escrow (idempotent because ord removed from state.pending)
+        local buyerLower = tostring(ord.buyer or ""):lower()
+        if ord.escrowed and buyerLower ~= "" then
             local bBal = ops.ensureCoinWallet(ord.buyer)
-            ops.coinsState.balances[ownerLower] = math.max(0, oBal - ord.total)
             ops.coinsState.balances[buyerLower] = bBal + ord.total
-            ops.pushCoinTx(ord.owner, ord.buyer, ord.total, "Refund: " .. ord.itemName:sub(1, 12))
+            ops.pushCoinTx("Escrow", ord.buyer, ord.total, "Refund: " .. ord.itemName:sub(1, 12))
             ops.saveCoins()
         end
         if ord.buyerPhoneID then

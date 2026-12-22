@@ -7,6 +7,7 @@
 --   4) PneumaticCraft Drone Bay (individual GPS package delivery via Drone Interface & Redstone)
 
 local config = require("cave.shared.config")
+local Auth = require("cave.shared.auth")
 local Storage = require("cave.shared.storage")
 local Transport = require("cave.shared.transport")
 local Protocol = require("cave.shared.protocol")
@@ -14,8 +15,19 @@ local Protocol = require("cave.shared.protocol")
 local ShopHost = {}
 
 local SHOP_PATH = "/cave_data/shop.tbl"
+local HUB_PROTOCOL = config.network.hubProtocol or Transport.PROTOCOL or "cave_hub"
 local LOGISTICS_PROTO = "cave_stock"
 local SIDES = { "front", "back", "left", "right", "top", "bottom" }
+
+local function genSecret(len)
+    local alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    local out = {}
+    for i = 1, (len or 8) do
+        local idx = math.random(1, #alphabet)
+        out[i] = alphabet:sub(idx, idx)
+    end
+    return table.concat(out)
+end
 
 local function cleanItemName(itemId)
     local name = tostring(itemId or "item")
@@ -83,7 +95,10 @@ local function getStockMap(invName)
     local okW, inv = pcall(peripheral.wrap, invName)
     if not okW or not inv then return counts end
     if type(inv.stock) == "function" then
-        local okS, sList = pcall(inv.stock, false)
+        local okS, sList = pcall(inv.stock)
+        if not okS or type(sList) ~= "table" then
+            okS, sList = pcall(inv.stock, false)
+        end
         if okS and type(sList) == "table" then
             for _, stack in pairs(sList) do
                 if type(stack) == "table" and stack.name then
@@ -102,6 +117,47 @@ local function getStockMap(invName)
         end
     end
     return counts
+end
+
+local function mergeStockSources(sources)
+    local counts = {}
+    local seen = {}
+    for _, srcName in ipairs(sources) do
+        if type(srcName) == "string" and srcName ~= "" and not seen[srcName] then
+            seen[srcName] = true
+            local sub = getStockMap(srcName)
+            for itemId, cnt in pairs(sub) do
+                counts[itemId] = math.max(counts[itemId] or 0, tonumber(cnt) or 0)
+            end
+        end
+    end
+    return counts
+end
+
+local function packWithPackager(packagerName, addr)
+    if not packagerName or packagerName == "" then return false, 0 end
+    local okP, pk = pcall(peripheral.wrap, packagerName)
+    if not okP or not pk or type(pk.makePackage) ~= "function" then return false, 0 end
+    if type(pk.setAddress) == "function" and addr and addr ~= "" then
+        pcall(pk.setAddress, tostring(addr):sub(1, 32))
+    end
+    local packs = 0
+    for _ = 1, 8 do
+        local okM, resM = pcall(pk.makePackage)
+        if not okM or resM == false then break end
+        packs = packs + 1
+        if type(pk.list) == "function" then
+            local okL, rem = pcall(pk.list)
+            if okL and type(rem) == "table" and next(rem) ~= nil then
+                sleep(0.25)
+            else
+                break
+            end
+        else
+            break
+        end
+    end
+    return packs > 0, packs
 end
 
 local function pushFromStock(stockName, outName, itemId, needQty)
@@ -158,25 +214,46 @@ local function pulseRedstone(side, secs, pulses)
     return true, "Pulsed " .. side .. " x" .. cnt
 end
 
--- Dispatches an order via an attached Create Stock Ticker / Packager / Redstone Requester peripheral
-local function triggerCreateStockKeeper(periphName, packagerName, stockInv, address, itemId, qty, rsSide, pulseSec)
+-- Dispatches an order via an attached Create 6 Stock Ticker, Redstone Requester, or Packager/Repackager
+local function triggerCreateStockKeeper(periphName, packagerName, stockInv, outputInv, address, itemId, qty, rsSide, pulseSec)
     local didSomething = false
     local notes = {}
     local addr = tostring(address or "CaveShop"):sub(1, 32)
 
     if periphName and periphName ~= "" then
         local okW, sk = pcall(peripheral.wrap, periphName)
-        if okW and sk and type(sk.requestFiltered) == "function" then
-            local ok1, res1 = pcall(sk.requestFiltered, addr, { name = itemId, count = qty })
-            if not ok1 or res1 == 0 or res1 == false then
-                local ok2, res2 = pcall(sk.requestFiltered, addr, { { name = itemId, count = qty } })
-                if ok2 and res2 ~= false then
+        if okW and sk then
+            -- 1) Create 6 Stock Ticker (request / requestFiltered)
+            if type(sk.request) == "function" and type(sk.setRequest) ~= "function" then
+                local ok1, res1 = pcall(sk.request, addr, { name = itemId, count = qty })
+                if ok1 and res1 ~= false and (type(res1) ~= "number" or res1 > 0) then
                     didSomething = true
                     notes[#notes + 1] = "StockTicker @" .. addr
                 end
-            else
-                didSomething = true
-                notes[#notes + 1] = "StockTicker @" .. addr
+            end
+            if not didSomething and type(sk.requestFiltered) == "function" then
+                local ok1, res1 = pcall(sk.requestFiltered, addr, { name = itemId, count = qty })
+                if not ok1 or res1 == 0 or res1 == false then
+                    local ok2, res2 = pcall(sk.requestFiltered, addr, { { name = itemId, count = qty } })
+                    if ok2 and res2 ~= false and (type(res2) ~= "number" or res2 > 0) then
+                        didSomething = true
+                        notes[#notes + 1] = "StockTicker @" .. addr
+                    end
+                else
+                    didSomething = true
+                    notes[#notes + 1] = "StockTicker @" .. addr
+                end
+            end
+            -- 2) Create 6 Redstone Requester (setAddress + setRequest + request)
+            if not didSomething and type(sk.setRequest) == "function" and type(sk.request) == "function" then
+                if type(sk.setAddress) == "function" then pcall(sk.setAddress, addr) end
+                local okR1 = pcall(sk.setRequest, { { name = itemId, count = qty } })
+                if not okR1 then pcall(sk.setRequest, { name = itemId, count = qty }) end
+                local okReq = pcall(sk.request)
+                if okReq then
+                    didSomething = true
+                    notes[#notes + 1] = "Requester @" .. addr
+                end
             end
         end
     end
@@ -184,9 +261,23 @@ local function triggerCreateStockKeeper(periphName, packagerName, stockInv, addr
     if packagerName and packagerName ~= "" then
         local okP, pk = pcall(peripheral.wrap, packagerName)
         if okP and pk then
-            if stockInv and stockInv ~= "" and stockInv ~= packagerName then
+            if not didSomething and stockInv and stockInv ~= "" and stockInv ~= packagerName then
                 local pOk, pMsg = pushFromStock(stockInv, packagerName, itemId, qty)
-                if not pOk and not didSomething then return false, pMsg end
+                if not pOk and outputInv and outputInv ~= "" and outputInv ~= stockInv then
+                    pOk, pMsg = pushFromStock(stockInv, outputInv, itemId, qty)
+                end
+                if not pOk then
+                    -- Check if Packager already sits directly on stockInv holding this item
+                    local pm = getStockMap(packagerName)
+                    if (pm[itemId] or 0) < qty then
+                        return false, pMsg
+                    end
+                end
+            elseif not didSomething and (not stockInv or stockInv == "") then
+                local pm = getStockMap(packagerName)
+                if (pm[itemId] or 0) < qty then
+                    return false, "Packager only has " .. tostring(pm[itemId] or 0)
+                end
             end
             if type(pk.setAddress) == "function" then pcall(pk.setAddress, addr) end
             if type(pk.makePackage) == "function" then
@@ -215,18 +306,51 @@ local function triggerCreateStockKeeper(periphName, packagerName, stockInv, addr
     return true, table.concat(notes, " + ")
 end
 
--- Dispatches large-scale / Post Office orders via Create Train Station peripheral + Freight Inventory + Redstone
+-- Dispatches large-scale / Post Office orders via Create Train Station peripheral + Freight Inventory / Packager + Redstone
 local function triggerCreateTrain(cfg, stationName, itemId, qty)
     local freight = (cfg.trainInv and cfg.trainInv ~= "") and cfg.trainInv or cfg.outputInv
     local notes = {}
-    if freight and freight ~= "" and cfg.stockInv and cfg.stockInv ~= "" then
+    local didPack = false
+    if cfg.packagerPeriph and cfg.packagerPeriph ~= "" and cfg.stockInv and cfg.stockInv ~= "" and cfg.stockInv ~= cfg.packagerPeriph then
+        local pOk, pMsg = pushFromStock(cfg.stockInv, cfg.packagerPeriph, itemId, qty)
+        if not pOk and freight and freight ~= "" and freight ~= cfg.stockInv then
+            pOk, pMsg = pushFromStock(cfg.stockInv, freight, itemId, qty)
+        end
+        if not pOk then return false, pMsg end
+        local pkOk, pkCnt = packWithPackager(cfg.packagerPeriph, stationName)
+        if pkOk then
+            didPack = true
+            sleep(0.5)
+            notes[#notes + 1] = string.format("Packed %dx (%d pkg) -> %s", qty, pkCnt or 1, stationName)
+        else
+            notes[#notes + 1] = "Loaded " .. qty .. "x -> " .. stationName
+        end
+    elseif cfg.stockKeeperPeriph and cfg.stockKeeperPeriph ~= "" then
+        local skOk, skMsg = triggerCreateStockKeeper(cfg.stockKeeperPeriph, cfg.packagerPeriph, cfg.stockInv, freight, stationName, itemId, qty, cfg.stockRsSide, cfg.pulseSec)
+        if not skOk then return false, skMsg end
+        didPack = true
+        sleep(0.5)
+        notes[#notes + 1] = "Pkg @" .. stationName .. " (" .. tostring(skMsg) .. ")"
+    elseif freight and freight ~= "" and cfg.stockInv and cfg.stockInv ~= "" then
         local pOk, pMsg = pushFromStock(cfg.stockInv, freight, itemId, qty)
         if not pOk then return false, pMsg end
-        notes[#notes + 1] = "Loaded " .. qty .. "x -> " .. stationName
-    elseif cfg.stockKeeperPeriph and cfg.stockKeeperPeriph ~= "" then
-        local skOk, skMsg = triggerCreateStockKeeper(cfg.stockKeeperPeriph, cfg.packagerPeriph, cfg.stockInv, stationName, itemId, qty, cfg.stockRsSide, cfg.pulseSec)
+        if cfg.packagerPeriph and cfg.packagerPeriph ~= "" then
+            local pkOk, pkCnt = packWithPackager(cfg.packagerPeriph, stationName)
+            if pkOk then
+                didPack = true
+                sleep(0.5)
+                notes[#notes + 1] = string.format("Packed %dx (%d pkg) -> %s", qty, pkCnt or 1, stationName)
+            end
+        end
+        if not didPack then
+            notes[#notes + 1] = "Loaded " .. qty .. "x -> " .. stationName
+        end
+    elseif cfg.packagerPeriph and cfg.packagerPeriph ~= "" then
+        local skOk, skMsg = triggerCreateStockKeeper("", cfg.packagerPeriph, cfg.stockInv, freight, stationName, itemId, qty, cfg.stockRsSide, cfg.pulseSec)
         if not skOk then return false, skMsg end
-        notes[#notes + 1] = "Routed @" .. stationName
+        didPack = true
+        sleep(0.5)
+        notes[#notes + 1] = skMsg
     end
 
     if cfg.trainStationPeriph and cfg.trainStationPeriph ~= "" then
@@ -259,19 +383,52 @@ local function triggerCreateTrain(cfg, stationName, itemId, qty)
     end
 
     if #notes == 0 then
-        return false, "Set Train Freight Chest or Redstone side"
+        return false, "Set Train Freight Chest, Packager, or Redstone"
     end
     return true, table.concat(notes, " | ")
 end
 
--- Dispatches an individual package via PneumaticCraft Drone Interface + Pickup Chest + Launch Redstone
+-- Dispatches condensed Create Packages or loose items via PneumaticCraft Drone Interface + Pickup Chest
 local function triggerPncDrone(cfg, coords, itemId, qty, buyerName)
     local pickupInv = (cfg.dronePickupInv and cfg.dronePickupInv ~= "") and cfg.dronePickupInv or cfg.outputInv
     local notes = {}
-    if pickupInv and pickupInv ~= "" and cfg.stockInv and cfg.stockInv ~= "" then
+    local packedOrder = false
+    local pkgAddr = tostring(buyerName or "Drone"):sub(1, 32)
+
+    if cfg.packagerPeriph and cfg.packagerPeriph ~= "" and cfg.stockInv and cfg.stockInv ~= "" and cfg.stockInv ~= cfg.packagerPeriph then
+        local pOk, pMsg = pushFromStock(cfg.stockInv, cfg.packagerPeriph, itemId, qty)
+        if not pOk and pickupInv and pickupInv ~= "" and pickupInv ~= cfg.stockInv then
+            pOk, pMsg = pushFromStock(cfg.stockInv, pickupInv, itemId, qty)
+        end
+        if not pOk then return false, pMsg end
+        local pkOk, pkCnt = packWithPackager(cfg.packagerPeriph, pkgAddr)
+        if pkOk then
+            packedOrder = true
+            sleep(0.5)
+            notes[#notes + 1] = string.format("Packed %dx (%d pkg)", qty, pkCnt or 1)
+        else
+            notes[#notes + 1] = "Bay loaded " .. qty .. "x"
+        end
+    elseif cfg.stockKeeperPeriph and cfg.stockKeeperPeriph ~= "" and (not pickupInv or pickupInv == "" or not cfg.stockInv or cfg.stockInv == "") then
+        local skOk, skMsg = triggerCreateStockKeeper(cfg.stockKeeperPeriph, cfg.packagerPeriph, cfg.stockInv, pickupInv, pkgAddr, itemId, qty, cfg.stockRsSide, cfg.pulseSec)
+        if not skOk then return false, skMsg end
+        packedOrder = true
+        sleep(0.5)
+        notes[#notes + 1] = "Pkg Drone (" .. tostring(skMsg) .. ")"
+    elseif pickupInv and pickupInv ~= "" and cfg.stockInv and cfg.stockInv ~= "" then
         local pOk, pMsg = pushFromStock(cfg.stockInv, pickupInv, itemId, qty)
         if not pOk then return false, pMsg end
-        notes[#notes + 1] = "Bay loaded " .. qty .. "x"
+        if cfg.packagerPeriph and cfg.packagerPeriph ~= "" then
+            local pkOk, pkCnt = packWithPackager(cfg.packagerPeriph, pkgAddr)
+            if pkOk then
+                packedOrder = true
+                sleep(0.5)
+                notes[#notes + 1] = string.format("Packed %dx (%d pkg)", qty, pkCnt or 1)
+            end
+        end
+        if not packedOrder then
+            notes[#notes + 1] = "Bay loaded " .. qty .. "x"
+        end
     end
 
     local tx = coords and tonumber(coords.x) or tonumber(cfg.droneDefaultX)
@@ -295,7 +452,7 @@ local function triggerPncDrone(cfg, coords, itemId, qty, buyerName)
                     if not aOk then pcall(di.addArea, tx, ty, tz) end
                 end
                 if type(di.clearWhitelistItems) == "function" then pcall(di.clearWhitelistItems) end
-                if type(di.addWhitelistItemFilter) == "function" then
+                if not packedOrder and type(di.addWhitelistItemFilter) == "function" then
                     local wOk = pcall(di.addWhitelistItemFilter, itemId, false, false, false)
                     if not wOk then pcall(di.addWhitelistItemFilter, itemId) end
                 end
@@ -346,14 +503,14 @@ local function writePad(target, y, text, fg, bg)
     target.write(s)
 end
 
-local function askLine(prompt, defaultVal)
+local function askLine(prompt, defaultVal, masked)
     term.setBackgroundColor(colors.black)
     term.clear()
     writePad(term, 1, " CaveCorp Shop & Logistics Setup", colors.black, colors.yellow)
     term.setCursorPos(2, 4)
     term.setTextColor(colors.white)
     print(prompt)
-    if defaultVal and defaultVal ~= "" then
+    if not masked and defaultVal and defaultVal ~= "" then
         term.setCursorPos(2, 6)
         term.setTextColor(colors.lightGray)
         print("Current: " .. tostring(defaultVal))
@@ -362,7 +519,7 @@ local function askLine(prompt, defaultVal)
     term.setTextColor(colors.lime)
     write("> ")
     term.setTextColor(colors.white)
-    local v = read()
+    local v = masked and read("*") or read()
     if v == "" and defaultVal then return defaultVal end
     return v
 end
@@ -407,96 +564,111 @@ local function showWiringGuide()
 
         local lines = {}
         if page == 1 then
-            writePad(term, 2, " STEP 1: Core Computer & Verified Shopkeep", colors.lime, colors.gray)
+            writePad(term, 2, " STEP 1: Core Build & Verified Shopkeep", colors.lime, colors.gray)
             lines = {
-                { fg = colors.yellow, txt = " What You Need:" },
-                { fg = colors.white,  txt = "  1. Owner must verify you in Admin > Shopkeeps" },
-                { fg = colors.white,  txt = "  2. Ender Modem on Computer (links Hub/Nodes)" },
-                { fg = colors.white,  txt = "  3. (Optional) Color Monitor for storefront" },
+                { fg = colors.yellow, txt = " Blocks to Place (Main Shop):" },
+                { fg = colors.white,  txt = "  * Computer + Ender Modem (top or back)" },
+                { fg = colors.white,  txt = "  * Optional: Color Monitor (price board)" },
                 { fg = colors.lightGray, txt = "" },
-                { fg = colors.cyan,   txt = " [Main Shop] + [Ender Modem] ~~> Cave Hub" },
-                { fg = colors.cyan,   txt = "      |" },
-                { fg = colors.cyan,   txt = "      +~~> Wireless Nodes (Stock/Train/Drone)" },
+                { fg = colors.cyan,   txt = " [Pocket Phone] <~~(Ender)~~> [Cave Hub PC]" },
+                { fg = colors.cyan,   txt = "   (Shopkeep)                      ^" },
+                { fg = colors.cyan,   txt = "                                   |" },
+                { fg = colors.cyan,   txt = " [Shop PC + Ender Modem] ~~~~~~~~~~+" },
+                { fg = colors.cyan,   txt = "   (Role 7 -> Main Shop)" },
                 { fg = colors.lightGray, txt = "" },
-                { fg = colors.lime,   txt = " Note: Only Owner-approved Shopkeeps can host" },
-                { fg = colors.lime,   txt = " stores or use CaveOS > Shops!" },
+                { fg = colors.orange, txt = " REQUIRED: Owner opens Admin > Shopkeeps [K]" },
+                { fg = colors.orange, txt = " and verifies your username before opening." },
+                { fg = colors.lime,   txt = " Then enter same User + Pass in [S] Setup." },
             }
         elseif page == 2 then
-            writePad(term, 2, " STEP 2: Chest / Create Vault & Depot", colors.lime, colors.gray)
+            writePad(term, 2, " STEP 2: Chest / Create Vault & Output", colors.lime, colors.gray)
             lines = {
-                { fg = colors.yellow, txt = " Wire TWO Separate Containers:" },
-                { fg = colors.white,  txt = "  [STOCK Chest/Vault] --(Cable)-- [Computer]" },
-                { fg = colors.white,  txt = "                                      |" },
-                { fg = colors.white,  txt = "  [OUTPUT Chest/Create Depot] <-------+" },
+                { fg = colors.yellow, txt = " Option A - Touching PC (No Cable Needed):" },
+                { fg = colors.cyan,   txt = "  [STOCK Chest/Vault][Shop PC][OUTPUT Depot]" },
                 { fg = colors.lightGray, txt = "" },
-                { fg = colors.cyan,   txt = " Wired Modem Checklist:" },
-                { fg = colors.white,  txt = "  1. Wired Modem on Computer, Stock & Output." },
-                { fg = colors.white,  txt = "  2. Connect all 3 with Networking Cable." },
-                { fg = colors.orange, txt = "  3. RIGHT-CLICK each modem -> turns RED!" },
-                { fg = colors.lime,   txt = " (Or put chests directly touching computer!)" },
+                { fg = colors.yellow, txt = " Option B - Wired Modems (Remote Vaults):" },
+                { fg = colors.cyan,   txt = "  [STOCK Vault]-[Modem]*==Cable==*[Modem]-[PC]" },
+                { fg = colors.cyan,   txt = "                           |" },
+                { fg = colors.cyan,   txt = "  [OUTPUT Chest/Depot]-[M]*" },
+                { fg = colors.lightGray, txt = "" },
+                { fg = colors.white,  txt = " 1. Wired Modem on PC, Stock, AND Output." },
+                { fg = colors.white,  txt = " 2. Connect all 3 with Networking Cable." },
+                { fg = colors.orange, txt = " 3. RIGHT-CLICK each modem -> ring turns RED!" },
+                { fg = colors.lime,   txt = " 4. Stock & Output MUST be 2 separate blocks!" },
             }
         elseif page == 3 then
             writePad(term, 2, " STEP 3: Create Belts, Funnels & Redstone", colors.lime, colors.gray)
             lines = {
-                { fg = colors.yellow, txt = " Local Redstone / Funnel Trigger:" },
-                { fg = colors.white,  txt = "  Pick 'Redstone' or 'Both' in [S] Setup." },
-                { fg = colors.cyan,   txt = "" },
-                { fg = colors.cyan,   txt = "  [Computer Face] ==> Redstone Dust / Link" },
-                { fg = colors.cyan,   txt = "                       v" },
-                { fg = colors.white,  txt = "  Brass Funnel / Deployer / Clutch / Dispenser" },
+                { fg = colors.yellow, txt = " Side View (Redstone / Funnel Build):" },
                 { fg = colors.lightGray, txt = "" },
+                { fg = colors.cyan,   txt = "  [Vault] -> [Brass Funnel]==[Belt/Depot]=>You" },
+                { fg = colors.cyan,   txt = "                  ^" },
+                { fg = colors.cyan,   txt = "                  | (Redstone Dust / Link)" },
+                { fg = colors.cyan,   txt = "             [Shop PC Face]" },
+                { fg = colors.lightGray, txt = "" },
+                { fg = colors.white,  txt = " * Pick 'Redstone' or 'BOTH' in [S] Setup." },
+                { fg = colors.white,  txt = " * Select PC face touching Dust/Link/Dropper." },
                 { fg = colors.white,  txt = " * Fires 1 timed pulse per bundle bought." },
-                { fg = colors.lime,   txt = " * Next pages: Stock Keepers, Trains, Drones!" },
+                { fg = colors.lime,   txt = " * Tip: Press [Enter] on item to override." },
             }
         elseif page == 4 then
-            writePad(term, 2, " STEP 4: Create Stock Keepers (Wireless)", colors.lime, colors.gray)
+            writePad(term, 2, " STEP 4: Create 6 Packagers & Stock Keepers", colors.lime, colors.gray)
             lines = {
-                { fg = colors.yellow, txt = " Create 6 Stock Keeper + Packager Ordering:" },
-                { fg = colors.white,  txt = "  Option A (Same PC): Wire Create Stock Ticker" },
-                { fg = colors.white,  txt = "   or Packager directly to Shop Computer." },
-                { fg = colors.white,  txt = "  Option B (Wireless Warehouse): Put a 2nd PC" },
-                { fg = colors.white,  txt = "   by your Vault -> Run Role 7 -> Stock Keeper!" },
-                { fg = colors.cyan,   txt = "  [Shop PC] ~~(Ender Modem)~~> [Stock Keeper PC]" },
-                { fg = colors.cyan,   txt = "                                   |" },
-                { fg = colors.white,  txt = "                    [Stock Ticker/Packager/Vault]" },
-                { fg = colors.lime,   txt = "  Auto-sets @Buyer or @Station package address!" },
+                { fg = colors.yellow, txt = " Opt A (Network): Vault+Packager+StockLink" },
+                { fg = colors.cyan,   txt = "  [Ticker/Requester]*==(Cable)==*[Shop PC]" },
+                { fg = colors.yellow, txt = " Opt B (Direct Packager + Buffer Chest):" },
+                { fg = colors.cyan,   txt = "  [Vault]*==(Cable)==*[PC]*==*[Packager]>" },
+                { fg = colors.cyan,   txt = "     (Pushes exact qty -> @Addr -> Packs!)" },
+                { fg = colors.lightGray, txt = "" },
+                { fg = colors.white,  txt = " * Works w/ Stock Ticker, Redstone Requester," },
+                { fg = colors.white,  txt = "   Packager & Repackager (pick in [L] menu)." },
+                { fg = colors.white,  txt = " * Opt C: 2nd PC at Vault -> Role 7 -> Stock" },
+                { fg = colors.white,  txt = "   Keeper Node (needs #CODE + Relay Key)." },
+                { fg = colors.lime,   txt = " * Auto-sets @Buyer or @Station package tag!" },
             }
         elseif page == 5 then
-            writePad(term, 2, " STEP 5: Create Trains & Post Offices", colors.lime, colors.gray)
+            writePad(term, 2, " STEP 5: Packaged Trains & Post Offices", colors.lime, colors.gray)
             lines = {
-                { fg = colors.yellow, txt = " Bulk Train Distribution to Stations:" },
-                { fg = colors.white,  txt = "  1. Wire Create Train Station / Postbox chest" },
-                { fg = colors.white,  txt = "     (or put a Role 7 'Train Station' PC there)." },
-                { fg = colors.white,  txt = "  2. Press [L] Logistics -> Add Station / Post" },
-                { fg = colors.white,  txt = "     Office names (e.g. 'North Post Office')." },
-                { fg = colors.cyan,   txt = "  [Packager/Vault] -> [Postbox] -> [Create Train]" },
-                { fg = colors.cyan,   txt = "        + [Station Redstone / Schedule Pulse]" },
+                { fg = colors.yellow, txt = " Condensed Train Freight (1 Pkg = 9 Stacks):" },
+                { fg = colors.cyan,   txt = " [Vault]*=(Cable)=*[Buffer+Packager]->[Postbox]" },
+                { fg = colors.cyan,   txt = "                                      |" },
+                { fg = colors.cyan,   txt = " [Train Station]*=(Cable)=*[PC]   [Port. Int]" },
+                { fg = colors.cyan,   txt = "    + Redstone launch             [Train Car]" },
                 { fg = colors.lightGray, txt = "" },
-                { fg = colors.lime,   txt = "  Buyers pick the Post Office right at [BUY]!" },
+                { fg = colors.white,  txt = " 1. Put Packager on a Buffer Barrel/Postbox;" },
+                { fg = colors.white,  txt = "    pick it in [L] -> Packager (condenses!)" },
+                { fg = colors.white,  txt = " 2. Wire Postbox + Train Station to Shop PC." },
+                { fg = colors.white,  txt = " 3. Add Station Name in [L] -> Buyers [BUY]." },
+                { fg = colors.lime,   txt = " 9 stacks fit in 1 Cardboard Package slot!" },
             }
         elseif page == 6 then
-            writePad(term, 2, " STEP 6: PneumaticCraft Drones (GPS)", colors.lime, colors.gray)
+            writePad(term, 2, " STEP 6: Packaged PNC Drones (GPS)", colors.lime, colors.gray)
             lines = {
-                { fg = colors.yellow, txt = " Individual Package Delivery by Drone:" },
-                { fg = colors.white,  txt = "  1. Place PNC Charging Station + Pickup Chest" },
-                { fg = colors.white,  txt = "     + Drone Interface (or Logistics/RS Drone)." },
-                { fg = colors.white,  txt = "  2. Wire to Shop PC (or Role 7 'Drone Bay' PC)." },
-                { fg = colors.white,  txt = "  3. Press [L] Logistics -> Configure Drone Bay." },
-                { fg = colors.cyan,   txt = "  [Pickup Chest] -> [Drone Interface / RS Pulse]" },
-                { fg = colors.cyan,   txt = "                         |" },
-                { fg = colors.lime,   txt = "            Flies straight to Buyer GPS X,Y,Z!" },
+                { fg = colors.yellow, txt = " Condensed Drone Delivery (1 Pkg/Trip!):" },
+                { fg = colors.cyan,   txt = " [Vault]*=(Cable)=*[Buffer+Packager]=>[Chute]" },
+                { fg = colors.cyan,   txt = "                                        v" },
+                { fg = colors.cyan,   txt = " [Compressor]->[Charger]  [Pickup Chest]+[DI]*" },
+                { fg = colors.cyan,   txt = "                                         |" },
+                { fg = colors.cyan,   txt = " [Shop / Drone PC] <=====(Cable)=========+" },
+                { fg = colors.lightGray, txt = "" },
+                { fg = colors.white,  txt = " 1. Packager drops 9-stack Package into Chest" },
+                { fg = colors.white,  txt = "    so Drone hauls huge orders in 1 trip!" },
+                { fg = colors.white,  txt = " 2. Wire Drone Interface + Chest -> [L] menu." },
+                { fg = colors.lime,   txt = " 3. Build 4+ GPS Hosts -> Drone flies X,Y,Z!" },
             }
         else
-            writePad(term, 2, " STEP 7: Stock, Price & Open Store!", colors.lime, colors.gray)
+            writePad(term, 2, " STEP 7: Exact Setup & Launch Order", colors.lime, colors.gray)
             lines = {
-                { fg = colors.white,  txt = "  1. Press [S] Setup -> Shop Name & Owner." },
-                { fg = colors.white,  txt = "  2. Press [L] Logistics -> Stock Keepers," },
-                { fg = colors.white,  txt = "     Train Stations & PneumaticCraft Drones." },
-                { fg = colors.white,  txt = "  3. Press [A] Scan -> Loads Vault/Stock items!" },
-                { fg = colors.white,  txt = "  4. Press [Enter] on item -> Set C$ & Qty." },
-                { fg = colors.white,  txt = "  5. Press [T] Test -> Confirms local dispense." },
+                { fg = colors.orange, txt = " 1. Owner verifies you: Phone > Admin > [K]" },
+                { fg = colors.white,  txt = " 2. [S] Setup: Shop Name, User + Password" },
+                { fg = colors.white,  txt = " 3. [S] Pick STOCK Inv -> OUTPUT Inv (diff!)" },
+                { fg = colors.white,  txt = " 4. [L] Logistics: Save Relay Key, Stations," },
+                { fg = colors.white,  txt = "        Stock Keeper & PNC Drone Bay." },
+                { fg = colors.white,  txt = " 5. [A] Scan: Auto-imports stocked items." },
+                { fg = colors.white,  txt = " 6. [Enter] item: Set C$ price & bundle qty." },
+                { fg = colors.white,  txt = " 7. [T] Test: Dispenses 1 bundle locally." },
                 { fg = colors.lightGray, txt = "" },
-                { fg = colors.yellow, txt = " Phone Checkout (Verified Shopkeeps Only):" },
+                { fg = colors.yellow, txt = " Buying from Pocket Computer:" },
                 { fg = colors.lime,   txt = "  CaveOS > Shops > Pick Shop > [BUY]!" },
             }
         end
@@ -540,26 +712,33 @@ local function showWiringGuide()
 end
 
 local function configureLogistics(cfg)
+    if type(cfg.relaySecret) ~= "string" or #cfg.relaySecret < 6 then
+        cfg.relaySecret = genSecret(8)
+    end
     while true do
         local stList = type(cfg.stations) == "table" and cfg.stations or {}
-        local choice = pickFromList("Shop Logistics (Create & PNC:R)", {
+        local choice = pickFromList("Shop Logistics (Relay Key: " .. tostring(cfg.relaySecret) .. ")", {
             { label = "1. Create Stock Keeper / Packager (" .. (cfg.stockKeeperPeriph ~= "" and cfg.stockKeeperPeriph or "none") .. ")", value = "sk" },
             { label = "2. Add Create Train Station / Post Office (" .. tostring(#stList) .. " saved)", value = "train_add" },
             { label = "3. Clear/Config Train Station Peripheral (" .. (cfg.trainStationPeriph ~= "" and cfg.trainStationPeriph or "none") .. ")", value = "train_hw" },
             { label = "4. PneumaticCraft Drone Bay (" .. (cfg.droneEnabled and "ON" or "OFF") .. ")", value = "drone" },
-            { label = "5. Done", value = "done" },
+            { label = "5. Rotate Wireless Relay Key (" .. tostring(cfg.relaySecret) .. ")", value = "rekey" },
+            { label = "6. Done", value = "done" },
         })
         if not choice or choice == "done" then break end
+        if choice == "rekey" then
+            cfg.relaySecret = genSecret(8)
+        end
 
         if choice == "sk" then
-            local cands = findPeripheralsByHint({ "stock_ticker", "stockkeeper", "packager", "requestFiltered", "makePackage" })
+            local cands = findPeripheralsByHint({ "stock_ticker", "stockticker", "stock_keeper", "redstone_requester", "requester", "packager", "repackager", "requestFiltered", "request", "setRequest", "makePackage", "setAddress", "stock" })
             local opts = { { label = "(None / Wireless Stock Keeper Only)", value = "" } }
             for _, x in ipairs(cands) do opts[#opts + 1] = { label = x.name .. " (" .. x.pType .. ")", value = x.name } end
-            cfg.stockKeeperPeriph = pickFromList("Pick Create Stock Ticker", opts) or ""
-            cfg.packagerPeriph = pickFromList("Pick Create Packager (optional)", opts) or ""
+            cfg.stockKeeperPeriph = pickFromList("Pick Stock Ticker / Redstone Requester", opts) or ""
+            cfg.packagerPeriph = pickFromList("Pick Create Packager / Repackager", opts) or ""
             local rsOpts = { { label = "(No Redstone)", value = "none" } }
             for _, s in ipairs(SIDES) do rsOpts[#rsOpts + 1] = { label = "Side: " .. s, value = s } end
-            cfg.stockRsSide = pickFromList("Stock Keeper Redstone Pulse Side", rsOpts) or "none"
+            cfg.stockRsSide = pickFromList("Packager / Requester Redstone Side", rsOpts) or "none"
             cfg.stockKeeperEnabled = true
         elseif choice == "train_add" then
             local nm = askLine("Post Office / Train Station Name (e.g. North Post Office):", "")
@@ -621,6 +800,7 @@ local function runWizard(cfg)
 
     if cfg.nodeKind ~= "main" then
         cfg.targetCode = askLine("4-digit #CODE of your Main Shop:", cfg.targetCode or cfg.code or "")
+        cfg.relaySecret = askLine("Main Shop Relay Key (from Shop [L] menu):", cfg.relaySecret or "")
         cfg.owner = askLine("Verified Shopkeep username:", cfg.owner or "")
         if cfg.nodeKind == "train_station" then
             cfg.stationName = askLine("Station / Post Office display name:", cfg.stationName or "Post Office")
@@ -630,14 +810,14 @@ local function runWizard(cfg)
         for _, iv in ipairs(invs) do invOpts[#invOpts + 1] = { label = iv.name .. " (" .. iv.pType .. ")", value = iv.name } end
         cfg.stockInv = pickFromList("Stock / Vault Inventory (optional)", invOpts) or cfg.stockInv or ""
         if cfg.nodeKind == "stock_keeper" then
-            local cands = findPeripheralsByHint({ "stock_ticker", "stockkeeper", "packager", "requestFiltered", "makePackage" })
+            local cands = findPeripheralsByHint({ "stock_ticker", "stockticker", "stock_keeper", "redstone_requester", "requester", "packager", "repackager", "requestFiltered", "request", "setRequest", "makePackage", "setAddress", "stock" })
             local opts = { { label = "(Vault Push / Redstone)", value = "" } }
             for _, x in ipairs(cands) do opts[#opts + 1] = { label = x.name .. " (" .. x.pType .. ")", value = x.name } end
-            cfg.stockKeeperPeriph = pickFromList("Create Stock Ticker", opts) or ""
-            cfg.packagerPeriph = pickFromList("Create Packager / Depot", opts) or ""
+            cfg.stockKeeperPeriph = pickFromList("Pick Stock Ticker / Redstone Requester", opts) or ""
+            cfg.packagerPeriph = pickFromList("Pick Create Packager / Repackager", opts) or ""
             local rsOpts = { { label = "(No Redstone)", value = "none" } }
             for _, s in ipairs(SIDES) do rsOpts[#rsOpts + 1] = { label = "Side: " .. s, value = s } end
-            cfg.stockRsSide = pickFromList("Stock Keeper Redstone Side", rsOpts) or "none"
+            cfg.stockRsSide = pickFromList("Packager / Requester Redstone Side", rsOpts) or "none"
         elseif cfg.nodeKind == "train_station" then
             cfg.trainInv = pickFromList("Train Postbox / Freight Chest", invOpts) or ""
             local stCands = findPeripheralsByHint({ "station", "getTrainName", "setSchedule", "isTrainPresent" })
@@ -666,6 +846,18 @@ local function runWizard(cfg)
     cfg.name = askLine("Store display name:", cfg.name or "CaveCorp Shop")
     if cfg.name == "" then cfg.name = "CaveCorp Shop" end
     cfg.owner = askLine("Verified Shopkeep username (receives C$):", cfg.owner or "")
+    if cfg.owner ~= "" then
+        local pwPrompt = (type(cfg.ownerAuthToken) == "string" and #cfg.ownerAuthToken >= 16)
+            and "Shopkeep account password (blank=keep current):"
+            or "Shopkeep account password (verifies Hub access):"
+        local pw = askLine(pwPrompt, "", true)
+        if pw and pw ~= "" then
+            cfg.ownerAuthToken = Auth.deriveClientToken(cfg.owner, pw)
+        end
+    end
+    if type(cfg.relaySecret) ~= "string" or #cfg.relaySecret < 6 then
+        cfg.relaySecret = genSecret(8)
+    end
 
     local modes = {
         { label = "Chest/Vault -> Output (Depot/Funnel)", value = "chest" },
@@ -772,12 +964,13 @@ local function runRelayNode(cfg)
 
     local function sendHello()
         if not okModem then return end
-        local sm = getStockMap(cfg.stockInv)
+        local sm = mergeStockSources({ cfg.stockInv, cfg.stockKeeperPeriph, cfg.packagerPeriph })
         pcall(Transport.broadcast, {
             type = "node_hello",
             nodeID = myID,
             nodeKind = cfg.nodeKind,
             targetCode = tostring(cfg.targetCode or ""),
+            relaySecret = tostring(cfg.relaySecret or ""),
             owner = tostring(cfg.owner or ""),
             stationName = tostring(cfg.stationName or ""),
             stock = sm,
@@ -813,33 +1006,34 @@ local function runRelayNode(cfg)
             sendHello()
             hbTimer = os.startTimer(5)
         elseif ev == "rednet_message" and c == LOGISTICS_PROTO and type(b) == "table" then
-            if b.type == "node_welcome" and tostring(b.targetCode or "") == tostring(cfg.targetCode or "") then
+            local hasSecret = (type(cfg.relaySecret) == "string" and cfg.relaySecret ~= "" and b.relaySecret == cfg.relaySecret)
+            if hasSecret and b.type == "node_welcome" and tostring(b.targetCode or "") == tostring(cfg.targetCode or "") and (not shopID or a == shopID) then
                 shopID = a
                 status = "Linked to Shop #" .. tostring(shopID)
-            elseif b.type == "stock_scan_req" and tostring(b.targetCode or "") == tostring(cfg.targetCode or "") then
-                shopID = a
+            elseif hasSecret and b.type == "stock_scan_req" and tostring(b.targetCode or "") == tostring(cfg.targetCode or "") and shopID and a == shopID then
                 pcall(Transport.send, a, {
                     type = "stock_scan_res",
                     nodeID = myID,
                     targetCode = cfg.targetCode,
-                    stock = getStockMap(cfg.stockInv),
+                    relaySecret = cfg.relaySecret,
+                    stock = mergeStockSources({ cfg.stockInv, cfg.stockKeeperPeriph, cfg.packagerPeriph }),
                 }, LOGISTICS_PROTO)
-            elseif b.type == "logistics_dispatch" and tostring(b.targetCode or "") == tostring(cfg.targetCode or "") then
-                shopID = a
+            elseif hasSecret and b.type == "logistics_dispatch" and tostring(b.targetCode or "") == tostring(cfg.targetCode or "") and shopID and a == shopID then
                 local ord = b.order or {}
+                local safeQty = Storage.safeInt(ord.qty, 1, 4096) or 1
                 local dOk, dMsg = false, "Unsupported node"
                 if cfg.nodeKind == "stock_keeper" and (b.channel == "stock_keeper" or not b.channel) then
-                    dOk, dMsg = triggerCreateStockKeeper(cfg.stockKeeperPeriph, cfg.packagerPeriph, cfg.stockInv, ord.buyer or ord.station or cfg.targetCode, ord.itemId, tonumber(ord.qty) or 1, cfg.stockRsSide, cfg.pulseSec)
+                    dOk, dMsg = triggerCreateStockKeeper(cfg.stockKeeperPeriph, cfg.packagerPeriph, cfg.stockInv, cfg.outputInv, ord.buyer or ord.station or cfg.targetCode, ord.itemId, safeQty, cfg.stockRsSide, cfg.pulseSec)
                 elseif cfg.nodeKind == "train_station" and b.channel == "train" then
                     local wanted = tostring(ord.station or ""):lower()
                     local mine = tostring(cfg.stationName or ""):lower()
                     if wanted == "" or wanted == mine then
-                        dOk, dMsg = triggerCreateTrain(cfg, cfg.stationName or ord.station or "Station", ord.itemId, tonumber(ord.qty) or 1)
+                        dOk, dMsg = triggerCreateTrain(cfg, cfg.stationName or ord.station or "Station", ord.itemId, safeQty)
                     else
                         dOk = nil -- meant for a different station
                     end
                 elseif cfg.nodeKind == "drone_bay" and b.channel == "drone" then
-                    dOk, dMsg = triggerPncDrone(cfg, ord.coords, ord.itemId, tonumber(ord.qty) or 1, ord.buyer)
+                    dOk, dMsg = triggerPncDrone(cfg, ord.coords, ord.itemId, safeQty, ord.buyer)
                 end
                 if dOk ~= nil then
                     if dOk then handledCount = handledCount + 1 end
@@ -848,6 +1042,7 @@ local function runRelayNode(cfg)
                     pcall(Transport.send, a, {
                         type = "logistics_ack",
                         orderID = ord.orderID,
+                        relaySecret = cfg.relaySecret,
                         ok = dOk,
                         detail = dMsg,
                         nodeKind = cfg.nodeKind,
@@ -913,6 +1108,10 @@ function ShopHost.run()
     if type(cfg.items) ~= "table" then cfg.items = {} end
     if type(cfg.sales) ~= "table" then cfg.sales = {} end
     if type(cfg.stations) ~= "table" then cfg.stations = {} end
+    if type(cfg.relaySecret) ~= "string" or #cfg.relaySecret < 6 then
+        cfg.relaySecret = genSecret(8)
+        Storage.writeAtomic(SHOP_PATH, textutils.serialize(cfg))
+    end
 
     if not cfg.configured then
         runWizard(cfg)
@@ -924,10 +1123,19 @@ function ShopHost.run()
     end
 
     local okModem = Transport.openWireless()
-    local hubID = nil
-    if okModem and rednet and rednet.lookup then
-        hubID = rednet.lookup(config.network.protocol, config.network.serverHostname)
+    local function lookupHub()
+        if not okModem then return nil end
+        if Transport.lookupServer then
+            local id = Transport.lookupServer(config.network.serverHostname)
+            if type(id) == "number" then return id end
+        end
+        if rednet and rednet.lookup and HUB_PROTOCOL and config.network.serverHostname then
+            local okL, id = pcall(rednet.lookup, HUB_PROTOCOL, config.network.serverHostname)
+            if okL and type(id) == "number" then return id end
+        end
+        return nil
     end
+    local hubID = lookupHub()
     local monSide, mon = findMonitor()
     local cursor = 1
     local status = "Ready"
@@ -948,7 +1156,7 @@ function ShopHost.run()
     end
 
     local function mergedStockMap()
-        local sm = getStockMap(cfg.stockInv)
+        local sm = mergeStockSources({ cfg.stockInv, cfg.stockKeeperPeriph, cfg.packagerPeriph })
         for _, nd in pairs(linkedNodes) do
             if nd.kind == "stock_keeper" and type(nd.stock) == "table" then
                 for itemId, cnt in pairs(nd.stock) do
@@ -1019,6 +1227,7 @@ function ShopHost.run()
             code = cfg.code,
             name = cfg.name,
             owner = cfg.owner,
+            authToken = cfg.ownerAuthToken,
             deliveryMode = cfg.deliveryMode,
             deliveryModes = modes,
             stations = collectStations(),
@@ -1033,11 +1242,11 @@ function ShopHost.run()
         if not okModem then return end
         pruneNodes(Storage.nowEpoch())
         local pl, sm = buildPayload()
-        if not hubID and rednet and rednet.lookup then
-            hubID = rednet.lookup(config.network.protocol, config.network.serverHostname)
+        if not hubID then
+            hubID = lookupHub()
         end
         if hubID then
-            pcall(Transport.send, hubID, Protocol.makeEnvelope("shop_register", pl, { success = true }), config.network.protocol)
+            pcall(Transport.send, hubID, Protocol.makeEnvelope("shop_register", pl, { success = true }), HUB_PROTOCOL)
         end
         pcall(Transport.broadcast, {
             type = "cave_shop_beacon",
@@ -1067,9 +1276,9 @@ function ShopHost.run()
 
         if mode == "stock_keeper" then
             if cfg.stockKeeperPeriph ~= "" or cfg.packagerPeriph ~= "" or (cfg.stockRsSide and cfg.stockRsSide ~= "none") then
-                return triggerCreateStockKeeper(cfg.stockKeeperPeriph, cfg.packagerPeriph, cfg.stockInv, (ord and ord.buyer) or cfg.code, item.id, qty, cfg.stockRsSide, cfg.pulseSec)
+                return triggerCreateStockKeeper(cfg.stockKeeperPeriph, cfg.packagerPeriph, cfg.stockInv, cfg.outputInv, (ord and ord.buyer) or cfg.code, item.id, qty, cfg.stockRsSide, cfg.pulseSec)
             end
-            return false, "No Stock Keeper linked"
+            return false, "No Stock Keeper/Packager linked"
         elseif mode == "train" then
             local stName = (ord and ord.station ~= "" and ord.station) or ((cfg.stations or {})[1]) or "Station"
             return triggerCreateTrain(cfg, stName, item.id, qty)
@@ -1081,6 +1290,11 @@ function ShopHost.run()
         if mode == "chest" or mode == "both" then
             okP, msgP = pushFromStock(cfg.stockInv, cfg.outputInv, item.id, qty)
             if not okP then return false, msgP end
+            local addr = (ord and ord.buyer) or cfg.code
+            local pkTarget = (cfg.packagerPeriph and cfg.packagerPeriph ~= "") and cfg.packagerPeriph or cfg.outputInv
+            if pkTarget and pkTarget ~= "" and packWithPackager(pkTarget, addr) then
+                msgP = msgP .. " + Packed"
+            end
         end
         local rsSide = (item.rsSide and item.rsSide ~= "") and item.rsSide or cfg.redstoneSide
         if mode == "redstone" or mode == "both" or (item.rsSide and item.rsSide ~= "") then
@@ -1094,7 +1308,7 @@ function ShopHost.run()
     local function scanStock()
         for nid, nd in pairs(linkedNodes) do
             if nd.kind == "stock_keeper" then
-                pcall(Transport.send, nid, { type = "stock_scan_req", targetCode = cfg.code }, LOGISTICS_PROTO)
+                pcall(Transport.send, nid, { type = "stock_scan_req", targetCode = cfg.code, relaySecret = cfg.relaySecret }, LOGISTICS_PROTO)
             end
         end
         local sm = mergedStockMap()
@@ -1148,7 +1362,7 @@ function ShopHost.run()
                     orderID = oid,
                     ok = false,
                     reason = "Wireless logistics node timed out",
-                }, { success = false }), config.network.protocol)
+                }, { success = false }), HUB_PROTOCOL)
                 status = "Node timeout: " .. oid
             end
         end
@@ -1201,26 +1415,27 @@ function ShopHost.run()
             registerWithHub()
             beaconTimer = os.startTimer(6)
         elseif ev == "rednet_message" and c == LOGISTICS_PROTO and type(b) == "table" then
-            if b.type == "node_hello" and tostring(b.targetCode or "") == tostring(cfg.code) then
+            local validRelay = (type(cfg.relaySecret) == "string" and cfg.relaySecret ~= "" and b.relaySecret == cfg.relaySecret)
+            if validRelay and b.type == "node_hello" and tostring(b.targetCode or "") == tostring(cfg.code) then
                 linkedNodes[a] = {
                     kind = b.nodeKind,
                     stationName = b.stationName,
                     stock = b.stock,
                     lastSeen = Storage.nowEpoch(),
                 }
-                pcall(Transport.send, a, { type = "node_welcome", targetCode = cfg.code }, LOGISTICS_PROTO)
+                pcall(Transport.send, a, { type = "node_welcome", targetCode = cfg.code, relaySecret = cfg.relaySecret }, LOGISTICS_PROTO)
                 registerWithHub()
-            elseif b.type == "stock_scan_res" and tostring(b.targetCode or "") == tostring(cfg.code) then
+            elseif validRelay and b.type == "stock_scan_res" and tostring(b.targetCode or "") == tostring(cfg.code) then
                 if linkedNodes[a] then
                     linkedNodes[a].stock = b.stock
                     linkedNodes[a].lastSeen = Storage.nowEpoch()
                 end
-            elseif b.type == "logistics_ack" and b.orderID and pendingRelays[b.orderID] then
+            elseif validRelay and b.type == "logistics_ack" and b.orderID and pendingRelays[b.orderID] and pendingRelays[b.orderID].relayID == a then
                 local pr = pendingRelays[b.orderID]
                 pendingRelays[b.orderID] = nil
                 local ord = pr.ord
                 if b.ok then
-                    cfg.revenue = (cfg.revenue or 0) + (tonumber(ord.total) or 0)
+                    cfg.revenue = (cfg.revenue or 0) + (Storage.safeInt(ord.total, 0, 10000000) or 0)
                     cfg.sales[#cfg.sales + 1] = tostring(ord.buyer) .. " x" .. tostring(ord.qty) .. " " .. tostring(ord.itemName) .. " C$" .. tostring(ord.total)
                     if #cfg.sales > 30 then table.remove(cfg.sales, 1) end
                     save()
@@ -1233,41 +1448,46 @@ function ShopHost.run()
                     ok = b.ok == true,
                     detail = b.detail,
                     reason = b.detail,
-                }, { success = b.ok == true }), config.network.protocol)
+                }, { success = b.ok == true }), HUB_PROTOCOL)
                 registerWithHub()
             end
         elseif ev == "rednet_message" and type(b) == "table" then
-            if b.type == "shop_register_ack" then
+            if not hubID then
+                hubID = lookupHub()
+            end
+            if b.type == "shop_register_ack" and (not hubID or a == hubID) then
                 hubID = a
                 if b.payload then
                     if b.payload.code then cfg.code = b.payload.code end
                     verified = (b.payload.authorized ~= false)
                     if verified == false then
                         status = tostring(b.payload.message or "Unverified shopkeep")
-                    elseif status:find("Unverified", 1, true) then
+                    elseif status:find("Unverified", 1, true) or status:find("Verify Shopkeep", 1, true) then
                         status = "Verified Shopkeep"
                     end
                 end
-            elseif b.type == "shop_dispense" and b.payload then
+            elseif b.type == "shop_dispense" and b.payload and hubID and a == hubID then
                 local ord = b.payload
                 if verified == false then
                     pcall(Transport.send, a, Protocol.makeEnvelope("shop_dispense_ack", {
                         orderID = ord.orderID,
                         ok = false,
                         reason = "Shop owner is not a verified Shopkeep",
-                    }, { success = false }), config.network.protocol)
+                    }, { success = false }), HUB_PROTOCOL)
                     status = "Blocked order (unverified)"
                 else
                     local found = nil
                     for _, it in ipairs(cfg.items) do
                         if it.id == ord.itemId then found = it; break end
                     end
+                    local safeQty = found and (Storage.safeInt(ord.qty, 1, 4096) or found.qty) or 1
+                    local safeBundles = Storage.safeInt(ord.bundles, 1, 64) or 1
                     if not found then
                         pcall(Transport.send, a, Protocol.makeEnvelope("shop_dispense_ack", {
                             orderID = ord.orderID,
                             ok = false,
                             reason = "Item removed",
-                        }, { success = false }), config.network.protocol)
+                        }, { success = false }), HUB_PROTOCOL)
                     else
                         local reqMode = tostring(ord.delivery or cfg.deliveryMode or "chest")
                         -- Check if a wireless logistics node should handle this channel
@@ -1287,24 +1507,26 @@ function ShopHost.run()
                         if useRelay then
                             pendingRelays[ord.orderID] = {
                                 hubSender = a,
+                                relayID = relayID,
                                 ord = ord,
                                 deadline = Storage.nowEpoch() + 8000,
                             }
                             pcall(Transport.send, relayID, {
                                 type = "logistics_dispatch",
                                 targetCode = cfg.code,
+                                relaySecret = cfg.relaySecret,
                                 channel = reqMode,
                                 order = ord,
                             }, LOGISTICS_PROTO)
                             status = "Relaying " .. reqMode .. " order..."
                         else
-                            local dOk, dMsg = deliverLocal(found, tonumber(ord.qty) or found.qty, tonumber(ord.bundles) or 1, ord)
+                            local dOk, dMsg = deliverLocal(found, safeQty, safeBundles, ord)
                             if dOk then
-                                cfg.revenue = (cfg.revenue or 0) + (tonumber(ord.total) or 0)
-                                cfg.sales[#cfg.sales + 1] = tostring(ord.buyer) .. " x" .. tostring(ord.qty) .. " " .. tostring(ord.itemName) .. " C$" .. tostring(ord.total)
+                                cfg.revenue = (cfg.revenue or 0) + (Storage.safeInt(ord.total, 0, 10000000) or 0)
+                                cfg.sales[#cfg.sales + 1] = tostring(ord.buyer) .. " x" .. tostring(safeQty) .. " " .. tostring(ord.itemName) .. " C$" .. tostring(ord.total)
                                 if #cfg.sales > 30 then table.remove(cfg.sales, 1) end
                                 save()
-                                status = tostring(dMsg ~= "" and dMsg or ("Sold " .. tostring(ord.qty) .. "x " .. tostring(ord.itemName)))
+                                status = tostring(dMsg ~= "" and dMsg or ("Sold " .. tostring(safeQty) .. "x " .. tostring(ord.itemName)))
                             else
                                 status = "Failed: " .. tostring(dMsg) .. " (refunded)"
                             end
@@ -1313,7 +1535,7 @@ function ShopHost.run()
                                 ok = dOk,
                                 detail = dOk and dMsg or nil,
                                 reason = dMsg,
-                            }, { success = dOk }), config.network.protocol)
+                            }, { success = dOk }), HUB_PROTOCOL)
                             registerWithHub()
                         end
                     end
@@ -1349,6 +1571,7 @@ function ShopHost.run()
                 status = "Removed " .. tostring(rem and rem.name or "item")
                 registerWithHub()
             elseif ch == "r" then
+                hubID = lookupHub()
                 monSide, mon = findMonitor()
                 registerWithHub()
                 status = "Refreshed peripherals & Hub"

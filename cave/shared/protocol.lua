@@ -277,7 +277,13 @@ local function estimateSize(val, depth)
     if depth > 8 then return 999999 end
     local t = type(val)
     if t == "string" then return #val + 2 end
-    if t == "number" or t == "boolean" then return 8 end
+    if t == "number" then
+        if val ~= val or val == math.huge or val == -math.huge then
+            return 999999
+        end
+        return 8
+    end
+    if t == "boolean" then return 8 end
     if t == "nil" then return 4 end
     if t ~= "table" then return 999999 end
     local total = 2
@@ -289,6 +295,28 @@ local function estimateSize(val, depth)
         if total > config.network.maxMessageBytes then return total end
     end
     return total
+end
+
+local function hasSafeValues(val, depth)
+    depth = depth or 0
+    if depth > 8 then return false end
+    local t = type(val)
+    if t == "number" then
+        return val == val and val ~= math.huge and val ~= -math.huge
+    end
+    if t == "string" or t == "boolean" or t == "nil" then
+        return true
+    end
+    if t ~= "table" then return false end
+    local count = 0
+    for k, v in pairs(val) do
+        count = count + 1
+        if count > 256 then return false end
+        if not hasSafeValues(k, depth + 1) or not hasSafeValues(v, depth + 1) then
+            return false
+        end
+    end
+    return true
 end
 
 function Protocol.validate(msg)
@@ -319,6 +347,9 @@ function Protocol.validate(msg)
     if msg.payload ~= nil and type(msg.payload) ~= "table" then
         return false, "Invalid payload"
     end
+    if not hasSafeValues(msg) then
+        return false, "Invalid or non-finite value"
+    end
     if estimateSize(msg) > config.network.maxMessageBytes then
         return false, "Message exceeds size limit"
     end
@@ -330,6 +361,9 @@ function Protocol.validateCluster(msg)
     if msg.clusterVersion ~= 1 then return false, "Bad cluster version" end
     if type(msg.type) ~= "string" or not Protocol.CLUSTER_TYPES[msg.type] then
         return false, "Unknown cluster type"
+    end
+    if not hasSafeValues(msg) then
+        return false, "Invalid cluster value"
     end
     return true
 end

@@ -140,7 +140,7 @@ function TablesApp.run(settings, theme)
             for i = 1, #tables do
                 if tables[i].kioskID == kioskID and tables[i].side == side then targetEntry = tables[i]; break end
             end
-        elseif code then
+        elseif code and code ~= "????" then
             for i = 1, #tables do
                 if tables[i].code == tostring(code) then
                     kioskID = tables[i].kioskID; side = tables[i].side; targetEntry = tables[i]; break
@@ -151,6 +151,13 @@ function TablesApp.run(settings, theme)
         if targetEntry and targetEntry.linkedUser and tostring(targetEntry.linkedUser):lower() ~= myLower then
             status = "In use by " .. tostring(targetEntry.linkedUser)
             return
+        end
+        if not code or code == "" or code == "????" then
+            code = promptCode(theme)
+            if not code then
+                status = "Enter 4-digit table code"
+                return
+            end
         end
         if hubOk and net.serverID then
             ClientNet.send(net, "casino_link_table", { kioskID = kioskID, side = side, code = code })

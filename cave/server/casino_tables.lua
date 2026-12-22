@@ -20,8 +20,8 @@ end
 function CasinoTables.computeRouletteStake(payload, minBet, maxBet)
     local bets = payload and payload.bets
     if type(bets) ~= "table" or #bets == 0 then
-        local singleAmt = math.floor(tonumber(payload and payload.bet) or 0)
-        if singleAmt < minBet or singleAmt > maxBet then
+        local singleAmt = Storage.safeInt(payload and payload.bet, minBet, maxBet)
+        if not singleAmt then
             return 0, "Bet C$" .. minBet .. "..C$" .. maxBet
         end
         return singleAmt, nil
@@ -32,11 +32,14 @@ function CasinoTables.computeRouletteStake(payload, minBet, maxBet)
     local total = 0
     for i = 1, #bets do
         local b = bets[i]
-        local amt = math.floor(tonumber(b and b.bet) or 0)
-        if amt < minBet or amt > maxBet then
+        local amt = Storage.safeInt(b and b.bet, minBet, maxBet)
+        if not amt then
             return 0, "Each bet C$" .. minBet .. "..C$" .. maxBet
         end
         total = total + amt
+        if total > maxBet then
+            return 0, "Total bet C$" .. minBet .. "..C$" .. maxBet
+        end
     end
     if total < minBet or total > maxBet then
         return 0, "Total bet C$" .. minBet .. "..C$" .. maxBet
@@ -71,8 +74,8 @@ local function evalRouletteBet(kind, pick, n)
     elseif kind == "col3" then
         return (n > 0 and (n % 3) == 0) and 3 or 0
     elseif kind == "straight" then
-        local target = math.floor(tonumber(pick) or -1)
-        return (target >= 0 and target <= 36 and target == n) and 36 or 0
+        local target = Storage.safeInt(pick, 0, 36)
+        return (target ~= nil and target == n) and 36 or 0
     end
     return 0
 end
@@ -87,7 +90,7 @@ function CasinoTables.spinRoulette(payload)
     if type(bets) == "table" and #bets > 0 then
         for i = 1, #bets do
             local b = bets[i]
-            local amt = math.floor(tonumber(b and b.bet) or 0)
+            local amt = Storage.safeInt(b and b.bet, 1, 10000000) or 0
             if amt > 0 then
                 totalStake = totalStake + amt
                 local mult = evalRouletteBet(b.kind, b.pick, n)
@@ -95,7 +98,7 @@ function CasinoTables.spinRoulette(payload)
             end
         end
     else
-        local amt = math.floor(tonumber(payload and payload.bet) or 0)
+        local amt = Storage.safeInt(payload and payload.bet, 1, 10000000) or 0
         totalStake = amt
         local mult = evalRouletteBet(payload and payload.kind or payload.mode, payload and payload.pick, n)
         totalPayout = math.floor(amt * mult)
@@ -209,7 +212,7 @@ function CasinoTables.playCraps(bet, payload)
         if sum >= 8 then mult = 2; msgText = "OVER 7 (" .. sum .. ")! +C$" .. bet
         else msgText = "Rolled " .. sum .. " - Lost" end
     elseif mode == "exact" then
-        local pick = math.floor(tonumber(payload and payload.pick) or 7)
+        local pick = Storage.safeInt(payload and payload.pick, 2, 12) or 7
         if sum == pick then
             local exMult = (pick == 2 or pick == 12) and 30 or ((pick == 3 or pick == 11) and 15 or ((pick == 4 or pick == 10) and 10 or ((pick == 5 or pick == 9) and 8 or ((pick == 6 or pick == 8) and 6 or 5))))
             mult = exMult
@@ -226,7 +229,7 @@ end
 
 function CasinoTables.playChuck(bet, payload)
     local mode = tostring(payload and payload.mode or "num"):lower()
-    local pick = math.max(1, math.min(6, math.floor(tonumber(payload and payload.pick) or 6)))
+    local pick = Storage.safeInt(payload and payload.pick, 1, 6) or 6
     local d1, d2, d3 = math.random(1, 6), math.random(1, 6), math.random(1, 6)
     local sum = d1 + d2 + d3
     local isTriple = (d1 == d2 and d2 == d3)
@@ -261,6 +264,7 @@ function CasinoTables.newState()
         grantsByToken = {},-- token -> { token, username, lower, kioskID, side, phoneID, createdAt, lastUsedAt, bjHand, recentReqMap, recentReqOrder }
         phoneGrant = {},   -- lower -> token
         stationGrant = {}, -- "kioskID:side" -> token (strict 1-to-1 wallet per station)
+        linkFailures = {}, -- tostring(senderID) -> { count, lockedUntil }
     }
 end
 
@@ -397,7 +401,7 @@ function CasinoTables.listTables(st, nowMs)
                 kioskID = kid,
                 kioskName = k.name,
                 side = side,
-                code = s.code,
+                code = "????",
                 game = s.game,
                 label = s.label,
                 size = s.size,
@@ -437,7 +441,18 @@ function CasinoTables.linkPhone(st, senderID, session, payload, msg, ops, nowMs)
     ensureMaps(st)
     nowMs = nowMs or Storage.nowEpoch()
     pruneExpired(st, nowMs, ops)
-    local targetKiosk = tonumber(payload.kioskID)
+    st.linkFailures = st.linkFailures or {}
+    local fk = tostring(senderID)
+    local fi = st.linkFailures[fk]
+    if fi and fi.lockedUntil and nowMs < fi.lockedUntil then
+        local waitSec = math.ceil((fi.lockedUntil - nowMs) / 1000)
+        ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_link_result", {
+            linked = false,
+            message = "Too many PIN tries. Wait " .. tostring(waitSec) .. "s",
+        }, { requestID = msg.requestID, success = false }))
+        return
+    end
+    local targetKiosk = Storage.safeInt(payload.kioskID, 0, 2000000000)
     local targetSide = payload.side and tostring(payload.side) or nil
     local pin = payload.code and tostring(payload.code) or nil
 
@@ -445,7 +460,7 @@ function CasinoTables.linkPhone(st, senderID, session, payload, msg, ops, nowMs)
     if targetKiosk and targetSide and st.kiosks[targetKiosk] and st.kiosks[targetKiosk].stations[targetSide] then
         foundK = st.kiosks[targetKiosk]
         foundS = foundK.stations[targetSide]
-    elseif pin and pin ~= "" then
+    elseif pin and pin ~= "" and pin ~= "????" then
         for _, k in pairs(st.kiosks) do
             for _, s in pairs(k.stations or {}) do
                 if s.code == pin then
@@ -457,6 +472,8 @@ function CasinoTables.linkPhone(st, senderID, session, payload, msg, ops, nowMs)
     end
 
     if not foundK or not foundS then
+        local cnt = (fi and fi.count or 0) + 1
+        st.linkFailures[fk] = (cnt >= 5) and { count = 0, lockedUntil = nowMs + 15000 } or { count = cnt, lockedUntil = nil }
         ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_link_result", {
             linked = false,
             message = "Table offline or code expired",
@@ -464,13 +481,16 @@ function CasinoTables.linkPhone(st, senderID, session, payload, msg, ops, nowMs)
         return
     end
 
-    if pin and pin ~= "" and foundS.code ~= pin then
+    if not pin or pin == "" or pin == "????" or foundS.code ~= pin then
+        local cnt = (fi and fi.count or 0) + 1
+        st.linkFailures[fk] = (cnt >= 5) and { count = 0, lockedUntil = nowMs + 15000 } or { count = cnt, lockedUntil = nil }
         ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("casino_link_result", {
             linked = false,
-            message = "Wrong table code",
+            message = (not pin or pin == "" or pin == "????") and "Enter 4-digit table code" or "Wrong table code",
         }, { requestID = msg.requestID, success = false }))
         return
     end
+    st.linkFailures[fk] = nil
 
     local lower = session.username:lower()
     local sk = stationKey(foundK.kioskID, foundS.side)
@@ -557,6 +577,17 @@ function CasinoTables.unlink(st, senderID, session, payload, msg, ops)
     end
 end
 
+function CasinoTables.revokeByUser(st, username, ops, reason)
+    if not st then return end
+    ensureMaps(st)
+    local lower = tostring(username or ""):lower()
+    if lower == "" then return end
+    local tok = st.phoneGrant[lower]
+    if tok then
+        revokeGrant(st, tok, ops, reason or "Revoked")
+    end
+end
+
 function CasinoTables.resolveDelegatedSession(st, senderID, payload)
     local tok = payload and payload.tableGrant
     if type(tok) ~= "string" then return nil, nil end
@@ -567,6 +598,7 @@ function CasinoTables.resolveDelegatedSession(st, senderID, payload)
     if not k or not k.stations or not k.stations[g.side] then return nil, nil end
     g.lastUsedAt = Storage.nowEpoch()
     local delSess = {
+        sessionID = "grant_" .. g.token,
         username = g.username,
         computerID = senderID,
         connected = true,

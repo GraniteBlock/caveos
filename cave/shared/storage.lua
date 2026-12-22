@@ -235,6 +235,26 @@ function Storage.isSafeRelativePath(path)
     return true
 end
 
+function Storage.isFiniteNumber(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+function Storage.safeInt(v, minV, maxV)
+    local n = tonumber(v)
+    if not Storage.isFiniteNumber(n) then return nil end
+    n = math.floor(n)
+    if minV and n < minV then return nil end
+    if maxV and n > maxV then return nil end
+    return n
+end
+
+function Storage.safeCoord(v)
+    local n = tonumber(v)
+    if not Storage.isFiniteNumber(n) then return nil end
+    if math.abs(n) > 30000000 then return nil end
+    return math.floor(n * 10 + 0.5) / 10
+end
+
 function Storage.isValidUsername(name)
     if type(name) ~= "string" then return false, "Username must be text" end
     local minLen = config.profiles.minimumUsernameLength

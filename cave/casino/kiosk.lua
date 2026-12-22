@@ -331,7 +331,7 @@ function Kiosk.run()
                     if not targetSt and msg.code then
                         for _, st in pairs(kState.stations) do if st.code == tostring(msg.code) then targetSt = st; break end end
                     end
-                    if targetSt then
+                    if targetSt and msg.code and tostring(msg.code) == tostring(targetSt.code) then
                         removeTablePlayer(kState, sender)
                         addTablePlayer(targetSt, sender, tostring(msg.username or "Player"))
                         targetSt.uno.lastAction = tostring(msg.username or "Player") .. " joined table"
@@ -370,12 +370,12 @@ function Kiosk.run()
                 end
             elseif type(msg) == "table" then
                 local p = msg.payload or {}
-                if msg.type == "server_announcement" then
+                if msg.type == "server_announcement" and (not net.serverID or net.serverID == sender) then
                     local wasOffline = (net.serverID ~= sender)
                     net.serverID = sender
                     if wasOffline then registerStationsWithHub(kState, net) end
                     pcall(drawTerminalSummary, kState, net)
-                elseif msg.type == "casino_table_wallet" and p.side and kState.stations[p.side] then
+                elseif net.serverID and sender == net.serverID and msg.type == "casino_table_wallet" and p.side and kState.stations[p.side] then
                     local st = kState.stations[p.side]
                     if p.linked then
                         local curLower = st.wallet and st.wallet.linked and tostring(st.wallet.username or ""):lower() or nil
@@ -395,7 +395,7 @@ function Kiosk.run()
                             renderOne(st, kState, net)
                         end
                     end
-                elseif msg.type == "casino_bet_result" and p.tableSide and kState.stations[p.tableSide] then
+                elseif net.serverID and sender == net.serverID and msg.type == "casino_bet_result" and p.tableSide and kState.stations[p.tableSide] then
                     local st = kState.stations[p.tableSide]
                     if st.wallet then st.wallet.balance = math.floor(tonumber(p.balance) or st.wallet.balance or 0) end
                     if p.game == "roulette" and p.detail then
@@ -426,7 +426,7 @@ function Kiosk.run()
                     end
                     if p.won and p.game ~= "roulette" then CasinoGames.pushFeed(kState, st, p.message) end
                     renderOne(st, kState, net)
-                elseif msg.type == "blackjack_state" and p.tableSide and kState.stations[p.tableSide] then
+                elseif net.serverID and sender == net.serverID and msg.type == "blackjack_state" and p.tableSide and kState.stations[p.tableSide] then
                     local st = kState.stations[p.tableSide]
                     if st.wallet and p.balance ~= nil then st.wallet.balance = math.floor(tonumber(p.balance) or 0) end
                     st.bj.active = (p.active == true); st.bj.player = p.player or {}; st.bj.dealer = p.dealer or {}
@@ -434,9 +434,9 @@ function Kiosk.run()
                     st.bj.lastWon = (p.outcome == "win" or p.outcome == "blackjack")
                     if st.bj.lastWon then CasinoGames.pushFeed(kState, st, st.bj.status) end
                     renderOne(st, kState, net)
-                elseif msg.type == "poker_list" then
+                elseif net.serverID and sender == net.serverID and msg.type == "poker_list" then
                     kState.onlinePokerTables = p.tables or {}; renderAll(kState, net)
-                elseif msg.type == "poker_state" then
+                elseif net.serverID and sender == net.serverID and msg.type == "poker_state" then
                     if p.tableSide and kState.stations[p.tableSide] then
                         kState.stations[p.tableSide].onlinePoker.snap = p
                         renderOne(kState.stations[p.tableSide], kState, net)

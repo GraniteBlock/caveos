@@ -175,9 +175,14 @@ function StorageNode.run()
                         pushLog("Linked to Hub #" .. tostring(hubID))
                         draw()
                     elseif msg.type == "storage_put" and type(msg.relPath) == "string" and type(msg.raw) == "string" then
-                        if Storage.isSafeRelativePath(msg.relPath) then
+                        if Storage.isSafeRelativePath(msg.relPath) and #msg.raw <= 262144 then
+                            local tblOk = true
+                            if msg.relPath:match("%.tbl$") then
+                                local okU, dt = pcall(textutils.unserialize, msg.raw)
+                                tblOk = okU and type(dt) == "table"
+                            end
                             local hashOk = (not msg.hash) or (hashStr(msg.raw) == msg.hash)
-                            if hashOk then
+                            if tblOk and hashOk then
                                 local dest = VAULT_ROOT .. "/" .. msg.relPath
                                 local wOk = Storage.writeAtomic(dest, msg.raw)
                                 if wOk then

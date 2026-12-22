@@ -1,9 +1,9 @@
 {
-  "version": "2.0",
+  "version": "2.1",
   "baseUrl": "https://raw.githubusercontent.com/GraniteBlock/caveos/main",
   "files": {
     "install.lua": {
-      "hash": "108c7f66",
+      "hash": "3077d014",
       "targets": [
         "full",
         "server",
@@ -12,7 +12,7 @@
       "bytes": 13773
     },
     "cave/shared/config.lua": {
-      "hash": "122f4540",
+      "hash": "5b2a9a78",
       "targets": [
         "full",
         "server",
@@ -21,13 +21,13 @@
       "bytes": 4358
     },
     "cave/shared/storage.lua": {
-      "hash": "29ebe29e",
+      "hash": "3f9b1469",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 10120
+      "bytes": 10703
     },
     "cave/shared/auth.lua": {
       "hash": "3c8fb766",
@@ -48,13 +48,13 @@
       "bytes": 2135
     },
     "cave/shared/protocol.lua": {
-      "hash": "08d89bd8",
+      "hash": "6d598f78",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 9861
+      "bytes": 10813
     },
     "cave/shared/transport.lua": {
       "hash": "2a7ecf22",
@@ -182,12 +182,12 @@
       "bytes": 12432
     },
     "cave/server/hub.lua": {
-      "hash": "58c7ae9b",
+      "hash": "4f671fa9",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 176535
+      "bytes": 183299
     },
     "cave/server/worker.lua": {
       "hash": "72750c69",
@@ -206,12 +206,12 @@
       "bytes": 2440
     },
     "cave/server/casino_tables.lua": {
-      "hash": "7b281f9f",
+      "hash": "5635a490",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 22437
+      "bytes": 23961
     },
     "cave/os/themes.lua": {
       "hash": "33649a57",
@@ -503,12 +503,12 @@
       "bytes": 13670
     },
     "cave/server/poker.lua": {
-      "hash": "1d6799be",
+      "hash": "7f45907a",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 36702
+      "bytes": 37754
     },
     "cave/apps/poker.lua": {
       "hash": "2788ccf2",
@@ -575,20 +575,20 @@
       "bytes": 41330
     },
     "cave/casino/kiosk.lua": {
-      "hash": "10844a07",
+      "hash": "5e809c45",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 30398
+      "bytes": 30730
     },
     "cave/apps/tables.lua": {
-      "hash": "7b419de5",
+      "hash": "6df5b4e7",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 39426
+      "bytes": 39671
     },
     "cave/desktop/os.lua": {
       "hash": "65a1884f",
@@ -607,20 +607,20 @@
       "bytes": 23757
     },
     "cave/server/shops.lua": {
-      "hash": "4ad9c4d9",
+      "hash": "6a0d5972",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 16141
+      "bytes": 18211
     },
     "cave/server/shop.lua": {
-      "hash": "7eaae36f",
+      "hash": "7630d6d0",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 69463
+      "bytes": 81534
     },
     "cave/apps/shop.lua": {
       "hash": "5407c8a5",
@@ -631,20 +631,20 @@
       "bytes": 22947
     },
     "cave/server/storage_sync.lua": {
-      "hash": "74f9a366",
+      "hash": "7bf2b4f1",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 10889
+      "bytes": 11228
     },
     "cave/server/storage_node.lua": {
-      "hash": "36be476a",
+      "hash": "1c0ea14d",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 10152
+      "bytes": 10482
     },
     "startup.lua": {
       "hash": "5ce4d47e",
@@ -680,12 +680,12 @@
       "bytes": 5379
     },
     "cave/tests/test_server_cluster.lua": {
-      "hash": "321bc6e9",
+      "hash": "355abd11",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 22992
+      "bytes": 29618
     },
     "cave/tests/test_app_store.lua": {
       "hash": "4375d755",

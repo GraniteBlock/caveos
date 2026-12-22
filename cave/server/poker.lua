@@ -194,21 +194,23 @@ local function nextSeatIndex(tbl, fromIdx, predicate)
 end
 
 local function depositCoins(username, amt, reason, ops)
-    if amt <= 0 then return end
+    local safeAmt = Storage.safeInt(amt, 1, 100000000)
+    if not safeAmt then return end
     local lower = username:lower()
     local cur = ops.ensureCoinWallet(username)
-    ops.coinsState.balances[lower] = cur + amt
-    ops.pushCoinTx("Poker", username, amt, reason or "Cashout")
+    ops.coinsState.balances[lower] = cur + safeAmt
+    ops.pushCoinTx("Poker", username, safeAmt, reason or "Cashout")
     ops.saveCoins()
 end
 
 local function withdrawCoins(username, amt, reason, ops)
-    if amt <= 0 then return false, "Invalid amount" end
+    local safeAmt = Storage.safeInt(amt, 1, 100000000)
+    if not safeAmt then return false, "Invalid amount" end
     local lower = username:lower()
     local cur = ops.ensureCoinWallet(username)
-    if cur < amt then return false, "Not enough CaveCoins (C$" .. cur .. ")" end
-    ops.coinsState.balances[lower] = cur - amt
-    ops.pushCoinTx(username, "Poker", amt, reason or "Buy-in")
+    if cur < safeAmt then return false, "Not enough CaveCoins (C$" .. cur .. ")" end
+    ops.coinsState.balances[lower] = cur - safeAmt
+    ops.pushCoinTx(username, "Poker", safeAmt, reason or "Buy-in")
     ops.saveCoins()
     return true
 end
@@ -366,7 +368,7 @@ local function resolveShowdown(tbl)
     end
 
     local prev = 0
-    for _, lvl in ipairs(levels) do
+    for lIdx, lvl in ipairs(levels) do
         local slice = 0
         local contenders = {}
         for i = 1, #tbl.seats do
@@ -377,6 +379,15 @@ local function resolveShowdown(tbl)
             end
             if not s.folded and not s.sittingOut and thb >= lvl then
                 contenders[#contenders + 1] = s
+            end
+        end
+        for _, db in ipairs(tbl.deadBets or {}) do
+            if db > prev then
+                if lIdx == #levels and db > lvl then
+                    slice = slice + (db - prev)
+                else
+                    slice = slice + (math.min(db, lvl) - prev)
+                end
             end
         end
         if slice > 0 and #contenders > 0 then
@@ -528,6 +539,7 @@ local function startHand(tbl)
     tbl.deck = makeDeck()
     tbl.community = {}
     tbl.pot = 0
+    tbl.deadBets = {}
     tbl.currentBet = tbl.bb
     tbl.minRaise = tbl.bb
     tbl.street = "preflop"
@@ -604,6 +616,10 @@ local function removeSeatFromTable(state, tbl, seatIdx, refundReason, sessions, 
     if tbl.currency == "CC" and payout > 0 and ops then
         depositCoins(s.username, payout, refundReason or "Cashout", ops)
     end
+    if tbl.street ~= "waiting" and tbl.street ~= "showdown" and (s.totalHandBet or 0) > 0 then
+        tbl.deadBets = tbl.deadBets or {}
+        tbl.deadBets[#tbl.deadBets + 1] = s.totalHandBet
+    end
     local wasTurn = (tbl.turnSeat == seatIdx)
     s.folded = true
     s.sittingOut = true
@@ -618,7 +634,10 @@ local function removeSeatFromTable(state, tbl, seatIdx, refundReason, sessions, 
         return payout
     end
 
-    if tbl.dealerSeat and tbl.dealerSeat > #tbl.seats then tbl.dealerSeat = 1 end
+    if tbl.dealerSeat then
+        if tbl.dealerSeat > seatIdx then tbl.dealerSeat = tbl.dealerSeat - 1 end
+        if tbl.dealerSeat > #tbl.seats or tbl.dealerSeat < 1 then tbl.dealerSeat = 1 end
+    end
     if tbl.turnSeat and tbl.turnSeat > seatIdx then tbl.turnSeat = tbl.turnSeat - 1 end
 
     if tbl.street ~= "waiting" and tbl.street ~= "showdown" then
@@ -692,12 +711,16 @@ function Poker.handleMessage(state, senderID, session, msg, sessions, ops)
             ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "coins_locked", "Experimental Mode locked for CaveCoins"))
             return
         end
-        local sb = math.max(1, math.min(5000, math.floor(tonumber(p.sb) or 5)))
+        local sb = Storage.safeInt(p.sb ~= nil and p.sb or 5, 1, 5000)
+        if not sb then
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "bad_blinds", "Blinds 1..5000"))
+            return
+        end
         local bb = sb * 2
         local minBuy = bb * 10
         local maxBuy = bb * 100
-        local buyIn = math.floor(tonumber(p.buyIn) or (bb * 40))
-        if buyIn < minBuy or buyIn > maxBuy then
+        local buyIn = Storage.safeInt(p.buyIn ~= nil and p.buyIn or (bb * 40), minBuy, maxBuy)
+        if not buyIn then
             ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "bad_buyin", "Buy-in " .. minBuy .. ".." .. maxBuy))
             return
         end
@@ -721,6 +744,7 @@ function Poker.handleMessage(state, senderID, session, msg, sessions, ops)
             maxBuy = maxBuy,
             street = "waiting",
             pot = 0,
+            deadBets = {},
             currentBet = 0,
             minRaise = bb,
             community = {},
@@ -786,8 +810,8 @@ function Poker.handleMessage(state, senderID, session, msg, sessions, ops)
             ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "coins_locked", "Experimental Mode locked for CaveCoins"))
             return
         end
-        local buyIn = math.floor(tonumber(p.buyIn) or (tbl.bb * 40))
-        if buyIn < tbl.minBuy or buyIn > tbl.maxBuy then
+        local buyIn = Storage.safeInt(p.buyIn ~= nil and p.buyIn or (tbl.bb * 40), tbl.minBuy, tbl.maxBuy)
+        if not buyIn then
             ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "bad_buyin", "Buy-in " .. tbl.minBuy .. ".." .. tbl.maxBuy))
             return
         end
@@ -874,8 +898,8 @@ function Poker.handleMessage(state, senderID, session, msg, sessions, ops)
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "in_hand", "Finish hand before rebuy"))
                 return
             end
-            local add = math.floor(tonumber(p.amount) or (tbl.bb * 20))
-            if add < tbl.minBuy or (seat.stack + add) > tbl.maxBuy then
+            local add = Storage.safeInt(p.amount ~= nil and p.amount or (tbl.bb * 20), tbl.minBuy, tbl.maxBuy)
+            if not add or (seat.stack + add) > tbl.maxBuy then
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "bad_rebuy", "Total stack max " .. tbl.maxBuy))
                 return
             end
@@ -934,7 +958,7 @@ function Poker.handleMessage(state, senderID, session, msg, sessions, ops)
             if act == "allin" then
                 targetBet = seat.betRound + seat.stack
             else
-                targetBet = math.floor(tonumber(p.amount) or 0)
+                targetBet = Storage.safeInt(p.amount, 0, 100000000) or 0
             end
             if targetBet <= seat.betRound then
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "bad_bet", "Bet must exceed " .. seat.betRound))

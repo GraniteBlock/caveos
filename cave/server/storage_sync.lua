@@ -115,9 +115,10 @@ function StorageSync.pullSnapshot(state, timeoutSec)
             local ok = Protocol.validateCluster(d)
             if ok and (not d.targetID or d.targetID == myID) then
                 if d.type == "storage_snapshot_file" and type(d.relPath) == "string" and type(d.raw) == "string" then
-                    if Storage.isSafeRelativePath(d.relPath) then
+                    if Storage.isSafeRelativePath(d.relPath) and #d.raw <= 262144 then
+                        local tblOk = (not d.relPath:match("%.tbl$")) or isValidTbl(d.raw)
                         local okHash = (not d.hash) or (StorageSync.hashStr(d.raw) == d.hash)
-                        if okHash then
+                        if tblOk and okHash then
                             local targetPath = SERVER_PREFIX .. d.relPath
                             local wOk = Storage.writeAtomic(targetPath, d.raw)
                             if wOk then
@@ -125,12 +126,12 @@ function StorageSync.pullSnapshot(state, timeoutSec)
                             end
                         end
                     end
-                    if d.total then expected = tonumber(d.total) end
+                    if d.total then expected = Storage.safeInt(d.total, 0, 5000) end
                     vaultID = d.storageID or vaultID
                 elseif d.type == "storage_snapshot_done" then
                     gotDone = true
                     vaultID = d.storageID or vaultID
-                    if d.count then expected = tonumber(d.count) end
+                    if d.count then expected = Storage.safeInt(d.count, 0, 5000) end
                     if (not expected) or restored >= expected then
                         break
                     end
@@ -139,8 +140,8 @@ function StorageSync.pullSnapshot(state, timeoutSec)
                         state.nodes[d.storageID] = {
                             id = d.storageID,
                             lastSeen = Storage.nowEpoch(),
-                            fileCount = tonumber(d.fileCount) or 0,
-                            totalBytes = tonumber(d.totalBytes) or 0,
+                            fileCount = Storage.safeInt(d.fileCount, 0, 100000) or 0,
+                            totalBytes = Storage.safeInt(d.totalBytes, 0, 100000000) or 0,
                         }
                     end
                 end
@@ -253,8 +254,8 @@ function StorageSync.handleMessage(state, msg, onStatus)
         state.nodes[msg.storageID] = {
             id = msg.storageID,
             lastSeen = Storage.nowEpoch(),
-            fileCount = tonumber(msg.fileCount) or 0,
-            totalBytes = tonumber(msg.totalBytes) or 0,
+            fileCount = Storage.safeInt(msg.fileCount, 0, 100000) or 0,
+            totalBytes = Storage.safeInt(msg.totalBytes, 0, 100000000) or 0,
         }
         sendCluster({
             type = "storage_welcome",
@@ -279,15 +280,17 @@ function StorageSync.handleMessage(state, msg, onStatus)
         end
         local node = state.nodes[msg.storageID]
         node.lastSeen = Storage.nowEpoch()
-        node.fileCount = tonumber(msg.fileCount) or node.fileCount
-        node.totalBytes = tonumber(msg.totalBytes) or node.totalBytes
+        node.fileCount = Storage.safeInt(msg.fileCount, 0, 100000) or node.fileCount
+        node.totalBytes = Storage.safeInt(msg.totalBytes, 0, 100000000) or node.totalBytes
         return true
     elseif msg.type == "storage_ack" and msg.storageID then
         local node = state.nodes[msg.storageID]
         if node then
             node.lastSeen = Storage.nowEpoch()
-            if msg.fileCount then node.fileCount = tonumber(msg.fileCount) end
-            if msg.totalBytes then node.totalBytes = tonumber(msg.totalBytes) end
+            local fc = Storage.safeInt(msg.fileCount, 0, 100000)
+            local tb = Storage.safeInt(msg.totalBytes, 0, 100000000)
+            if fc then node.fileCount = fc end
+            if tb then node.totalBytes = tb end
         end
         return true
     end
