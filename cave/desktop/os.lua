@@ -31,6 +31,7 @@ local FOLDERS = {
             { id = "checkers", label = "Checkers", desc = "Classic Checkers", bg = colors.brown, fg = colors.white, mod = "cave.games.checkers_ui" },
             { id = "minesweeper", label = "Mines", desc = "Single-player", bg = colors.gray, fg = colors.red, mod = "cave.games.minesweeper_ui" },
             { id = "solitaire", label = "Solitaire", desc = "Draw-1 cards", bg = colors.white, fg = colors.red, mod = "cave.games.solitaire_ui" },
+            { id = "uno", label = "UNO", desc = "2x3 vs Bots", bg = colors.red, fg = colors.yellow, mod = "cave.apps.uno" },
         },
     },
     {
@@ -50,6 +51,7 @@ local FOLDERS = {
         apps = {
             { id = "messages", label = "Messages", desc = "Groups & DMs", bg = colors.lime, fg = colors.black, mod = "cave.apps.messages" },
             { id = "gps", label = "GPS Radar", desc = "4-tower radar", bg = colors.lightBlue, fg = colors.black, mod = "cave.apps.gps" },
+            { id = "shop", label = "Shops", desc = "Create stores", bg = colors.yellow, fg = colors.black, mod = "cave.apps.shop" },
             { id = "market", label = "Market", desc = "WTB/WTS/Jobs", bg = colors.orange, fg = colors.black, mod = "cave.apps.market" },
             { id = "directory", label = "People", desc = "Online & ranks", bg = colors.purple, fg = colors.white, mod = "cave.apps.directory" },
             { id = "sketch", label = "Sketchpad", desc = "12x8 doodles", bg = colors.magenta, fg = colors.white, mod = "cave.apps.sketch" },

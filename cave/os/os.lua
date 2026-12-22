@@ -518,6 +518,44 @@ local function buildIconList(role)
             },
         },
         {
+            id = "uno",
+            module = "cave.apps.uno",
+            label = "UNO",
+            hint = "Solo 2x3 UNO vs Bots",
+            bg = colors.red,
+            fg = colors.yellow,
+            art = {
+                "..########..",
+                "..#......#..",
+                "..#.####.#..",
+                "..#.#..#.#..",
+                "..#.#..#.#..",
+                "..#.####.#..",
+                "..#......#..",
+                "..########..",
+                "............",
+            },
+        },
+        {
+            id = "shop",
+            module = "cave.apps.shop",
+            label = "Shops",
+            hint = "Create & Chest Stores",
+            bg = colors.yellow,
+            fg = colors.black,
+            art = {
+                "..########..",
+                ".##########.",
+                ".#..#..#..#.",
+                ".#........#.",
+                "..########..",
+                "..#..##..#..",
+                "..#..##..#..",
+                "..########..",
+                "............",
+            },
+        },
+        {
             id = "sketch",
             module = "cave.apps.sketch",
             label = "Sketch",
@@ -640,7 +678,7 @@ local function buildHomeEntries(allIcons)
         entries[#entries + 1] = byId["messages"]
     end
 
-    local games = collect({ "chess", "connect4", "tictactoe", "wordle", "battleship", "checkers", "minesweeper", "solitaire" })
+    local games = collect({ "chess", "uno", "connect4", "tictactoe", "wordle", "battleship", "checkers", "minesweeper", "solitaire" })
     if #games > 0 then
         entries[#entries + 1] = {
             id = "folder:games", isFolder = true, label = "Games", hint = "Games (" .. #games .. " apps)",
@@ -656,7 +694,7 @@ local function buildHomeEntries(allIcons)
         }
     end
 
-    local social = collect({ "gps", "market", "directory", "sketch" })
+    local social = collect({ "gps", "shop", "market", "directory", "sketch" })
     if #social > 0 then
         entries[#entries + 1] = {
             id = "folder:social", isFolder = true, label = "Social", hint = "Social & Map (" .. #social .. ")",
@@ -918,6 +956,10 @@ function CaveOS.run()
             runModule("Minesweeper", "cave.games.minesweeper_ui", function(m) m.run(settings, theme) end)
         elseif app.id == "solitaire" then
             runModule("Solitaire", "cave.games.solitaire_ui", function(m) m.run(settings, theme) end)
+        elseif app.id == "uno" then
+            runModule("CaveCorp UNO", "cave.apps.uno", function(m) m.run(settings, theme) end)
+        elseif app.id == "shop" then
+            runModule("CaveCorp Shops", "cave.apps.shop", function(m) m.run(settings, theme) end)
         elseif app.id == "poker" then
             runModule("Texas Hold'em", "cave.apps.poker", function(m) m.run(settings, theme) end)
         elseif app.id == "tables" then

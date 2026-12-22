@@ -18,6 +18,7 @@ local Console = require("cave.server.console")
 local Wordle = require("cave.shared.wordle")
 local Poker = require("cave.server.poker")
 local CasinoTables = require("cave.server.casino_tables")
+local Shops = require("cave.server.shops")
 
 local Hub = {}
 
@@ -147,6 +148,7 @@ function Hub.run()
     marketState.nextId = math.floor(tonumber(marketState.nextId) or 1)
     local pokerState = Poker.newState()
     local casinoTablesState = CasinoTables.newState()
+    local shopsState = Shops.newState()
     local bootTime = Storage.nowEpoch()
     local lastChatAt = {}
     local lastGpsSaveAt = {}
@@ -1521,6 +1523,16 @@ function Hub.run()
 
         if mtype == "casino_table_register" then
             CasinoTables.registerKiosk(casinoTablesState, senderID, payload, Storage.nowEpoch(), ops)
+            return
+        end
+
+        if mtype == "shop_register" then
+            Shops.register(shopsState, senderID, payload, Storage.nowEpoch(), ops)
+            return
+        end
+
+        if mtype == "shop_dispense_ack" then
+            Shops.handleDispenseAck(shopsState, senderID, payload, ops)
             return
         end
 
@@ -2917,6 +2929,16 @@ function Hub.run()
 
         if mtype == "casino_unlink_table" then
             CasinoTables.unlink(casinoTablesState, senderID, delGrant and nil or session, payload, msg, ops)
+            return
+        end
+
+        if mtype == "shop_list_request" then
+            Shops.listPublic(shopsState, senderID, session, msg, Storage.nowEpoch(), ops)
+            return
+        end
+
+        if mtype == "shop_buy" then
+            Shops.buy(shopsState, senderID, session, msg, Storage.nowEpoch(), ops)
             return
         end
 

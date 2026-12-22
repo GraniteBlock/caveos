@@ -105,10 +105,12 @@ function CasinoUno.syncPlayers(uno, st, kState)
             }
         end
     end
-    for _, s in ipairs(uno.seats or {}) do
-        if not s.phoneID and not seen[s.id] then
-            if #kept < 4 or s.custom then
-                seen[s.id] = true
+    for idx, s in ipairs(uno.seats or {}) do
+        if not s.phoneID then
+            local sid = s.id or ("m:" .. tostring(idx))
+            s.id = sid
+            if not seen[sid] and (#kept < 4 or s.custom) then
+                seen[sid] = true
                 kept[#kept + 1] = s
             end
         end

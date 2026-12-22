@@ -62,6 +62,8 @@ local POCKET_FILES = {
     "cave/casino/kiosk.lua",
     "cave/apps/tables.lua",
     "cave/desktop/os.lua",
+    "cave/apps/uno.lua",
+    "cave/apps/shop.lua",
     "startup.lua",
     "cave/tests/test_app_store.lua",
     "cave/tests/test_runner.lua",
@@ -98,6 +100,8 @@ local SERVER_FILES = {
     "cave/server/games/battleship.lua",
     "cave/server/games/checkers.lua",
     "cave/server/poker.lua",
+    "cave/server/shops.lua",
+    "cave/server/shop.lua",
     "startup.lua",
     "cave/tests/test_perft.lua",
     "cave/tests/test_chess.lua",
@@ -146,7 +150,7 @@ local function pickRole()
     term.setTextColor(colors.yellow)
     print("+------------------------------+")
     term.setTextColor(colors.lime)
-    print("|  CaveCorp Installer v1.5.13  |")
+    print("|  CaveCorp Installer v1.5.16  |")
     term.setTextColor(colors.yellow)
     print("+------------------------------+")
     term.setTextColor(colors.white)
@@ -159,6 +163,7 @@ local function pickRole()
         { n = "4", lbl = "GPS Tower Host (need 4)", rec = false },
         { n = "5", lbl = "CaveTable (Monitors)", rec = false },
         { n = "6", lbl = "CaveDesktop OS (PC/Touch)", rec = false },
+        { n = "7", lbl = "CaveCorp Shop (Create/Chest)", rec = false },
     }
     for i = 1, #roles do
         local r = roles[i]
@@ -176,7 +181,7 @@ local function pickRole()
     print("  [Q] Cancel")
     print("")
     term.setTextColor(colors.yellow)
-    write("Select [1-6]: ")
+    write("Select [1-7]: ")
     term.setTextColor(colors.white)
     while true do
         local ev, k = os.pullEvent()
@@ -188,6 +193,7 @@ local function pickRole()
             if c == "4" then return "gps" end
             if c == "5" then return "casino" end
             if c == "6" then return "desktop" end
+            if c == "7" then return "shop" end
             if c == "q" then return nil end
         elseif ev == "key" then
             if k == keys.escape then return nil end
@@ -326,7 +332,7 @@ if role == "gps" then
     local gz = readCoord("Z")
     writeAtomic("/cave_data/gps_host.tbl", textutils.serialize({ x = gx, y = gy, z = gz }))
 end
-writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.5.13" }))
+writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "1.5.16" }))
 
 term.setTextColor(colors.lime)
 print("")
@@ -344,6 +350,8 @@ elseif role == "casino" then
     print("Tip: Attach 1+ Advanced Monitors (+ optional Ender Modem).")
 elseif role == "desktop" then
     print("Tip: Use on an Advanced PC (+ optional Monitor & Ender Modem).")
+elseif role == "shop" then
+    print("Tip: Attach Stock chest/Create Vault + Output/Redstone (+ Monitor & Ender Modem).")
 end
 print("")
 write("Reboot now? [Y/n]: ")

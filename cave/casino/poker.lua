@@ -132,7 +132,7 @@ function CasinoPoker.syncLocalSeats(lp, kState)
 
     for i = #lp.seats, 1, -1 do
         local s = lp.seats[i]
-        local info = activeKeys[s.id]
+        local info = s.id and activeKeys[s.id] or nil
         if not info then
             if lp.street ~= "waiting" and lp.street ~= "showdown" then
                 s.folded = true; s.sittingOut = true

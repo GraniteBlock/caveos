@@ -279,6 +279,8 @@ local function openThread(net, thread, settings, theme, hbRef)
             if scrollOffset > maxScroll then scrollOffset = maxScroll end
             if scrollOffset < 0 then scrollOffset = 0 end
 
+            local hasScrollBar = (maxScroll > 0)
+            local rightPad = hasScrollBar and 1 or 0
             if #renderRows == 0 then
                 if not historyLoaded then
                     writePad(4, " Loading messages...", theme.interface.muted, theme.interface.background)
@@ -295,7 +297,7 @@ local function openThread(net, thread, settings, theme, hbRef)
                     if r.kind == "gap" then
                         y = y + 1
                     elseif r.kind == "doodle" then
-                        local bx = r.mine and math.max(2, w - 13) or 2
+                        local bx = r.mine and math.max(2, w - 13 - rightPad) or 2
                         term.setCursorPos(bx, y)
                         if term.blit then
                             term.blit(string.rep(" ", 12), string.rep("0", 12), r.rowHex)
@@ -306,7 +308,7 @@ local function openThread(net, thread, settings, theme, hbRef)
                         y = y + 1
                     else
                         local bw = r.innerW + 2
-                        local bx = r.mine and math.max(2, w - bw) or 2
+                        local bx = r.mine and math.max(2, w - bw - rightPad) or 2
                         local bg = r.mine and colors.green or colors.gray
                         local fg = colors.white
                         if r.kind == "sender" then fg = colors.lime end
@@ -316,6 +318,30 @@ local function openThread(net, thread, settings, theme, hbRef)
                         local padded = " " .. r.text .. string.rep(" ", math.max(0, r.innerW - #r.text)) .. " "
                         term.write(padded)
                         y = y + 1
+                    end
+                end
+            end
+
+            -- Right-edge scrollbar with tappable ^ / v controls
+            if hasScrollBar then
+                local trackH = math.max(1, vis - 2)
+                local thumbPos = (trackH > 1) and math.floor(((maxScroll - scrollOffset) / maxScroll) * (trackH - 1) + 0.5) or 0
+                for sy = bodyTop, bodyBottom do
+                    term.setCursorPos(w, sy)
+                    if sy == bodyTop then
+                        term.setBackgroundColor(scrollOffset < maxScroll and colors.lime or colors.gray)
+                        term.setTextColor(colors.black)
+                        term.write("^")
+                    elseif sy == bodyBottom then
+                        term.setBackgroundColor(scrollOffset > 0 and colors.lime or colors.gray)
+                        term.setTextColor(colors.black)
+                        term.write("v")
+                    else
+                        local ti = sy - (bodyTop + 1)
+                        local isThumb = (ti == thumbPos)
+                        term.setBackgroundColor(isThumb and colors.yellow or colors.gray)
+                        term.setTextColor(isThumb and colors.black or colors.lightGray)
+                        term.write(isThumb and "#" or "|")
                     end
                 end
             end
@@ -425,10 +451,18 @@ local function openThread(net, thread, settings, theme, hbRef)
             elseif ev == "key" then
                 if a == keys.enter then
                     composeAndSend()
-                elseif a == keys.up or a == keys.pageUp then
+                elseif a == keys.up then
                     scrollOffset = math.min(maxScroll, scrollOffset + 3)
-                elseif a == keys.down or a == keys.pageDown then
+                elseif a == keys.down then
                     scrollOffset = math.max(0, scrollOffset - 3)
+                elseif a == keys.pageUp then
+                    scrollOffset = math.min(maxScroll, scrollOffset + math.max(4, vis - 2))
+                elseif a == keys.pageDown then
+                    scrollOffset = math.max(0, scrollOffset - math.max(4, vis - 2))
+                elseif a == keys.home then
+                    scrollOffset = maxScroll
+                elseif a == keys["end"] then
+                    scrollOffset = 0
                 elseif a == keys.escape then
                     return
                 end
@@ -443,6 +477,16 @@ local function openThread(net, thread, settings, theme, hbRef)
                 elseif c == 1 and thread.kind == "group" and b >= w - 4 then
                     local res = showGroupInfo(net, thread, theme, hbRef)
                     if res == "left" then return end
+                elseif hasScrollBar and b == w and c >= bodyTop and c <= bodyBottom then
+                    if c == bodyTop then
+                        scrollOffset = math.min(maxScroll, scrollOffset + 3)
+                    elseif c == bodyBottom then
+                        scrollOffset = math.max(0, scrollOffset - 3)
+                    elseif c < bodyTop + math.floor(vis / 2) then
+                        scrollOffset = math.min(maxScroll, scrollOffset + math.max(4, vis - 2))
+                    else
+                        scrollOffset = math.max(0, scrollOffset - math.max(4, vis - 2))
+                    end
                 elseif c == h then
                     if b >= w - 4 then
                         return
@@ -501,6 +545,7 @@ function MessagesApp.run(settings, theme)
     local threadsRetryCount = 0
     local cursor = 1
     local scroll = 0
+    local followCursor = true
     local status = ""
     local hbRef = { id = os.startTimer(config.network.heartbeatInterval) }
     local jump = Notify.consumePendingOpenThread()
@@ -543,11 +588,20 @@ function MessagesApp.run(settings, theme)
 
     while true do
         if cursor > #threads then cursor = math.max(1, #threads) end
+        if cursor < 1 then cursor = 1 end
         local w, h = term.getSize()
         local rowStart = 3
         local maxRows = math.max(1, math.floor((h - 4) / 2))
-        if cursor <= scroll then scroll = cursor - 1 end
-        if cursor > scroll + maxRows then scroll = cursor - maxRows end
+        local maxScroll = math.max(0, #threads - maxRows)
+        local hasScrollBar = (maxScroll > 0)
+        local rightPad = hasScrollBar and 1 or 0
+        if followCursor then
+            if cursor <= scroll then scroll = cursor - 1 end
+            if cursor > scroll + maxRows then scroll = cursor - maxRows end
+            followCursor = false
+        end
+        if scroll > maxScroll then scroll = maxScroll end
+        if scroll < 0 then scroll = 0 end
 
         term.setBackgroundColor(theme.interface.background)
         term.clear()
@@ -578,25 +632,55 @@ function MessagesApp.run(settings, theme)
             term.setCursorPos(2, y + 1)
             term.write("   ")
 
-            local label = tostring(t.name or "Chat"):sub(1, w - 10)
+            local label = tostring(t.name or "Chat"):sub(1, w - 10 - rightPad)
             local tag = (t.kind ~= "dm") and (" " .. tostring(t.memberCount or 0)) or ""
             term.setCursorPos(6, y)
             term.setBackgroundColor(rowBg)
             term.setTextColor(sel and theme.interface.accent or theme.interface.text)
             term.write(label)
             if tag ~= "" then
-                term.setCursorPos(w - #tag, y)
+                term.setCursorPos(w - #tag - rightPad, y)
                 term.setTextColor(theme.interface.muted)
                 term.write(tag)
             end
 
             term.setCursorPos(6, y + 1)
             term.setTextColor(theme.interface.muted)
-            term.write(tostring(t.lastText or ""):sub(1, w - 7))
+            term.write(tostring(t.lastText or ""):sub(1, w - 7 - rightPad))
+        end
+
+        -- Right-edge scrollbar with tappable ^ / v controls when list overflows
+        local listEnd = rowStart + maxRows * 2 - 1
+        if hasScrollBar then
+            local trackTop = rowStart
+            local trackBot = listEnd
+            local trackH = math.max(1, (trackBot - trackTop + 1) - 2)
+            local thumbPos = (trackH > 1) and math.floor((scroll / maxScroll) * (trackH - 1) + 0.5) or 0
+            for sy = trackTop, trackBot do
+                term.setCursorPos(w, sy)
+                if sy == trackTop then
+                    term.setBackgroundColor(scroll > 0 and colors.lime or colors.gray)
+                    term.setTextColor(colors.black)
+                    term.write("^")
+                elseif sy == trackBot then
+                    term.setBackgroundColor(scroll < maxScroll and colors.lime or colors.gray)
+                    term.setTextColor(colors.black)
+                    term.write("v")
+                else
+                    local ti = sy - (trackTop + 1)
+                    local isThumb = (ti == thumbPos)
+                    term.setBackgroundColor(isThumb and colors.yellow or colors.gray)
+                    term.setTextColor(isThumb and colors.black or colors.lightGray)
+                    term.write(isThumb and "#" or "|")
+                end
+            end
         end
 
         if status ~= "" then
             writePad(h - 1, " " .. status, theme.interface.accent, theme.interface.background)
+        elseif hasScrollBar then
+            local visEnd = math.min(#threads, scroll + maxRows)
+            writePad(h - 1, string.format(" %d-%d/%d   Scroll/Tap ^v", scroll + 1, visEnd, #threads), theme.interface.muted, theme.interface.background)
         end
         writePad(h, " [N]DM [G]Grp   [Q]Home", theme.interface.text, theme.interface.panel)
         Notify.drawBanner(term, theme)
@@ -676,8 +760,10 @@ function MessagesApp.run(settings, theme)
             local ch = tostring(a):lower()
             if ch == "w" then
                 cursor = cursor > 1 and cursor - 1 or #threads
+                followCursor = true
             elseif ch == "s" then
                 cursor = cursor < #threads and cursor + 1 or 1
+                followCursor = true
             elseif ch == "n" then
                 startNewDm()
             elseif ch == "g" then
@@ -692,8 +778,20 @@ function MessagesApp.run(settings, theme)
         elseif ev == "key" then
             if a == keys.up then
                 cursor = cursor > 1 and cursor - 1 or #threads
+                followCursor = true
             elseif a == keys.down then
                 cursor = cursor < #threads and cursor + 1 or 1
+                followCursor = true
+            elseif a == keys.pageUp then
+                cursor = math.max(1, cursor - maxRows)
+                followCursor = true
+            elseif a == keys.pageDown then
+                cursor = math.min(math.max(1, #threads), cursor + maxRows)
+                followCursor = true
+            elseif a == keys.home then
+                cursor = 1; scroll = 0; followCursor = true
+            elseif a == keys["end"] then
+                cursor = math.max(1, #threads); scroll = maxScroll; followCursor = true
             elseif a == keys.enter and threads[cursor] then
                 status = ""
                 openThread(net, threads[cursor], settings, theme, hbRef)
@@ -701,6 +799,11 @@ function MessagesApp.run(settings, theme)
             elseif a == keys.escape then
                 ClientNet.disconnect(net)
                 return
+            end
+        elseif ev == "mouse_scroll" then
+            if maxScroll > 0 then
+                scroll = math.max(0, math.min(maxScroll, scroll + a))
+                followCursor = false
             end
         elseif ev == "mouse_click" then
             local nAct, nInfo = Notify.handleClick(b, c, w)
@@ -713,15 +816,28 @@ function MessagesApp.run(settings, theme)
                 ClientNet.send(net, "msg_threads_request", {})
             elseif nAct then
                 -- Banner dismissed
+            elseif hasScrollBar and b == w and c >= rowStart and c <= listEnd then
+                local mid = rowStart + maxRows
+                if c == rowStart then
+                    scroll = math.max(0, scroll - 1)
+                elseif c == listEnd then
+                    scroll = math.min(maxScroll, scroll + 1)
+                elseif c < mid then
+                    scroll = math.max(0, scroll - maxRows)
+                else
+                    scroll = math.min(maxScroll, scroll + maxRows)
+                end
+                followCursor = false
             elseif c == h then
                 if b <= 7 then startNewDm()
                 elseif b <= 15 then startNewGroup()
                 else ClientNet.disconnect(net); return end
-            elseif c >= rowStart and c < rowStart + maxRows * 2 then
+            elseif c >= rowStart and c <= listEnd then
                 local slot = math.floor((c - rowStart) / 2) + 1
                 local idx = scroll + slot
                 if threads[idx] then
                     cursor = idx
+                    followCursor = true
                     status = ""
                     openThread(net, threads[idx], settings, theme, hbRef)
                     ClientNet.send(net, "msg_threads_request", {})

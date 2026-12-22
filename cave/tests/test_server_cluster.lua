@@ -178,7 +178,7 @@ function ServerTests.run(assertFn)
         assertFn(nmFlush == "Str Flush" and nmPair == "Pair" and scFlush > scPair, "Poker 7-card evaluator ranks Straight Flush above Pair")
     end
 
-    -- CaveTable multi-monitor tables, exclusive 1:1 wallets, Dice & Roulette tests (v1.5.13)
+    -- CaveTable multi-monitor tables, exclusive 1:1 wallets, Dice & Roulette tests (v1.5.16)
     assertFn(Protocol.TYPES["casino_table_register"] == true and Protocol.TYPES["casino_link_table"] == true and Protocol.SPECTATOR_ALLOWED["casino_table_list_request"] == true, "CaveTable monitor table pairing protocol enabled")
     local okCT, CasinoTables = pcall(require, "cave.server.casino_tables")
     if okCT and CasinoTables then
@@ -244,6 +244,10 @@ function ServerTests.run(assertFn)
     if okFT and FamilyTables then
         assertFn(FamilyTables.hasShutBoxMove({ true, true, false, false, false, false, false, false, false }, 3) == true, "Shut the Box finds 1+2 sum for 3")
         assertFn(FamilyTables.hasShutBoxMove({ false, false, false, false, false, false, false, false, false }, 7) == false, "Shut the Box detects zero valid moves cleanly")
+        local mockSt = { tablePlayers = { { phoneID = 99, username = "Tester" } } }
+        FamilyTables.initStationFields(mockSt)
+        FamilyTables.syncGoFishSeats(mockSt.gofish, mockSt)
+        assertFn(mockSt.gofish.seats[1].phoneID == 99 and #mockSt.gofish.seats == 4, "Go Fish seat sync safely handles phone player join without nil id crash")
     end
 end
 

@@ -574,6 +574,11 @@ function AdminApp.run(settings, theme)
                     end
                 end
             end
+        elseif ev == "mouse_scroll" and (tab == "players" or tab == "chats") then
+            local listLen = (tab == "players") and #players or #threads
+            if listLen > 0 then
+                cursor = math.max(1, math.min(listLen, cursor + a))
+            end
         elseif ev == "mouse_click" then
             if c == 2 then
                 if b >= 2 and b <= 6 then tab = "overview"; ClientNet.send(net, "admin_status_request", {})

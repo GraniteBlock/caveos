@@ -55,10 +55,12 @@ function DiceTables.syncLiarsSeats(ld, st)
             kept[#kept + 1] = { id = key, name = tostring(tp.username or "Player"), phoneID = tp.phoneID, dice = {}, count = 5 }
         end
     end
-    for _, s in ipairs(ld.seats or {}) do
-        if not s.phoneID and not seen[s.id] then
-            if #kept < 4 then
-                seen[s.id] = true
+    for idx, s in ipairs(ld.seats or {}) do
+        if not s.phoneID then
+            local sid = s.id or ("m:" .. tostring(idx))
+            s.id = sid
+            if not seen[sid] and #kept < 4 then
+                seen[sid] = true
                 kept[#kept + 1] = s
             end
         end

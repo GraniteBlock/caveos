@@ -14,10 +14,10 @@ function FamilyTables.initStationFields(st)
     st.gofish = {
         started = false, deck = {},
         seats = {
-            { name = "Seat 1", hand = {}, books = {} },
-            { name = "Seat 2", hand = {}, books = {} },
-            { name = "Seat 3", hand = {}, books = {} },
-            { name = "Seat 4", hand = {}, books = {} },
+            { id = "m:1", name = "Seat 1", hand = {}, books = {} },
+            { id = "m:2", name = "Seat 2", hand = {}, books = {} },
+            { id = "m:3", name = "Seat 3", hand = {}, books = {} },
+            { id = "m:4", name = "Seat 4", hand = {}, books = {} },
         },
         turnIdx = 1, targetIdx = 2,
         selRankIdx = 1, peek = false, winner = nil, lastAction = "4 Seats Ready! Deal Go Fish or Connect",
@@ -63,10 +63,12 @@ function FamilyTables.syncGoFishSeats(gf, st)
             kept[#kept + 1] = { id = key, name = tostring(tp.username or "Player"), phoneID = tp.phoneID, hand = {}, books = {} }
         end
     end
-    for _, s in ipairs(gf.seats or {}) do
-        if not s.phoneID and not seen[s.id] then
-            if #kept < 4 then
-                seen[s.id] = true
+    for idx, s in ipairs(gf.seats or {}) do
+        if not s.phoneID then
+            local sid = s.id or ("m:" .. tostring(idx))
+            s.id = sid
+            if not seen[sid] and #kept < 4 then
+                seen[sid] = true
                 kept[#kept + 1] = s
             end
         end

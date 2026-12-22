@@ -151,6 +151,16 @@ Protocol.TYPES = {
     casino_link_result = true,
     casino_unlink_table = true,
     casino_table_wallet = true,
+
+    -- CaveCorp Create & Chest Shops (Role 7)
+    shop_register = true,
+    shop_register_ack = true,
+    shop_list_request = true,
+    shop_list = true,
+    shop_buy = true,
+    shop_buy_result = true,
+    shop_dispense = true,
+    shop_dispense_ack = true,
 }
 
 -- Messages allowed from a spectator (strictly read-only for matches)
@@ -207,6 +217,8 @@ Protocol.SPECTATOR_ALLOWED = {
     casino_table_list_request = true,
     casino_link_table = true,
     casino_unlink_table = true,
+    shop_list_request = true,
+    shop_buy = true,
 }
 
 -- Internal wired-modem cluster messages (never sent over wireless)

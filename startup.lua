@@ -55,6 +55,7 @@ local label = (role == "hub" and "Cave Home Server")
     or (role == "gps" and "Cave GPS Tower")
     or (role == "casino" and "CaveTable Tabletop")
     or (role == "desktop" and "CaveDesktop OS")
+    or (role == "shop" and "CaveCorp Shop")
     or "CaveOS"
 
 term.setBackgroundColor(colors.black)
@@ -90,6 +91,8 @@ local ok, err = xpcall(function()
         require("cave.casino.kiosk").run()
     elseif role == "desktop" then
         require("cave.desktop.os").run()
+    elseif role == "shop" then
+        require("cave.server.shop").run()
     else
         require("cave.os.os").run()
     end
