@@ -154,7 +154,7 @@ local function pickRole()
     term.setTextColor(colors.yellow)
     print("+------------------------------+")
     term.setTextColor(colors.lime)
-    print("|    CaveOS 2.1.7 Installer    |")
+    print("|    CaveOS 2.1.9 Installer    |")
     term.setTextColor(colors.yellow)
     print("+------------------------------+")
     term.setTextColor(colors.white)
@@ -580,7 +580,7 @@ elseif role == "hub" and newHubSetupPw then
         print("CaveCorp Setup Password saved to Hub!")
     end
 end
-writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1.7" }))
+writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1.9" }))
 
 term.setTextColor(colors.lime)
 print("")
