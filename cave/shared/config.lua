@@ -6,7 +6,7 @@ local config = {}
 
 config.osName = "CaveOS"
 config.appName = "Cave Chess"
-config.version = "2.1.4"
+config.version = "2.1.7"
 config.protocolVersion = 1
 
 config.network = {
@@ -118,6 +118,21 @@ config.updater = {
     defaultBaseUrl = "https://raw.githubusercontent.com/GraniteBlock/caveos/main",
     timeoutSec = 3,
     checkIntervalSec = 60,
+}
+
+config.music = {
+    -- Paste your deployed 24/7 converter server URLs here once so every CaveOS
+    -- player can paste YouTube links & search without setting anything in CFG!
+    -- Example:
+    --   defaultSearchApi = "https://your-music-api.example.com/search?q={q}"
+    --   defaultStreamApi = "https://your-music-api.example.com/stream?id={id}"
+    defaultSearchApi = "https://cavemusic.onrender.com/search?q={q}",
+    defaultStreamApi = "https://cavemusic.onrender.com/stream?id={id}",
+    -- Optional Hub keep-alive ping (only runs when defaultStreamApi or healthUrl is set).
+    -- Sends a tiny GET /health every 10 min so a free cloud host (like Render) stays awake.
+    healthUrl = "https://cavemusic.onrender.com/health",
+    keepAliveEnabled = true,
+    keepAliveIntervalSec = 600,
 }
 
 config.paths = {

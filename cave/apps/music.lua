@@ -9,6 +9,7 @@ local Storage = require("cave.shared.storage")
 local Notify = require("cave.os.notify")
 local ClientNet = require("cave.chess.client_net")
 local Protocol = require("cave.shared.protocol")
+local config = require("cave.shared.config")
 
 local MusicApp = {}
 
@@ -92,7 +93,58 @@ local function isValidHttpUrl(url)
     return u:match("^https?://.+") ~= nil
 end
 
+local function extractYouTubeId(url)
+    if type(url) ~= "string" then return nil end
+    local u = trim(url)
+    local id = u:match("youtu%.be/([%w_%-]+)")
+        or u:match("[?&]v=([%w_%-]+)")
+        or u:match("youtube%.com/shorts/([%w_%-]+)")
+        or u:match("youtube%.com/embed/([%w_%-]+)")
+        or u:match("youtube%.com/live/([%w_%-]+)")
+    if id and #id >= 6 and #id <= 20 then
+        return id
+    end
+    return nil
+end
+
+local function getEffectiveSearchApi(lib)
+    local custom = trim(lib and lib.searchApi or "")
+    if custom ~= "" then return custom end
+    local def = (config.music and trim(config.music.defaultSearchApi or "")) or ""
+    return def
+end
+
+local function getEffectiveStreamApi(lib)
+    local custom = trim(lib and lib.streamApi or "")
+    if custom ~= "" then return custom end
+    local def = (config.music and trim(config.music.defaultStreamApi or "")) or ""
+    return def
+end
+
+local function resolvePlayUrl(rawUrl, lib)
+    local u = trim(rawUrl or "")
+    local ytId = extractYouTubeId(u)
+    if not ytId then
+        return u, nil
+    end
+    local tpl = getEffectiveStreamApi(lib)
+    if tpl == "" then
+        return nil, "Set Stream API in [CFG]"
+    end
+    if tpl:find("{id}", 1, true) then
+        return (tpl:gsub("{id}", urlEncode(ytId))), nil
+    elseif tpl:find("?", 1, true) then
+        return tpl .. "&id=" .. urlEncode(ytId), nil
+    else
+        return tpl .. urlEncode(ytId), nil
+    end
+end
+
 local function guessTitleFromUrl(url)
+    local ytId = extractYouTubeId(url)
+    if ytId then
+        return "YouTube " .. ytId
+    end
     local u = trim(url)
     u = u:gsub("[?#].*$", "")
     local tail = u:match("([^/]+)$") or u
@@ -630,16 +682,23 @@ function MusicApp.run(settings, theme)
             return
         end
 
+        local playUrl, ytErr = resolvePlayUrl(trk.url, lib)
+        if not playUrl then
+            state.status = "error"
+            state.statusMsg = ytErr or "Set Stream API in [CFG]"
+            return
+        end
+
         decoder = makeDecoder()
-        local okReq = pcall(http.request, { url = trk.url, binary = true })
+        local okReq = pcall(http.request, { url = playUrl, binary = true })
         if not okReq then
             state.status = "error"
             state.statusMsg = "HTTP blocked/invalid"
             return
         end
-        state.activeUrl = trk.url
+        state.activeUrl = playUrl
         state.status = "loading"
-        state.loadTimer = os.startTimer(12)
+        state.loadTimer = os.startTimer(18)
         if lib.autoSave then
             saveSong(lib, trk)
         end
@@ -652,6 +711,8 @@ function MusicApp.run(settings, theme)
         end
         local item = cloneTrack(track)
         if state.bt then
+            local resolved = resolvePlayUrl(item.url, lib)
+            if resolved then item.url = resolved end
             sendBoxCmd({ cmd = "add_track", track = item, playNow = (playNow == true) })
             setToast(playNow and "Sent to Box!" or "Queued on Box!", 1.8)
             return true
@@ -1106,14 +1167,18 @@ function MusicApp.run(settings, theme)
     -- ============================================================
 
     local function modalAddUrl(targetPlaylist)
-        local url = promptInput("Add DFPWM URL", "Paste direct .dfpwm URL:", "", "https://.../song.dfpwm")
+        local url = promptInput("Add Song URL", "Paste YouTube or .dfpwm:", "", "youtu.be / .dfpwm link")
         if not url or url == "" then return end
         if not isValidHttpUrl(url) then
             setToast("URL must start http(s)://", 2.4)
             return
         end
+        local isYt = (extractYouTubeId(url) ~= nil)
+        if isYt and getEffectiveStreamApi(lib) == "" then
+            setToast("Need Stream API in [CFG]", 2.8)
+        end
         local guessed = guessTitleFromUrl(url)
-        local title = promptInput("Track Title", "Song title:", guessed, "Leave blank for filename")
+        local title = promptInput("Track Title", "Song title:", guessed, isYt and "Name this YouTube song" or "Leave blank for filename")
         if title == nil then return end
         if title == "" then title = guessed end
         local artist = promptInput("Artist / Tag", "Artist (optional):", "", "Leave blank to skip")
@@ -1296,9 +1361,10 @@ function MusicApp.run(settings, theme)
     end
 
     local function startSearch()
-        if trim(lib.searchApi) == "" then
+        local activeSearchApi = getEffectiveSearchApi(lib)
+        if activeSearchApi == "" then
             local go = chooseAction("No Search API Set", "Direct .dfpwm needs no key", {
-                { label = "Add Direct URL Instead", value = "url", bg = th.accent, fg = colors.black },
+                { label = "Add URL / YouTube Link", value = "url", bg = th.accent, fg = colors.black },
                 { label = "Set Search API URL", value = "cfg" },
             })
             if go == "url" then
@@ -1311,7 +1377,7 @@ function MusicApp.run(settings, theme)
         local q = promptInput("Search Music", "Song or artist:", state.searchQuery, "")
         if not q or q == "" then return end
         state.searchQuery = q
-        local tpl = trim(lib.searchApi)
+        local tpl = activeSearchApi
         local url
         if tpl:find("{q}", 1, true) then
             url = tpl:gsub("{q}", urlEncode(q))

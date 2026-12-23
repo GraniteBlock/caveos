@@ -3685,6 +3685,20 @@ function Hub.run()
         and os.startTimer(updateInterval)
         or nil
     local pendingManifestUrl = nil
+    local function resolveMusicHealthUrl()
+        if not config.music or config.music.keepAliveEnabled == false then return "" end
+        local explicit = type(config.music.healthUrl) == "string" and config.music.healthUrl:gsub("^%s+", ""):gsub("%s+$", "") or ""
+        if explicit ~= "" then return explicit end
+        local sUrl = type(config.music.defaultStreamApi) == "string" and config.music.defaultStreamApi:gsub("^%s+", ""):gsub("%s+$", "") or ""
+        if sUrl == "" then return "" end
+        local origin = sUrl:match("^(https?://[^/]+)")
+        if origin then return origin .. "/health" end
+        return ""
+    end
+    local musicHealthUrl = resolveMusicHealthUrl()
+    local musicKeepAliveInterval = math.max(60, (config.music and tonumber(config.music.keepAliveIntervalSec)) or 600)
+    local musicKeepAliveTimer = (musicHealthUrl ~= "" and http and http.request) and os.startTimer(5) or nil
+    local pendingHealthUrl = nil
     announceServer()
     renderConsole()
 
@@ -3736,6 +3750,18 @@ function Hub.run()
             if a == announceTimer then
                 announceServer()
                 announceTimer = os.startTimer(config.network.serverAnnounceInterval)
+            elseif musicKeepAliveTimer and a == musicKeepAliveTimer then
+                musicHealthUrl = resolveMusicHealthUrl()
+                if musicHealthUrl ~= "" and http and http.request and not pendingHealthUrl then
+                    if pcall(http.request, musicHealthUrl) then
+                        pendingHealthUrl = musicHealthUrl
+                    end
+                end
+                if musicHealthUrl ~= "" then
+                    musicKeepAliveTimer = os.startTimer(musicKeepAliveInterval)
+                else
+                    musicKeepAliveTimer = nil
+                end
             elseif a == sweepTimer then
                 local dropped = Sessions.sweep(
                     sessions,
@@ -3828,6 +3854,13 @@ function Hub.run()
                 end
                 updateTimer = os.startTimer(updateInterval)
             end
+
+        elseif event == "http_success" and pendingHealthUrl and a == pendingHealthUrl then
+            pendingHealthUrl = nil
+            if b and type(b.close) == "function" then pcall(b.close) end
+
+        elseif event == "http_failure" and pendingHealthUrl and a == pendingHealthUrl then
+            pendingHealthUrl = nil
 
         elseif event == "http_success" and pendingManifestUrl and a == pendingManifestUrl then
             pendingManifestUrl = nil

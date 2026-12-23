@@ -6,6 +6,7 @@
 
 local Storage = require("cave.shared.storage")
 local Transport = require("cave.shared.transport")
+local config = require("cave.shared.config")
 
 local MusicBox = {}
 
@@ -51,6 +52,41 @@ end
 local function isValidHttpUrl(url)
     if type(url) ~= "string" then return false end
     return trim(url):match("^https?://.+") ~= nil
+end
+
+local function extractYouTubeId(url)
+    if type(url) ~= "string" then return nil end
+    local u = trim(url)
+    local id = u:match("youtu%.be/([%w_%-]+)")
+        or u:match("[?&]v=([%w_%-]+)")
+        or u:match("youtube%.com/shorts/([%w_%-]+)")
+        or u:match("youtube%.com/embed/([%w_%-]+)")
+        or u:match("youtube%.com/live/([%w_%-]+)")
+    if id and #id >= 6 and #id <= 20 then return id end
+    return nil
+end
+
+local function urlEncode(s)
+    s = tostring(s or "")
+    s = s:gsub("([^%w %-%_%.%~])", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end)
+    return (s:gsub(" ", "+"))
+end
+
+local function resolvePlayUrl(rawUrl)
+    local u = trim(rawUrl or "")
+    local ytId = extractYouTubeId(u)
+    if not ytId then return u, nil end
+    local tpl = (config.music and trim(config.music.defaultStreamApi or "")) or ""
+    if tpl == "" then return nil, "No Stream API in config" end
+    if tpl:find("{id}", 1, true) then
+        return (tpl:gsub("{id}", urlEncode(ytId))), nil
+    elseif tpl:find("?", 1, true) then
+        return tpl .. "&id=" .. urlEncode(ytId), nil
+    else
+        return tpl .. urlEncode(ytId), nil
+    end
 end
 
 local function makePin()
@@ -392,17 +428,25 @@ function MusicBox.run()
             return
         end
 
+        local playUrl, ytErr = resolvePlayUrl(trk.url)
+        if not playUrl then
+            state.status = "error"
+            state.statusMsg = ytErr or "No Stream API"
+            sendStatus()
+            return
+        end
+
         decoder = makeDecoder()
-        local okReq = pcall(http.request, { url = trk.url, binary = true })
+        local okReq = pcall(http.request, { url = playUrl, binary = true })
         if not okReq then
             state.status = "error"
             state.statusMsg = "HTTP request blocked"
             sendStatus()
             return
         end
-        state.activeUrl = trk.url
+        state.activeUrl = playUrl
         state.status = "loading"
-        state.loadTimer = os.startTimer(12)
+        state.loadTimer = os.startTimer(18)
         sendStatus()
     end
 
