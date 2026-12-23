@@ -162,6 +162,19 @@ Protocol.TYPES = {
     shop_dispense = true,
     shop_dispense_ack = true,
     shop_order_status = true,
+
+    -- CaveMusic Song & Playlist Sharing
+    music_share_send = true,
+    music_share_result = true,
+    music_share_get = true,
+    music_share_data = true,
+    music_inbox_request = true,
+    music_inbox = true,
+    music_inbox_delete = true,
+
+    -- CaveCorp Owner Setup Password Verification
+    setup_auth_verify = true,
+    setup_auth_result = true,
 }
 
 -- Messages allowed from a spectator (strictly read-only for matches)
@@ -220,6 +233,10 @@ Protocol.SPECTATOR_ALLOWED = {
     casino_unlink_table = true,
     shop_list_request = true,
     shop_buy = true,
+    music_share_send = true,
+    music_share_get = true,
+    music_inbox_request = true,
+    music_inbox_delete = true,
 }
 
 -- Internal wired-modem cluster messages (never sent over wireless)

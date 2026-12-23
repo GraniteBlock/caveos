@@ -64,6 +64,7 @@ local POCKET_FILES = {
     "cave/desktop/os.lua",
     "cave/apps/uno.lua",
     "cave/apps/shop.lua",
+    "cave/apps/music.lua",
     "startup.lua",
     "cave/tests/test_app_store.lua",
     "cave/tests/test_runner.lua",
@@ -104,6 +105,7 @@ local SERVER_FILES = {
     "cave/server/shop.lua",
     "cave/server/storage_sync.lua",
     "cave/server/storage_node.lua",
+    "cave/server/music_box.lua",
     "startup.lua",
     "cave/tests/test_perft.lua",
     "cave/tests/test_chess.lua",
@@ -152,55 +154,167 @@ local function pickRole()
     term.setTextColor(colors.yellow)
     print("+------------------------------+")
     term.setTextColor(colors.lime)
-    print("|    CaveOS 2.1.1 Installer    |")
+    print("|    CaveOS 2.1.4 Installer    |")
     term.setTextColor(colors.yellow)
     print("+------------------------------+")
     term.setTextColor(colors.white)
     print("")
-    print("Choose this computer's role:")
-    local roles = {
+    local userRoles = {
         { n = "1", lbl = "CaveOS (Pocket Player)", rec = (recommended == 1) },
-        { n = "2", lbl = "Home Server Hub (only 1)", rec = (recommended == 2) },
-        { n = "3", lbl = "Wired Worker Node", rec = false },
-        { n = "4", lbl = "GPS Tower Host (need 4)", rec = false },
-        { n = "5", lbl = "CaveTable (Monitors)", rec = false },
-        { n = "6", lbl = "CaveDesktop OS (PC/Touch)", rec = false },
-        { n = "7", lbl = "Shop & Logistics (Create/PNC)", rec = false },
-        { n = "8", lbl = "Hub Backup Storage (Wired)", rec = false },
+        { n = "2", lbl = "CaveTable (Monitors)", rec = false },
+        { n = "3", lbl = "CaveDesktop OS (PC/Touch)", rec = false },
+        { n = "4", lbl = "Shop & Logistics (Create/PNC)", rec = false },
+        { n = "5", lbl = "CaveMusic Box (BT Speaker)", rec = false },
     }
-    for i = 1, #roles do
-        local r = roles[i]
+    local corpRoles = {
+        { n = "6", lbl = "Home Server Hub (only 1)", rec = (recommended == 2) },
+        { n = "7", lbl = "Wired Worker Node", rec = false },
+        { n = "8", lbl = "GPS Tower Host (need 4)", rec = false },
+        { n = "9", lbl = "Hub Backup Storage (Wired)", rec = false },
+    }
+    for i = 1, #userRoles do
+        local r = userRoles[i]
         term.setTextColor(colors.cyan)
         write("  [" .. r.n .. "] ")
         term.setTextColor(colors.white)
         write(r.lbl)
-        if r.rec then
-            term.setTextColor(colors.yellow)
-            write(" [REC]")
-        end
+        if r.rec then term.setTextColor(colors.yellow); write(" [REC]") end
+        print("")
+    end
+    print("")
+    term.setTextColor(colors.orange)
+    print("CaveCorp setup (not for regular users)")
+    for i = 1, #corpRoles do
+        local r = corpRoles[i]
+        term.setTextColor(colors.orange)
+        write("  [" .. r.n .. "] ")
+        term.setTextColor(colors.lightGray)
+        write(r.lbl)
+        if r.rec then term.setTextColor(colors.yellow); write(" [REC]") end
         print("")
     end
     term.setTextColor(colors.lightGray)
     print("  [Q] Cancel")
     print("")
     term.setTextColor(colors.yellow)
-    write("Select [1-8]: ")
+    write("Select [1-9]: ")
     term.setTextColor(colors.white)
     while true do
         local ev, k = os.pullEvent()
         if ev == "char" then
             local c = tostring(k):lower()
             if c == "1" then return "pocket" end
-            if c == "2" then return "hub" end
-            if c == "3" then return "worker" end
-            if c == "4" then return "gps" end
-            if c == "5" then return "casino" end
-            if c == "6" then return "desktop" end
-            if c == "7" then return "shop" end
-            if c == "8" then return "storage" end
+            if c == "2" then return "casino" end
+            if c == "3" then return "desktop" end
+            if c == "4" then return "shop" end
+            if c == "5" then return "music_box" end
+            if c == "6" then return "hub" end
+            if c == "7" then return "worker" end
+            if c == "8" then return "gps" end
+            if c == "9" then return "storage" end
             if c == "q" then return nil end
         elseif ev == "key" then
             if k == keys.escape then return nil end
+        end
+    end
+end
+
+local function installerHash(secret, salt)
+    local MOD = 2147483647
+    local s = tostring(salt or "") .. ":" .. tostring(secret or "")
+    local h1 = 0x6a09e667 % MOD
+    local h2 = 0x3c6ef372 % MOD
+    local h3 = 0x510e527f % MOD
+    local h4 = 0x1f83d9ab % MOD
+    for i = 1, #s do
+        local b = string.byte(s, i)
+        h1 = (h1 * 131 + b + i) % MOD
+        h2 = (h2 * 137 + b * 3 + h1) % MOD
+        h3 = (h3 * 149 + b * 7 + h2) % MOD
+        h4 = (h4 * 151 + b * 11 + h3) % MOD
+    end
+    local saltLen = #tostring(salt or "")
+    for r = 1, 256 do
+        local t1 = (h1 * 48271 + h3 + r * 31 + saltLen) % MOD
+        local t2 = (h2 * 16807 + h4 + t1) % MOD
+        local t3 = (h3 * 69621 + h1 + t2 + r) % MOD
+        local t4 = (h4 * 33 + h2 + t3 + saltLen * 17) % MOD
+        h1, h2, h3, h4 = t1, t2, t3, t4
+    end
+    return string.format("%08x%08x%08x%08x", h1, h2, h3, h4)
+end
+
+local function openAllModems()
+    local any = false
+    if not peripheral or not peripheral.getNames or not rednet then return false end
+    for _, nm in ipairs(peripheral.getNames()) do
+        if peripheral.getType(nm) == "modem" then
+            if pcall(rednet.open, nm) then any = true end
+        end
+    end
+    return any
+end
+
+local function findHubId()
+    if not openAllModems() then return nil end
+    local id = rednet.lookup("cave_hub", "cave_home_server")
+    if id then return id end
+    local req = { protocolVersion = 1, type = "discover_request", requestID = "inst_" .. tostring(os.getComputerID()), payload = {} }
+    pcall(rednet.broadcast, req, "cave_hub")
+    local deadline = os.clock() + 2.0
+    while os.clock() < deadline do
+        local sid, msg, proto = rednet.receive("cave_hub", 0.4)
+        if proto == "cave_hub" and type(msg) == "table" and msg.type == "server_announcement" then
+            return sid
+        end
+    end
+    return nil
+end
+
+local function verifySetupPasswordWithHub(hubId, roleLabel)
+    while true do
+        print("")
+        term.setTextColor(colors.orange)
+        print("CaveCorp Setup Password required for: " .. roleLabel)
+        term.setTextColor(colors.white)
+        write("Setup Password (blank=cancel): ")
+        local pw = read("*")
+        if not pw or pw == "" then return false end
+        local tok = installerHash(pw, "cave_client_v1:cave_setup")
+        local reqId = "su_" .. tostring(os.getComputerID()) .. "_" .. tostring(math.floor(os.clock() * 1000))
+        pcall(rednet.send, hubId, {
+            protocolVersion = 1,
+            type = "setup_auth_verify",
+            requestID = reqId,
+            payload = { passwordToken = tok },
+        }, "cave_hub")
+        local deadline = os.clock() + 3.0
+        local replied = false
+        while os.clock() < deadline do
+            local sid, msg, proto = rednet.receive("cave_hub", 0.4)
+            if sid == hubId and proto == "cave_hub" and type(msg) == "table" and msg.type == "setup_auth_result" and msg.requestID == reqId then
+                replied = true
+                if msg.payload and msg.payload.ok then
+                    term.setTextColor(colors.lime)
+                    print("Authorized!")
+                    term.setTextColor(colors.white)
+                    return true
+                else
+                    term.setTextColor(colors.red)
+                    print(tostring((msg.payload and msg.payload.message) or "Wrong password"))
+                    term.setTextColor(colors.white)
+                    if msg.payload and msg.payload.hasPassword == false then
+                        return false
+                    end
+                    break
+                end
+            end
+        end
+        if not replied then
+            term.setTextColor(colors.red)
+            print("Hub did not respond. Check modem/connection.")
+            term.setTextColor(colors.white)
+            return false
         end
     end
 end
@@ -224,6 +338,55 @@ local role = pickRole()
 if not role then
     print("Cancelled.")
     return
+end
+
+local newHubSetupPw = nil
+local isCorpRole = (role == "hub" or role == "worker" or role == "gps" or role == "storage")
+if isCorpRole then
+    print("")
+    print("Checking network for Home Server Hub...")
+    local existingHub = findHubId()
+    if role == "hub" then
+        if existingHub then
+            print("Existing Hub found (PC #" .. tostring(existingHub) .. ").")
+            if not verifySetupPasswordWithHub(existingHub, "Home Server Hub") then
+                print("Install cancelled.")
+                return
+            end
+        else
+            print("No active Hub detected. Create a CaveCorp Setup Password")
+            print("(required to install Hub, Worker, GPS, or Storage nodes):")
+            while true do
+                write("New Setup Password (4+ chars): ")
+                local p1 = read("*")
+                if not p1 or p1 == "" then print("Install cancelled."); return end
+                if #p1 < 4 then
+                    print("Must be at least 4 characters.")
+                else
+                    write("Confirm Password: ")
+                    local p2 = read("*")
+                    if p1 == p2 then
+                        newHubSetupPw = p1
+                        break
+                    else
+                        print("Passwords did not match. Try again.")
+                    end
+                end
+            end
+        end
+    else
+        if not existingHub then
+            term.setTextColor(colors.red)
+            print("Home Server Hub not found on Rednet!")
+            term.setTextColor(colors.white)
+            print("Attach a modem (Ender/Wired) to reach the Hub, then retry.")
+            return
+        end
+        if not verifySetupPasswordWithHub(existingHub, role) then
+            print("Install cancelled.")
+            return
+        end
+    end
 end
 
 local bucket = (role == "pocket" or role == "casino" or role == "desktop") and "pocket" or "server"
@@ -370,8 +533,54 @@ if role == "gps" then
     local gy = readCoord("Y")
     local gz = readCoord("Z")
     writeAtomic("/cave_data/gps_host.tbl", textutils.serialize({ x = gx, y = gy, z = gz }))
+elseif role == "music_box" then
+    print("")
+    write("Speaker Box Name [CaveBox]: ")
+    local bname = read()
+    if not bname or bname:gsub("%s+", "") == "" then bname = "CaveBox-" .. tostring(os.getComputerID()) end
+    write("Bluetooth Range in blocks [10]: ")
+    local brange = tonumber(read()) or 10
+    local bx, by, bz
+    if gps and gps.locate then
+        print("Checking GPS...")
+        local okG, gx, gy, gz = pcall(gps.locate, 1.5)
+        if okG and tonumber(gx) and tonumber(gy) and tonumber(gz) then
+            bx, by, bz = math.floor(gx * 10 + 0.5) / 10, math.floor(gy * 10 + 0.5) / 10, math.floor(gz * 10 + 0.5) / 10
+            print("Found GPS: " .. bx .. ", " .. by .. ", " .. bz)
+        end
+    end
+    if not bx then
+        print("No GPS found. Enter Box X/Y/Z or leave blank to use PIN:")
+        write("Box X: "); local ix = tonumber(read())
+        if ix then
+            write("Box Y: "); local iy = tonumber(read())
+            write("Box Z: "); local iz = tonumber(read())
+            if iy and iz then bx, by, bz = ix, iy, iz end
+        end
+    end
+    writeAtomic("/cave_data/music_box.tbl", textutils.serialize({ name = bname:sub(1, 22), range = brange, x = bx, y = by, z = bz, volume = 1.0 }))
+elseif role == "hub" and newHubSetupPw then
+    local okAuth, Auth = pcall(require, "cave.shared.auth")
+    if okAuth and Auth and Auth.deriveClientToken and Auth.hashForServer then
+        local adminPath = "/cave_data/server/admin.tbl"
+        local adm = {}
+        if fs.exists(adminPath) then
+            local fh = fs.open(adminPath, "r")
+            if fh then
+                local raw = fh.readAll(); fh.close()
+                local okU, t = pcall(textutils.unserialize, raw)
+                if okU and type(t) == "table" then adm = t end
+            end
+        end
+        local tok = Auth.deriveClientToken("cave_setup", newHubSetupPw)
+        local hash, salt = Auth.hashForServer(tok)
+        adm.setupPasswordHash = hash
+        adm.setupPasswordSalt = salt
+        writeAtomic(adminPath, textutils.serialize(adm))
+        print("CaveCorp Setup Password saved to Hub!")
+    end
 end
-writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1.1" }))
+writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1.4" }))
 
 term.setTextColor(colors.lime)
 print("")
@@ -393,6 +602,8 @@ elseif role == "shop" then
     print("Tip: Pick Main Shop, Stock Keeper, Train Post Office, or PNC Drone Bay.")
 elseif role == "storage" then
     print("Tip: Wire Modem + Network Cable to Hub for auto-backup/recovery.")
+elseif role == "music_box" then
+    print("Tip: Attach a Speaker + Ender Modem. Pair within 10 blocks via CaveMusic!")
 end
 print("")
 write("Reboot now? [Y/n]: ")

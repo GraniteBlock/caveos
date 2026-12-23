@@ -1,24 +1,24 @@
 {
-  "version": "2.1.1",
+  "version": "2.1.4",
   "baseUrl": "https://raw.githubusercontent.com/GraniteBlock/caveos/main",
   "files": {
     "install.lua": {
-      "hash": "02bb4799",
+      "hash": "34239a95",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 13775
+      "bytes": 22304
     },
     "cave/shared/config.lua": {
-      "hash": "3ea7d353",
+      "hash": "715f6ac9",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 4360
+      "bytes": 4563
     },
     "cave/shared/storage.lua": {
       "hash": "3f9b1469",
@@ -48,13 +48,13 @@
       "bytes": 2135
     },
     "cave/shared/protocol.lua": {
-      "hash": "6d598f78",
+      "hash": "067e0a52",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 10813
+      "bytes": 11290
     },
     "cave/shared/transport.lua": {
       "hash": "2a7ecf22",
@@ -174,20 +174,20 @@
       "bytes": 2942
     },
     "cave/server/console.lua": {
-      "hash": "0759329e",
+      "hash": "797b4134",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 12432
+      "bytes": 12631
     },
     "cave/server/hub.lua": {
-      "hash": "4f671fa9",
+      "hash": "0cffaed8",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 183299
+      "bytes": 195796
     },
     "cave/server/worker.lua": {
       "hash": "72750c69",
@@ -254,12 +254,12 @@
       "bytes": 12551
     },
     "cave/os/app_store.lua": {
-      "hash": "730eb7e4",
+      "hash": "0cc009f6",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 28064
+      "bytes": 28359
     },
     "cave/os/files_app.lua": {
       "hash": "3be562a2",
@@ -278,12 +278,12 @@
       "bytes": 12291
     },
     "cave/os/os.lua": {
-      "hash": "709731ec",
+      "hash": "43a32049",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 54105
+      "bytes": 54787
     },
     "cave/chess/client_net.lua": {
       "hash": "14fb472d",
@@ -351,12 +351,12 @@
       "bytes": 20827
     },
     "cave/apps/messages.lua": {
-      "hash": "5d9ecdec",
+      "hash": "2f481989",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 39176
+      "bytes": 44728
     },
     "cave/apps/gps.lua": {
       "hash": "4ffaf507",
@@ -591,12 +591,12 @@
       "bytes": 39671
     },
     "cave/desktop/os.lua": {
-      "hash": "65a1884f",
+      "hash": "76656b9f",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 30656
+      "bytes": 30798
     },
     "cave/apps/uno.lua": {
       "hash": "7acdfbea",
@@ -646,14 +646,30 @@
       ],
       "bytes": 10482
     },
+    "cave/apps/music.lua": {
+      "hash": "6b9a1c4b",
+      "targets": [
+        "full",
+        "pocket"
+      ],
+      "bytes": 91558
+    },
+    "cave/server/music_box.lua": {
+      "hash": "62beeff2",
+      "targets": [
+        "full",
+        "server"
+      ],
+      "bytes": 31421
+    },
     "startup.lua": {
-      "hash": "5ce4d47e",
+      "hash": "56f4cf26",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 3770
+      "bytes": 3902
     },
     "apps.json": {
       "hash": "79b5692d",

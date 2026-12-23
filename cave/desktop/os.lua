@@ -55,6 +55,7 @@ local FOLDERS = {
             { id = "market", label = "Market", desc = "WTB/WTS/Jobs", bg = colors.orange, fg = colors.black, mod = "cave.apps.market" },
             { id = "directory", label = "People", desc = "Online & ranks", bg = colors.purple, fg = colors.white, mod = "cave.apps.directory" },
             { id = "sketch", label = "Sketchpad", desc = "12x8 doodles", bg = colors.magenta, fg = colors.white, mod = "cave.apps.sketch" },
+            { id = "music", label = "CaveMusic", desc = "Stream & playlists", bg = colors.cyan, fg = colors.black, mod = "cave.apps.music" },
         },
     },
     {

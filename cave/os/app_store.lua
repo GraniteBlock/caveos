@@ -22,6 +22,7 @@ AppStore.FEATURED_APPS = {
     { id = "casino", name = "CaveTable", label = "Table", version = config.version, description = "CoinFlip, Dice, Slots", category = "Games", module = "cave.apps.casino", builtin = true },
     { id = "blackjack", name = "Blackjack", label = "Cards", version = config.version, description = "Classic 21 (CC or Chips)", category = "Games", module = "cave.apps.blackjack", builtin = true },
     { id = "sketch", name = "Sketchpad", label = "Sketch", version = config.version, description = "12x8 draw + send doodles", category = "Create", module = "cave.apps.sketch", builtin = true },
+    { id = "music", name = "CaveMusic", label = "Music", version = config.version, description = "DFPWM stream & playlists", category = "Media", module = "cave.apps.music", builtin = true },
 }
 
 AppStore.ALL_APPS = {
@@ -44,6 +45,7 @@ AppStore.ALL_APPS = {
     { id = "tables", name = "Tables", category = "Games", description = "Link CaveTable screens" },
     { id = "shop", name = "Shops", category = "Social", description = "Verified stores & drones", shopkeepOnly = true },
     { id = "sketch", name = "Sketchpad", category = "Create", description = "12x8 draw & send doodle" },
+    { id = "music", name = "CaveMusic", category = "Media", description = "Stream DFPWM & playlists" },
     { id = "coins", name = "CaveCoins", category = "Extras", description = "EXP wallet & ledger" },
     { id = "status", name = "Hub Status", category = "Tools", description = "Server status & update" },
     { id = "themes", name = "Themes", category = "Tools", description = "Colors & palette editor" },

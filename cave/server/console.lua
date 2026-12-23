@@ -202,6 +202,8 @@ function Console.draw(target, state)
         y = y + 1
         writeLine(target, y, "  Password: " .. (state.expHasPassword and "SET (salted hash)" or "NOT SET  (press [X])"), state.expHasPassword and okCol or errCol, bg)
         y = y + 1
+        writeLine(target, y, "  Setup PW: " .. (state.setupHasPassword and "SET (gates install)" or "NOT SET  (press [I])"), state.setupHasPassword and okCol or errCol, bg)
+        y = y + 1
         writeLine(target, y, string.format("  Supply:   C$%d minted   |   Owner: %s", math.floor(state.totalMinted or 0), tostring(state.ownerUsername or "Granite")), fg, bg)
         y = y + 2
         if y < h then
@@ -221,7 +223,7 @@ function Console.draw(target, state)
                 end
             end
         end
-        writeLine(target, h, " [E]Toggle [X]SetPw [C]SetCoins [1-5]Tab [Q]Quit", fg, barBg)
+        writeLine(target, h, " [E]Toggle [X]ExpPw [I]SetupPw [C]Coins [1-5]Tab [Q]Quit", fg, barBg)
         return
     end
 

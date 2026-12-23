@@ -1,0 +1,887 @@
+-- cave/server/music_box.lua
+-- CaveMusic Bluetooth Speaker Box (Role 9).
+-- Attach a Speaker (direct or wired cable) + Ender Modem (or Wireless Modem).
+-- Players within range (default 10 blocks via GPS, or 4-digit PIN when GPS
+-- is unavailable) can connect from CaveMusic to stream and remote-control audio.
+
+local Storage = require("cave.shared.storage")
+local Transport = require("cave.shared.transport")
+
+local MusicBox = {}
+
+MusicBox.PROTOCOL = "cave_music_box"
+local CONFIG_PATH = "/cave_data/music_box.tbl"
+local DFPWM_BYTES_PER_SEC = 6000
+local CHUNK_SIZE = 16 * 1024
+local MAX_QUEUE = 200
+local LOOP_MODES = { "off", "queue", "song" }
+
+local function clamp(v, lo, hi)
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
+local function trim(s)
+    if type(s) ~= "string" then return "" end
+    return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function trunc(s, n)
+    s = tostring(s or "")
+    if n <= 0 then return "" end
+    if #s <= n then return s end
+    if n <= 2 then return s:sub(1, n) end
+    return s:sub(1, n - 2) .. ".."
+end
+
+local function padRight(s, n)
+    s = trunc(s, n)
+    if #s < n then return s .. string.rep(" ", n - #s) end
+    return s
+end
+
+local function fmtTime(sec)
+    sec = math.max(0, math.floor(tonumber(sec) or 0))
+    local m = math.floor(sec / 60)
+    local s = sec % 60
+    return string.format("%d:%02d", m, s)
+end
+
+local function isValidHttpUrl(url)
+    if type(url) ~= "string" then return false end
+    return trim(url):match("^https?://.+") ~= nil
+end
+
+local function makePin()
+    local seed = (os.getComputerID() * 131 + math.floor(os.clock() * 1000)) % 9000
+    return string.format("%04d", 1000 + seed)
+end
+
+local function loadConfig()
+    local d = Storage.loadTable(CONFIG_PATH, nil)
+    if type(d) ~= "table" then d = {} end
+    if type(d.name) ~= "string" or trim(d.name) == "" then
+        d.name = "CaveBox-" .. tostring(os.getComputerID())
+    end
+    d.name = trunc(trim(d.name), 22)
+    d.range = clamp(tonumber(d.range) or 10, 2, 64)
+    d.volume = clamp(tonumber(d.volume) or 1.0, 0.0, 3.0)
+    if d.loop ~= "off" and d.loop ~= "queue" and d.loop ~= "song" then
+        d.loop = "off"
+    end
+    d.shuffle = (d.shuffle == true)
+    if type(d.pin) ~= "string" or #d.pin ~= 4 then
+        d.pin = makePin()
+    end
+    if tonumber(d.x) and tonumber(d.y) and tonumber(d.z) then
+        d.x = tonumber(d.x)
+        d.y = tonumber(d.y)
+        d.z = tonumber(d.z)
+    else
+        d.x, d.y, d.z = nil, nil, nil
+    end
+    return d
+end
+
+local function saveConfig(cfg)
+    return Storage.saveTable(CONFIG_PATH, cfg)
+end
+
+local function findSpeakers()
+    local list = {}
+    if not peripheral or not peripheral.find then return list end
+    local found = { peripheral.find("speaker") }
+    for i = 1, #found do
+        local s = found[i]
+        if type(s) == "table" and type(s.playAudio) == "function" then
+            list[#list + 1] = s
+        end
+    end
+    return list
+end
+
+local function stopAllSpeakers(speakers)
+    for i = 1, #speakers do
+        if type(speakers[i].stop) == "function" then
+            pcall(speakers[i].stop)
+        end
+    end
+end
+
+local function makeDecoder()
+    local ok, dfpwm = pcall(require, "cc.audio.dfpwm")
+    if ok and type(dfpwm) == "table" and type(dfpwm.make_decoder) == "function" then
+        return dfpwm.make_decoder()
+    end
+    return nil
+end
+
+local function extractContentLength(resp)
+    if not resp or type(resp.getResponseHeaders) ~= "function" then return nil end
+    local ok, hdrs = pcall(resp.getResponseHeaders)
+    if not ok or type(hdrs) ~= "table" then return nil end
+    for k, v in pairs(hdrs) do
+        if tostring(k):lower() == "content-length" then
+            local n = tonumber(v)
+            if n and n > 0 then return n end
+        end
+    end
+    return nil
+end
+
+local function calcDist(ax, ay, az, bx, by, bz)
+    if not (tonumber(ax) and tonumber(ay) and tonumber(az) and tonumber(bx) and tonumber(by) and tonumber(bz)) then
+        return nil
+    end
+    local dx = ax - bx
+    local dy = ay - by
+    local dz = az - bz
+    return math.sqrt(dx * dx + dy * dy + dz * dz)
+end
+
+local function tryAutoGps(cfg)
+    if not gps or not gps.locate then return false end
+    local ok, x, y, z = pcall(gps.locate, 1.5)
+    if ok and tonumber(x) and tonumber(y) and tonumber(z) then
+        cfg.x = math.floor(x * 10 + 0.5) / 10
+        cfg.y = math.floor(y * 10 + 0.5) / 10
+        cfg.z = math.floor(z * 10 + 0.5) / 10
+        saveConfig(cfg)
+        return true
+    end
+    return false
+end
+
+local function openModems()
+    local opened = {}
+    if not peripheral or not peripheral.getNames or not rednet then return opened end
+    for _, name in ipairs(peripheral.getNames()) do
+        if peripheral.getType(name) == "modem" then
+            local ok = pcall(rednet.open, name)
+            if ok then opened[#opened + 1] = name end
+        end
+    end
+    return opened
+end
+
+local function cleanTrack(t)
+    if type(t) ~= "table" or not isValidHttpUrl(t.url) then return nil end
+    return {
+        id = tostring(t.id or Storage.randomId("bt")),
+        title = trunc(trim(t.title or "Track"), 40),
+        artist = trunc(trim(t.artist or ""), 28),
+        url = trim(t.url),
+        duration = tonumber(t.duration),
+    }
+end
+
+function MusicBox.run()
+    local cfg = loadConfig()
+    local speakers = findSpeakers()
+    local decoder = makeDecoder()
+    local modems = openModems()
+    if #modems == 0 then
+        Transport.ensureModem()
+        modems = openModems()
+    end
+
+    if not cfg.x then
+        tryAutoGps(cfg)
+    end
+    saveConfig(cfg)
+
+    local state = {
+        queue = {},
+        qIndex = 0,
+        status = "stopped", -- "stopped" | "loading" | "playing" | "paused" | "error"
+        statusMsg = "",
+        resp = nil,
+        activeUrl = nil,
+        pendingBuf = nil,
+        waitingSpeaker = false,
+        eof = false,
+        bytesRead = 0,
+        totalBytes = nil,
+        loadTimer = nil,
+        controllerID = nil,
+        controllerName = nil,
+        controllerSeen = 0,
+        notice = (#speakers == 0 and "Attach a Speaker!") or (#modems == 0 and "Attach Ender Modem!") or "Ready for Bluetooth pair",
+    }
+
+    local running = true
+
+    local function currentTrack()
+        if state.qIndex >= 1 and state.qIndex <= #state.queue then
+            return state.queue[state.qIndex]
+        end
+        return nil
+    end
+
+    local function buildStatusPayload()
+        local trk = currentTrack()
+        local qPreview = {}
+        local limit = math.min(#state.queue, 40)
+        for i = 1, limit do
+            local q = state.queue[i]
+            qPreview[#qPreview + 1] = { id = q.id, title = q.title, artist = q.artist, url = q.url, duration = q.duration }
+        end
+        return {
+            cmd = "status",
+            boxID = os.getComputerID(),
+            name = cfg.name,
+            range = cfg.range,
+            x = cfg.x, y = cfg.y, z = cfg.z,
+            hasGps = (cfg.x ~= nil),
+            speakers = #speakers,
+            status = state.status,
+            statusMsg = state.statusMsg,
+            title = trk and trk.title or "",
+            artist = trk and trk.artist or "",
+            url = trk and trk.url or "",
+            elapsed = state.bytesRead / DFPWM_BYTES_PER_SEC,
+            total = state.totalBytes and (state.totalBytes / DFPWM_BYTES_PER_SEC) or nil,
+            volume = cfg.volume,
+            loop = cfg.loop,
+            shuffle = cfg.shuffle,
+            qIndex = state.qIndex,
+            qLen = #state.queue,
+            queue = qPreview,
+            controller = state.controllerName or "",
+        }
+    end
+
+    local function sendStatus(targetID)
+        if not rednet or not rednet.isOpen or not rednet.isOpen() then return end
+        local id = targetID or state.controllerID
+        if id then
+            pcall(rednet.send, id, buildStatusPayload(), MusicBox.PROTOCOL)
+        end
+    end
+
+    local function closeStream()
+        if state.resp then
+            pcall(state.resp.close)
+            state.resp = nil
+        end
+        state.activeUrl = nil
+        state.pendingBuf = nil
+        state.waitingSpeaker = false
+        state.eof = false
+        state.loadTimer = nil
+    end
+
+    local function stopPlayback()
+        closeStream()
+        stopAllSpeakers(speakers)
+        state.status = "stopped"
+        state.bytesRead = 0
+        state.totalBytes = nil
+        sendStatus()
+    end
+
+    local function pushPending()
+        if not state.pendingBuf then return true end
+        if #speakers == 0 then return true end
+        local ok, accepted = pcall(speakers[1].playAudio, state.pendingBuf, cfg.volume)
+        if not ok then
+            speakers = findSpeakers()
+            if #speakers == 0 then
+                state.status = "error"
+                state.statusMsg = "Speaker lost"
+                closeStream()
+                sendStatus()
+                return false
+            end
+            return false
+        end
+        if not accepted then
+            state.waitingSpeaker = true
+            return false
+        end
+        for i = 2, #speakers do
+            pcall(speakers[i].playAudio, state.pendingBuf, cfg.volume)
+        end
+        state.pendingBuf = nil
+        state.waitingSpeaker = false
+        return true
+    end
+
+    local function pumpAudio()
+        if state.status ~= "playing" or not state.resp then return end
+        if #speakers == 0 then
+            speakers = findSpeakers()
+            if #speakers == 0 then
+                state.status = "error"
+                state.statusMsg = "No speaker attached"
+                closeStream()
+                sendStatus()
+                return
+            end
+        end
+        if not decoder then
+            decoder = makeDecoder()
+            if not decoder then
+                state.status = "error"
+                state.statusMsg = "No DFPWM decoder"
+                closeStream()
+                sendStatus()
+                return
+            end
+        end
+        if state.pendingBuf then
+            if not pushPending() then return end
+        end
+        if state.eof then return "eof" end
+        local okR, chunk = pcall(state.resp.read, CHUNK_SIZE)
+        if not okR then
+            state.status = "error"
+            state.statusMsg = "Stream read error"
+            closeStream()
+            sendStatus()
+            return
+        end
+        if not chunk or #chunk == 0 then
+            state.eof = true
+            return "eof"
+        end
+        state.bytesRead = state.bytesRead + #chunk
+        local okD, buf = pcall(decoder, chunk)
+        if not okD or not buf then
+            state.status = "error"
+            state.statusMsg = "Bad DFPWM data"
+            closeStream()
+            sendStatus()
+            return
+        end
+        state.pendingBuf = buf
+        pushPending()
+    end
+
+    local function startTrackAt(idx)
+        if idx < 1 or idx > #state.queue then
+            stopPlayback()
+            return
+        end
+        local trk = state.queue[idx]
+        state.qIndex = idx
+        closeStream()
+        stopAllSpeakers(speakers)
+        state.bytesRead = 0
+        state.totalBytes = trk.duration and (trk.duration * DFPWM_BYTES_PER_SEC) or nil
+        state.statusMsg = ""
+
+        speakers = findSpeakers()
+        if #speakers == 0 then
+            state.status = "error"
+            state.statusMsg = "No speaker attached"
+            sendStatus()
+            return
+        end
+        if not http or not http.request then
+            state.status = "error"
+            state.statusMsg = "HTTP API disabled"
+            sendStatus()
+            return
+        end
+        if not isValidHttpUrl(trk.url) then
+            state.status = "error"
+            state.statusMsg = "Invalid URL"
+            sendStatus()
+            return
+        end
+
+        decoder = makeDecoder()
+        local okReq = pcall(http.request, { url = trk.url, binary = true })
+        if not okReq then
+            state.status = "error"
+            state.statusMsg = "HTTP request blocked"
+            sendStatus()
+            return
+        end
+        state.activeUrl = trk.url
+        state.status = "loading"
+        state.loadTimer = os.startTimer(12)
+        sendStatus()
+    end
+
+    local function playNext(auto)
+        if #state.queue == 0 then
+            stopPlayback()
+            return
+        end
+        if auto and cfg.loop == "song" and state.qIndex >= 1 then
+            startTrackAt(state.qIndex)
+            return
+        end
+        if cfg.shuffle and #state.queue > 1 then
+            local nxt = state.qIndex
+            local tries = 0
+            while nxt == state.qIndex and tries < 10 do
+                nxt = math.random(1, #state.queue)
+                tries = tries + 1
+            end
+            startTrackAt(nxt)
+            return
+        end
+        if state.qIndex < #state.queue then
+            startTrackAt(state.qIndex + 1)
+        elseif cfg.loop == "queue" or not auto then
+            startTrackAt(1)
+        else
+            stopPlayback()
+            state.statusMsg = "End of queue"
+            sendStatus()
+        end
+    end
+
+    local function playPrev()
+        if #state.queue == 0 then return end
+        if state.bytesRead > DFPWM_BYTES_PER_SEC * 3 then
+            startTrackAt(state.qIndex)
+        elseif state.qIndex > 1 then
+            startTrackAt(state.qIndex - 1)
+        else
+            startTrackAt(#state.queue)
+        end
+    end
+
+    local function togglePlayPause()
+        if state.status == "playing" then
+            state.status = "paused"
+            stopAllSpeakers(speakers)
+            sendStatus()
+        elseif state.status == "paused" then
+            state.status = "playing"
+            state.waitingSpeaker = false
+            sendStatus()
+            local r = pumpAudio()
+            if r == "eof" then playNext(true) end
+        elseif state.status == "loading" then
+            stopPlayback()
+        elseif #state.queue > 0 then
+            startTrackAt(state.qIndex >= 1 and state.qIndex or 1)
+        end
+    end
+
+    local function checkAccess(msg, allowDirectRange)
+        local dist = nil
+        if cfg.x ~= nil and tonumber(msg.x) and tonumber(msg.y) and tonumber(msg.z) then
+            dist = calcDist(cfg.x, cfg.y, cfg.z, tonumber(msg.x), tonumber(msg.y), tonumber(msg.z))
+            if dist <= cfg.range then
+                return true, dist, "gps"
+            end
+            return false, dist, "out_of_range"
+        end
+        if allowDirectRange and tonumber(msg.directDist) and tonumber(msg.directDist) <= cfg.range then
+            return true, tonumber(msg.directDist), "modem"
+        end
+        if type(msg.pin) == "string" and msg.pin == cfg.pin then
+            return true, dist, "pin"
+        end
+        return false, dist, (cfg.x == nil) and "need_pin" or "need_gps"
+    end
+
+    local function handleMessage(senderID, msg)
+        if type(msg) ~= "table" then return end
+        local cmd = msg.cmd
+
+        if cmd == "discover" then
+            local dist = calcDist(cfg.x, cfg.y, cfg.z, tonumber(msg.x), tonumber(msg.y), tonumber(msg.z))
+            local inRange = (dist ~= nil and dist <= cfg.range)
+            local trk = currentTrack()
+            pcall(rednet.send, senderID, {
+                cmd = "discover_reply",
+                boxID = os.getComputerID(),
+                name = cfg.name,
+                range = cfg.range,
+                x = cfg.x, y = cfg.y, z = cfg.z,
+                hasGps = (cfg.x ~= nil),
+                dist = dist,
+                inRange = inRange,
+                needsPin = (cfg.x == nil) or (not inRange and dist == nil),
+                speakers = #speakers,
+                status = state.status,
+                title = trk and trk.title or "",
+                volume = cfg.volume,
+                controller = state.controllerName or "",
+            }, MusicBox.PROTOCOL)
+            return
+        end
+
+        if cmd == "pair" then
+            local ok, dist, reason = checkAccess(msg, true)
+            if not ok then
+                local errText = "Out of range"
+                if reason == "out_of_range" and dist then
+                    errText = string.format("Too far (%.1fm > %dm)", dist, cfg.range)
+                elseif reason == "need_pin" then
+                    errText = "Enter 4-digit Box PIN"
+                elseif reason == "need_gps" then
+                    errText = "No GPS fix (use PIN)"
+                end
+                pcall(rednet.send, senderID, { cmd = "pair_result", ok = false, reason = reason, error = errText, dist = dist }, MusicBox.PROTOCOL)
+                return
+            end
+            state.controllerID = senderID
+            state.controllerName = trunc(trim(msg.from or ("PC #" .. senderID)), 16)
+            state.controllerSeen = os.clock()
+            state.notice = "Connected: " .. state.controllerName
+            pcall(rednet.send, senderID, {
+                cmd = "pair_result",
+                ok = true,
+                boxID = os.getComputerID(),
+                name = cfg.name,
+                range = cfg.range,
+                dist = dist,
+                via = reason,
+                state = buildStatusPayload(),
+            }, MusicBox.PROTOCOL)
+            return
+        end
+
+        if cmd == "unpair" then
+            if state.controllerID == senderID then
+                state.controllerID = nil
+                state.controllerName = nil
+                state.notice = "Device disconnected"
+            end
+            return
+        end
+
+        -- Control commands: require active controller (or matching range/PIN check)
+        if state.controllerID ~= senderID then
+            local ok = checkAccess(msg, false)
+            if not ok then return end
+            state.controllerID = senderID
+            state.controllerName = trunc(trim(msg.from or ("PC #" .. senderID)), 16)
+        end
+        state.controllerSeen = os.clock()
+
+        if cmd == "status_request" then
+            sendStatus(senderID)
+        elseif cmd == "load_queue" then
+            local newQ = {}
+            if type(msg.queue) == "table" then
+                for i = 1, math.min(#msg.queue, MAX_QUEUE) do
+                    local c = cleanTrack(msg.queue[i])
+                    if c then newQ[#newQ + 1] = c end
+                end
+            end
+            if #newQ > 0 then
+                state.queue = newQ
+                local idx = clamp(math.floor(tonumber(msg.index) or 1), 1, #state.queue)
+                if msg.volume ~= nil then cfg.volume = clamp(tonumber(msg.volume) or cfg.volume, 0.0, 3.0) end
+                if msg.loop == "off" or msg.loop == "queue" or msg.loop == "song" then cfg.loop = msg.loop end
+                if msg.shuffle ~= nil then cfg.shuffle = (msg.shuffle == true) end
+                saveConfig(cfg)
+                startTrackAt(idx)
+                state.notice = "Streaming from " .. (state.controllerName or "phone")
+            end
+        elseif cmd == "add_track" then
+            local c = cleanTrack(msg.track)
+            if c and #state.queue < MAX_QUEUE then
+                state.queue[#state.queue + 1] = c
+                if msg.playNow or state.qIndex == 0 then
+                    startTrackAt(#state.queue)
+                else
+                    sendStatus(senderID)
+                end
+            end
+        elseif cmd == "play" then
+            if state.status == "paused" then togglePlayPause()
+            elseif msg.index then startTrackAt(clamp(math.floor(tonumber(msg.index) or 1), 1, #state.queue))
+            elseif #state.queue > 0 then startTrackAt(state.qIndex >= 1 and state.qIndex or 1)
+            end
+        elseif cmd == "pause" then
+            if state.status == "playing" then togglePlayPause() end
+        elseif cmd == "toggle" then
+            togglePlayPause()
+        elseif cmd == "stop" then
+            stopPlayback()
+        elseif cmd == "next" then
+            playNext(false)
+        elseif cmd == "prev" then
+            playPrev()
+        elseif cmd == "volume" then
+            cfg.volume = clamp(math.floor((tonumber(msg.volume) or cfg.volume) * 100 + 0.5) / 100, 0.0, 3.0)
+            saveConfig(cfg)
+            sendStatus(senderID)
+        elseif cmd == "loop" then
+            if msg.loop == "off" or msg.loop == "queue" or msg.loop == "song" then
+                cfg.loop = msg.loop
+                saveConfig(cfg)
+                sendStatus(senderID)
+            end
+        elseif cmd == "shuffle" then
+            cfg.shuffle = (msg.shuffle == true)
+            saveConfig(cfg)
+            sendStatus(senderID)
+        elseif cmd == "jump" then
+            local i = math.floor(tonumber(msg.index) or 0)
+            if state.queue[i] then startTrackAt(i) end
+        elseif cmd == "remove" then
+            local i = math.floor(tonumber(msg.index) or 0)
+            if state.queue[i] then
+                table.remove(state.queue, i)
+                if #state.queue == 0 then
+                    state.qIndex = 0
+                    stopPlayback()
+                elseif i == state.qIndex then
+                    state.qIndex = math.min(i, #state.queue)
+                    if state.status == "playing" or state.status == "loading" then
+                        startTrackAt(state.qIndex)
+                    end
+                elseif i < state.qIndex then
+                    state.qIndex = state.qIndex - 1
+                end
+                sendStatus(senderID)
+            end
+        elseif cmd == "clear" then
+            state.queue = {}
+            state.qIndex = 0
+            stopPlayback()
+        end
+    end
+
+    local function draw()
+        local w, h = term.getSize()
+        local bg = colors.black
+        local panel = colors.gray
+        local accent = colors.cyan
+        local fg = colors.white
+        local muted = colors.lightGray
+
+        term.setBackgroundColor(bg)
+        term.clear()
+
+        -- Header
+        term.setCursorPos(1, 1)
+        term.setBackgroundColor(panel)
+        term.setTextColor(accent)
+        term.write(padRight(" CaveMusic Box  [" .. cfg.name .. "]", w))
+
+        local function line(y, label, val, valCol)
+            if y >= h then return end
+            term.setCursorPos(2, y)
+            term.setBackgroundColor(bg)
+            term.setTextColor(muted)
+            term.write(label)
+            term.setTextColor(valCol or fg)
+            term.write(trunc(tostring(val), w - #label - 2))
+        end
+
+        line(3, "Status:   ", state.status:upper() .. (state.statusMsg ~= "" and (" (" .. state.statusMsg .. ")") or ""),
+            state.status == "playing" and colors.lime or (state.status == "error" and colors.red or colors.yellow))
+        line(4, "Speakers: ", #speakers > 0 and (#speakers .. " ready") or "NONE ATTACHED!",
+            #speakers > 0 and colors.lime or colors.red)
+        line(5, "Modem:    ", #modems > 0 and ("Ready (" .. #modems .. ")") or "NONE ATTACHED!",
+            #modems > 0 and colors.lime or colors.red)
+        local gpsTxt = cfg.x and string.format("%.0f, %.0f, %.0f (range %dm)", cfg.x, cfg.y, cfg.z, cfg.range)
+            or ("No GPS (use PIN to pair)")
+        line(6, "Location: ", gpsTxt, cfg.x and colors.cyan or colors.yellow)
+        line(7, "Pair PIN: ", cfg.pin .. "  (ID #" .. os.getComputerID() .. ")", colors.lime)
+        line(8, "Device:   ", state.controllerName or "Waiting for CaveMusic...", state.controllerName and colors.lime or muted)
+
+        -- Now Playing Card
+        local trk = currentTrack()
+        for y = 10, 13 do
+            if y < h - 1 then
+                term.setCursorPos(2, y)
+                term.setBackgroundColor(panel)
+                term.write(string.rep(" ", math.max(1, w - 2)))
+            end
+        end
+        if h >= 15 then
+            term.setCursorPos(3, 10)
+            term.setBackgroundColor(panel)
+            term.setTextColor(accent)
+            term.write(trunc(trk and trk.title or "Nothing playing", w - 4))
+            term.setCursorPos(3, 11)
+            term.setTextColor(muted)
+            term.write(trunc(trk and (trk.artist ~= "" and trk.artist or trk.url) or "Connect within " .. cfg.range .. "m on your phone", w - 4))
+
+            local elapsed = state.bytesRead / DFPWM_BYTES_PER_SEC
+            local barW = math.max(8, w - 18)
+            local ratio = 0
+            local right = "STREAM"
+            if state.totalBytes and state.totalBytes > 0 then
+                ratio = clamp(state.bytesRead / state.totalBytes, 0, 1)
+                right = fmtTime(state.totalBytes / DFPWM_BYTES_PER_SEC)
+            elseif state.status == "playing" then
+                ratio = (elapsed % 30) / 30
+            end
+            local filled = math.floor(barW * ratio + 0.5)
+            term.setCursorPos(3, 12)
+            term.setTextColor(colors.lime)
+            term.write(string.rep("=", filled))
+            term.setTextColor(colors.lightGray)
+            term.write(string.rep("-", math.max(0, barW - filled)))
+            term.setTextColor(fg)
+            term.write(" " .. fmtTime(elapsed) .. "/" .. right)
+
+            term.setCursorPos(3, 13)
+            term.setTextColor(colors.yellow)
+            term.write(string.format("Vol: %d%%   Loop: %s   Shf: %s   Q: %d/%d",
+                math.floor(cfg.volume * 100 + 0.5),
+                cfg.loop:upper(),
+                cfg.shuffle and "ON" or "OF",
+                state.qIndex, #state.queue))
+        end
+
+        if h >= 17 then
+            line(15, "Note: ", state.notice, muted)
+        end
+
+        term.setCursorPos(1, h)
+        term.setBackgroundColor(panel)
+        term.setTextColor(muted)
+        term.write(padRight(" [Spc]Pause [N]Next [S]Stop [+/-]Vol [C]Cfg [Q]Quit", w))
+    end
+
+    local function configMenu()
+        term.setBackgroundColor(colors.black)
+        term.clear()
+        term.setCursorPos(1, 1)
+        term.setTextColor(colors.cyan)
+        print("=== CaveMusic Box Config ===")
+        term.setTextColor(colors.white)
+        print("")
+        write("Box Name [" .. cfg.name .. "]: ")
+        local nm = trim(read())
+        if nm ~= "" then cfg.name = trunc(nm, 22) end
+
+        write("Range in blocks [" .. cfg.range .. "]: ")
+        local rg = tonumber(read())
+        if rg then cfg.range = clamp(math.floor(rg), 2, 64) end
+
+        write("New 4-digit PIN [" .. cfg.pin .. "]: ")
+        local pn = trim(read())
+        if pn:match("^%d%d%d%d$") then cfg.pin = pn end
+
+        write("Refresh GPS coords? [y/N]: ")
+        local gf = trim(read()):lower()
+        if gf == "y" then
+            if tryAutoGps(cfg) then
+                print("GPS updated: " .. cfg.x .. ", " .. cfg.y .. ", " .. cfg.z)
+            else
+                print("No GPS signal. Enter coords manually or blank to skip:")
+                write("X: "); local mx = tonumber(read())
+                write("Y: "); local my = tonumber(read())
+                write("Z: "); local mz = tonumber(read())
+                if mx and my and mz then
+                    cfg.x, cfg.y, cfg.z = mx, my, mz
+                    print("Manual coords saved!")
+                end
+            end
+            os.sleep(1.0)
+        end
+        saveConfig(cfg)
+        state.notice = "Config saved"
+    end
+
+    local hbTimer = os.startTimer(0.5)
+
+    local function loop()
+        while running do
+            draw()
+            local ev, p1, p2, p3 = os.pullEvent()
+
+            if ev == "rednet_message" then
+                local senderID, msg, proto = p1, p2, p3
+                if proto == MusicBox.PROTOCOL then
+                    handleMessage(senderID, msg)
+                end
+
+            elseif ev == "speaker_audio_empty" then
+                if state.status == "playing" then
+                    state.waitingSpeaker = false
+                    local r = pumpAudio()
+                    if r == "eof" then playNext(true) end
+                end
+
+            elseif ev == "http_success" then
+                local url, handle = p1, p2
+                if state.activeUrl and url == state.activeUrl then
+                    state.resp = handle
+                    state.loadTimer = nil
+                    state.bytesRead = 0
+                    local len = extractContentLength(handle)
+                    if len and len > 0 then state.totalBytes = len end
+                    state.eof = false
+                    state.pendingBuf = nil
+                    state.waitingSpeaker = false
+                    state.status = "playing"
+                    sendStatus()
+                    local r = pumpAudio()
+                    if r == "eof" then playNext(true) end
+                else
+                    pcall(handle.close)
+                end
+
+            elseif ev == "http_failure" then
+                local url, errMsg = p1, p2
+                if state.activeUrl and url == state.activeUrl then
+                    closeStream()
+                    state.status = "error"
+                    state.statusMsg = trunc(errMsg or "HTTP failed", 24)
+                    sendStatus()
+                end
+
+            elseif ev == "timer" then
+                if p1 == hbTimer then
+                    if state.status == "playing" and not state.waitingSpeaker then
+                        local r = pumpAudio()
+                        if r == "eof" then playNext(true) end
+                    end
+                    if state.controllerID then
+                        sendStatus(state.controllerID)
+                    end
+                    hbTimer = os.startTimer(0.5)
+                elseif state.loadTimer and p1 == state.loadTimer then
+                    if state.status == "loading" then
+                        closeStream()
+                        state.status = "error"
+                        state.statusMsg = "Connect timeout"
+                        sendStatus()
+                    end
+                end
+
+            elseif ev == "peripheral" or ev == "peripheral_detach" then
+                speakers = findSpeakers()
+                modems = openModems()
+
+            elseif ev == "key" then
+                if p1 == keys.space then togglePlayPause() end
+            elseif ev == "char" then
+                local ch = tostring(p1):lower()
+                if ch == "q" then running = false
+                elseif ch == "n" then playNext(false)
+                elseif ch == "b" then playPrev()
+                elseif ch == "s" then stopPlayback()
+                elseif ch == "+" or ch == "=" then
+                    cfg.volume = clamp(math.floor((cfg.volume + 0.1) * 100 + 0.5) / 100, 0.0, 3.0)
+                    saveConfig(cfg); sendStatus()
+                elseif ch == "-" or ch == "_" then
+                    cfg.volume = clamp(math.floor((cfg.volume - 0.1) * 100 + 0.5) / 100, 0.0, 3.0)
+                    saveConfig(cfg); sendStatus()
+                elseif ch == "l" then
+                    local cur = 1
+                    for i = 1, #LOOP_MODES do if LOOP_MODES[i] == cfg.loop then cur = i end end
+                    cfg.loop = LOOP_MODES[(cur % #LOOP_MODES) + 1]
+                    saveConfig(cfg); sendStatus()
+                elseif ch == "c" then
+                    configMenu()
+                end
+            end
+        end
+    end
+
+    local ok, err = pcall(loop)
+    closeStream()
+    stopAllSpeakers(speakers)
+    if not ok then error(err, 0) end
+end
+
+return MusicBox

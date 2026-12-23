@@ -556,6 +556,25 @@ local function buildIconList(role, isShopkeep)
                 "............",
             },
         },
+        {
+            id = "music",
+            module = "cave.apps.music",
+            label = "Music",
+            hint = "CaveMusic Player",
+            bg = colors.cyan,
+            fg = colors.black,
+            art = {
+                ".....######.",
+                ".....######.",
+                ".....##..##.",
+                ".....##..##.",
+                ".....##..##.",
+                "..#####..##.",
+                "..#####.###.",
+                "...###..###.",
+                "............",
+            },
+        },
     }
     if canShop then
         BUILTIN_EXTRAS[#BUILTIN_EXTRAS + 1] = {
@@ -697,10 +716,10 @@ local function buildHomeEntries(allIcons)
         }
     end
 
-    local social = collect({ "gps", "shop", "market", "directory", "sketch" })
+    local social = collect({ "gps", "shop", "market", "directory", "sketch", "music" })
     if #social > 0 then
         entries[#entries + 1] = {
-            id = "folder:social", isFolder = true, label = "Social", hint = "Social & Map (" .. #social .. ")",
+            id = "folder:social", isFolder = true, label = "Social", hint = "Social & Media (" .. #social .. ")",
             bg = colors.cyan, fg = colors.white, art = FOLDER_ART, apps = social,
         }
     end
@@ -976,6 +995,8 @@ function CaveOS.run()
             runModule("Nearby Tables", "cave.apps.tables", function(m) m.run(settings, theme) end)
         elseif app.id == "kiosk" then
             runModule("CaveTable Tabletop", "cave.casino.kiosk", function(m) m.run() end)
+        elseif app.id == "music" then
+            runModule("CaveMusic", "cave.apps.music", function(m) m.run(settings, theme) end)
         elseif app.id == "directory" then
             runModule("People Online", "cave.apps.directory", function(m) m.run(settings, theme) end)
         elseif app.id == "status" then

@@ -141,6 +141,8 @@ function Hub.run()
         expEnabled = true,
         expPasswordHash = nil,
         expPasswordSalt = nil,
+        setupPasswordHash = nil,
+        setupPasswordSalt = nil,
     })
     if type(adminState.ownerUsername) ~= "string" or adminState.ownerUsername == "" then adminState.ownerUsername = defaultOwner end
     if type(adminState.admins) ~= "table" then adminState.admins = {} end
@@ -169,6 +171,8 @@ function Hub.run()
     local pokerState = Poker.newState()
     local casinoTablesState = CasinoTables.newState()
     local shopsState = Shops and Shops.newState() or { byId = {}, byCode = {}, pending = {}, nextOrder = 1 }
+    local musicSharesState = Storage.loadTable(config.paths.serverMusicShares, { items = {} })
+    if type(musicSharesState.items) ~= "table" then musicSharesState.items = {} end
     local bootTime = Storage.nowEpoch()
     local lastChatAt = {}
     local lastGpsSaveAt = {}
@@ -381,6 +385,7 @@ function Hub.run()
         local function previewText(txt)
             local s = tostring(txt or "")
             if s:sub(1, 7) == "DOODLE:" then return "[Doodle]" end
+            if s:sub(1, 6) == "MUSIC:" then return "[Music]" end
             return s
         end
         out[#out + 1] = {
@@ -1136,6 +1141,16 @@ function Hub.run()
             saveAdmin()
             pushLog("Experimental password updated")
             return true, "Experimental password saved"
+        elseif action == "setup_set_password" then
+            if not actorIsOwner then return false, "Owner only" end
+            local pwTok = p.passwordToken
+            if type(pwTok) ~= "string" or #pwTok < 16 then return false, "Password too short" end
+            local hash, salt = Auth.hashForServer(pwTok)
+            adminState.setupPasswordHash = hash
+            adminState.setupPasswordSalt = salt
+            saveAdmin()
+            pushLog("CaveCorp Setup password updated")
+            return true, "Setup password saved"
         elseif action == "exp_toggle" then
             if not actorIsOwner then return false, "Owner only" end
             if not adminState.expPasswordHash or not adminState.expPasswordSalt then
@@ -1209,6 +1224,7 @@ function Hub.run()
             maintenance = adminState.maintenance,
             expEnabled = adminState.expEnabled,
             expHasPassword = (adminState.expPasswordHash ~= nil and adminState.expPasswordSalt ~= nil),
+            setupHasPassword = (adminState.setupPasswordHash ~= nil and adminState.setupPasswordSalt ~= nil),
             totalMinted = coinsState.totalMinted or 0,
             topCoins = (consoleView == "exp") and buildTopCoins(6) or nil,
             lobbies = Lobby.listSummaries(lobbies, Registry, sessions, Sessions),
@@ -1358,6 +1374,49 @@ function Hub.run()
                 games = Registry.list(),
                 workers = Cluster.countWorkers(cluster),
             }, { requestID = msg.requestID, success = true }))
+            return
+        end
+
+        if mtype == "setup_auth_verify" then
+            local hasPw = (adminState.setupPasswordHash ~= nil and adminState.setupPasswordSalt ~= nil)
+            if not hasPw then
+                ops.sendNet(senderID, Protocol.makeEnvelope("setup_auth_result", {
+                    ok = false,
+                    hasPassword = false,
+                    message = "No Setup Password set on Hub yet! Press [5] then [I] on the Hub.",
+                }, { requestID = msg.requestID, success = false }))
+                return
+            end
+            local nowS = Storage.nowEpoch()
+            local fk = "setup:" .. tostring(senderID)
+            local fi = loginFailures[fk]
+            if fi and fi.lockedUntil and nowS < fi.lockedUntil then
+                ops.sendNet(senderID, Protocol.makeEnvelope("setup_auth_result", {
+                    ok = false,
+                    hasPassword = true,
+                    message = "Too many attempts. Wait a few seconds.",
+                }, { requestID = msg.requestID, success = false }))
+                return
+            end
+            local pwTok = payload.passwordToken
+            if type(pwTok) == "string" and #pwTok >= 16 and Auth.verifyServer(pwTok, adminState.setupPasswordSalt, adminState.setupPasswordHash) then
+                loginFailures[fk] = nil
+                ops.pushLog("Authorized CaveCorp install from PC #" .. tostring(senderID))
+                ops.sendNet(senderID, Protocol.makeEnvelope("setup_auth_result", {
+                    ok = true,
+                    hasPassword = true,
+                    message = "Authorized",
+                }, { requestID = msg.requestID, success = true }))
+            else
+                local cnt = (fi and fi.count or 0) + 1
+                loginFailures[fk] = (cnt >= 5) and { count = 0, lockedUntil = nowS + 15000 } or { count = cnt, lockedUntil = nil }
+                ops.pushLog("Denied CaveCorp install from PC #" .. tostring(senderID))
+                ops.sendNet(senderID, Protocol.makeEnvelope("setup_auth_result", {
+                    ok = false,
+                    hasPassword = true,
+                    message = "Wrong CaveCorp Setup Password",
+                }, { requestID = msg.requestID, success = false }))
+            end
             return
         end
 
@@ -3123,6 +3182,181 @@ function Hub.run()
             return
         end
 
+        if mtype == "music_share_send" then
+            local targetRaw = type(payload.target) == "string" and payload.target:gsub("^%s+", ""):gsub("%s+$", "") or "all"
+            local targetLower = targetRaw:lower()
+            if targetLower == "" or targetLower == "everyone" then targetLower = "all" end
+            local kind = (payload.kind == "playlist") and "playlist" or "song"
+            local name = type(payload.name) == "string" and payload.name:gsub("^%s+", ""):gsub("%s+$", "") or ""
+            if name == "" then name = (kind == "playlist") and "Shared Playlist" or "Shared Song" end
+            name = name:sub(1, 40)
+            local item = {
+                id = Storage.randomId("msh"),
+                kind = kind,
+                from = session.username,
+                to = targetLower,
+                name = name,
+                at = Storage.nowEpoch(),
+            }
+            if kind == "playlist" then
+                local clean = {}
+                if type(payload.tracks) == "table" then
+                    for i = 1, math.min(#payload.tracks, 40) do
+                        local t = payload.tracks[i]
+                        if type(t) == "table" and type(t.url) == "string" and t.url:match("^https?://.+") then
+                            clean[#clean + 1] = {
+                                id = Storage.randomId("trk"),
+                                title = tostring(t.title or "Track"):sub(1, 40),
+                                artist = tostring(t.artist or ""):sub(1, 28),
+                                url = t.url:sub(1, 400),
+                            }
+                        end
+                    end
+                end
+                if #clean == 0 then
+                    ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "empty_playlist", "No valid tracks to share"))
+                    return
+                end
+                item.tracks = clean
+            else
+                local url = type(payload.url) == "string" and payload.url:gsub("^%s+", ""):gsub("%s+$", "") or ""
+                if not url:match("^https?://.+") then
+                    ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "bad_url", "Invalid http(s) URL"))
+                    return
+                end
+                item.url = url:sub(1, 400)
+                item.artist = type(payload.artist) == "string" and payload.artist:sub(1, 28) or ""
+            end
+            musicSharesState.items[#musicSharesState.items + 1] = item
+            while #musicSharesState.items > 150 do table.remove(musicSharesState.items, 1) end
+            Storage.saveTable(config.paths.serverMusicShares, musicSharesState)
+
+            -- Also post persistently into CaveOS Chats (Everyone or DM) as a tappable MUSIC: card
+            local shortTag = (kind == "playlist") and ("List:" .. name) or name
+            local chatText = "MUSIC:" .. item.id .. "|" .. shortTag:sub(1, 32)
+            local chatEntry = {
+                id = Storage.randomId("m"),
+                sender = session.username,
+                text = chatText,
+                at = item.at,
+            }
+            local msgThreadID = "global"
+            local msgThreadKind = "global"
+            local msgThreadName = "Everyone"
+            if targetLower == "all" then
+                chatEntry.threadID = "global"
+                chatHistory[#chatHistory + 1] = chatEntry
+                if #chatHistory > 60 then table.remove(chatHistory, 1) end
+                Storage.saveTable(config.paths.serverChat, chatHistory)
+            else
+                local lowerSender = session.username:lower()
+                if targetLower ~= lowerSender then
+                    msgThreadID = ops.dmThreadId(session.username, targetRaw)
+                    msgThreadKind = "dm"
+                    msgThreadName = session.username
+                    local key = msgThreadID:sub(4)
+                    if not dms[key] then
+                        dms[key] = { users = { [lowerSender] = session.username, [targetLower] = targetRaw }, messages = {} }
+                    end
+                    chatEntry.threadID = msgThreadID
+                    dms[key].messages[#dms[key].messages + 1] = chatEntry
+                    if #dms[key].messages > 60 then table.remove(dms[key].messages, 1) end
+                    Storage.saveTable(config.paths.serverDms, dms)
+                end
+            end
+
+            -- Notify online recipient(s) via CaveOS notification banner + live thread update
+            local toastEnv = Protocol.makeEnvelope("msg_received", {
+                id = chatEntry.id,
+                threadID = msgThreadID,
+                sender = session.username,
+                text = chatText,
+                at = item.at,
+                threadKind = msgThreadKind,
+                threadName = msgThreadName,
+            }, { success = true })
+            if targetLower == "all" then
+                for _, s in pairs(sessions) do
+                    if s.computerID then
+                        pcall(rednet.send, s.computerID, toastEnv, config.network.hubProtocol)
+                    end
+                end
+            else
+                local targets = Sessions.findByUsername(sessions, targetLower)
+                for _, s in ipairs(targets) do
+                    if s.computerID then
+                        pcall(rednet.send, s.computerID, toastEnv, config.network.hubProtocol)
+                    end
+                end
+                if senderID then
+                    pcall(rednet.send, senderID, toastEnv, config.network.hubProtocol)
+                end
+            end
+
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("music_share_result", {
+                id = item.id,
+                message = (targetLower == "all") and "Posted to Everyone!" or ("Sent to " .. targetRaw .. " DM!"),
+            }, { requestID = msg.requestID, success = true }))
+            return
+        end
+
+        if mtype == "music_share_get" then
+            local id = type(payload.id) == "string" and payload.id or ""
+            local found = nil
+            for i = #musicSharesState.items, 1, -1 do
+                local it = musicSharesState.items[i]
+                if type(it) == "table" and it.id == id then
+                    found = it
+                    break
+                end
+            end
+            if found then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("music_share_data", {
+                    item = found,
+                }, { requestID = msg.requestID, success = true }))
+            else
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "not_found", "Shared track expired"))
+            end
+            return
+        end
+
+        if mtype == "music_inbox_request" then
+            local lower = session.username:lower()
+            local out = {}
+            for i = #musicSharesState.items, 1, -1 do
+                local it = musicSharesState.items[i]
+                if type(it) == "table" and (it.to == "all" or it.to == lower) then
+                    out[#out + 1] = it
+                    if #out >= 40 then break end
+                end
+            end
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("music_inbox", {
+                items = out,
+            }, { requestID = msg.requestID, success = true }))
+            return
+        end
+
+        if mtype == "music_inbox_delete" then
+            local id = type(payload.id) == "string" and payload.id or ""
+            local lower = session.username:lower()
+            local changed = false
+            for i = #musicSharesState.items, 1, -1 do
+                local it = musicSharesState.items[i]
+                if type(it) == "table" and it.id == id and it.to == lower then
+                    table.remove(musicSharesState.items, i)
+                    changed = true
+                end
+            end
+            if changed then
+                Storage.saveTable(config.paths.serverMusicShares, musicSharesState)
+            end
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("music_share_result", {
+                id = id,
+                message = changed and "Deleted" or "Done",
+            }, { requestID = msg.requestID, success = true }))
+            return
+        end
+
         if mtype == "lobby_create_request" then
             if not config.server.allowPlayerCreatedLobbies then
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "disabled", "Lobby creation is disabled"))
@@ -3778,6 +4012,20 @@ function Hub.run()
                         if pw1 == pw2 then
                             local tok = Auth.deriveClientToken("cave_exp", pw1)
                             local _, msgOut = performAdminAction("Hub", true, "exp_set_password", { passwordToken = tok })
+                            statusBanner = msgOut
+                        else
+                            statusBanner = "Passwords did not match"
+                        end
+                    elseif pw1 ~= "" then
+                        statusBanner = "Password must be 4+ chars"
+                    end
+                elseif ch == "i" then
+                    local pw1 = promptConsole("New Setup Pw", true)
+                    if #pw1 >= 4 then
+                        local pw2 = promptConsole("Confirm Pw", true)
+                        if pw1 == pw2 then
+                            local tok = Auth.deriveClientToken("cave_setup", pw1)
+                            local _, msgOut = performAdminAction("Hub", true, "setup_set_password", { passwordToken = tok })
                             statusBanner = msgOut
                         else
                             statusBanner = "Passwords did not match"

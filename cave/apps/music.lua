@@ -1,0 +1,2372 @@
+-- cave/apps/music.lua
+-- CaveMusic: DFPWM streaming music player with Queue, Saved Songs, Playlists,
+-- Bluetooth Speaker Box remote control (within 10 blocks), and Song/Playlist Sharing.
+-- Built for CaveOS (26x20 Advanced Pocket Computers & 51x19 CaveDesktop terminals).
+-- Works out of the box with direct .dfpwm URLs (no API key required).
+-- Optional user-configured JSON Search API URL enables track search.
+
+local Storage = require("cave.shared.storage")
+local Notify = require("cave.os.notify")
+local ClientNet = require("cave.chess.client_net")
+local Protocol = require("cave.shared.protocol")
+
+local MusicApp = {}
+
+local LIB_PATH = "/cave_data/music_library.tbl"
+local INBOX_PATH = "/cave_data/music_inbox.tbl"
+local BOX_PROTOCOL = "cave_music_box"
+local SHARE_PROTOCOL = "cave_music_share"
+local DFPWM_BYTES_PER_SEC = 6000 -- 48kHz, 1 bit per sample
+local CHUNK_SIZE = 16 * 1024
+local MAX_QUEUE = 200
+local MAX_SONGS = 300
+local MAX_PLAYLISTS = 40
+local MAX_INBOX = 60
+local LOOP_MODES = { "off", "queue", "song" }
+
+local function safeTheme(theme)
+    local ui = (type(theme) == "table" and type(theme.interface) == "table") and theme.interface or {}
+    return {
+        bg = ui.background or colors.black,
+        panel = ui.panel or colors.gray,
+        text = ui.text or colors.white,
+        muted = ui.muted or colors.lightGray,
+        accent = ui.accent or colors.lime,
+        warn = ui.warning or colors.yellow,
+        err = ui.error or colors.red,
+    }
+end
+
+local function clamp(v, lo, hi)
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
+local function trim(s)
+    if type(s) ~= "string" then return "" end
+    return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function trunc(s, n)
+    s = tostring(s or "")
+    if n <= 0 then return "" end
+    if #s <= n then return s end
+    if n <= 2 then return s:sub(1, n) end
+    return s:sub(1, n - 2) .. ".."
+end
+
+local function padRight(s, n)
+    s = trunc(s, n)
+    if #s < n then
+        return s .. string.rep(" ", n - #s)
+    end
+    return s
+end
+
+local function fmtTime(sec)
+    sec = math.max(0, math.floor(tonumber(sec) or 0))
+    local m = math.floor(sec / 60)
+    local s = sec % 60
+    if m >= 60 then
+        local h = math.floor(m / 60)
+        m = m % 60
+        return string.format("%d:%02d:%02d", h, m, s)
+    end
+    return string.format("%d:%02d", m, s)
+end
+
+local function urlEncode(s)
+    s = tostring(s or "")
+    s = s:gsub("\n", "\r\n")
+    s = s:gsub("([^%w %-%_%.%~])", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end)
+    s = s:gsub(" ", "+")
+    return s
+end
+
+local function isValidHttpUrl(url)
+    if type(url) ~= "string" then return false end
+    local u = trim(url)
+    return u:match("^https?://.+") ~= nil
+end
+
+local function guessTitleFromUrl(url)
+    local u = trim(url)
+    u = u:gsub("[?#].*$", "")
+    local tail = u:match("([^/]+)$") or u
+    tail = tail:gsub("%.dfpwm$", ""):gsub("%.DFPWM$", "")
+    tail = tail:gsub("%%20", " "):gsub("[_%-]+", " ")
+    tail = trim(tail)
+    if tail == "" then return "Untitled Track" end
+    return trunc(tail, 36)
+end
+
+local function newId(prefix)
+    return Storage.randomId(prefix or "trk")
+end
+
+local function calcDist(ax, ay, az, bx, by, bz)
+    if not (tonumber(ax) and tonumber(ay) and tonumber(az) and tonumber(bx) and tonumber(by) and tonumber(bz)) then
+        return nil
+    end
+    local dx = ax - bx
+    local dy = ay - by
+    local dz = az - bz
+    return math.sqrt(dx * dx + dy * dy + dz * dz)
+end
+
+local function getMyCoords()
+    if not gps or not gps.locate then return nil, nil, nil end
+    local ok, x, y, z = pcall(gps.locate, 0.8)
+    if ok and tonumber(x) and tonumber(y) and tonumber(z) then
+        return x, y, z
+    end
+    return nil, nil, nil
+end
+
+local function openRednetModems()
+    if not peripheral or not peripheral.getNames or not rednet then return false end
+    local any = false
+    for _, name in ipairs(peripheral.getNames()) do
+        if peripheral.getType(name) == "modem" then
+            if pcall(rednet.open, name) then any = true end
+        end
+    end
+    return any
+end
+
+-- ============================================================
+-- Library & Inbox Persistence
+-- ============================================================
+
+local function defaultLibrary()
+    return {
+        volume = 1.0, -- 0.0 .. 3.0 (displayed as 0% .. 300%)
+        loop = "off", -- "off" | "queue" | "song"
+        shuffle = false,
+        autoSave = false,
+        searchApi = "",
+        streamApi = "",
+        songs = {},
+        playlists = {},
+    }
+end
+
+local function loadLibrary()
+    local d = Storage.loadTable(LIB_PATH, nil)
+    local def = defaultLibrary()
+    if type(d) ~= "table" then return def end
+    d.volume = clamp(tonumber(d.volume) or 1.0, 0.0, 3.0)
+    if d.loop ~= "off" and d.loop ~= "queue" and d.loop ~= "song" then
+        d.loop = "off"
+    end
+    d.shuffle = (d.shuffle == true)
+    d.autoSave = (d.autoSave == true)
+    d.searchApi = type(d.searchApi) == "string" and d.searchApi or ""
+    d.streamApi = type(d.streamApi) == "string" and d.streamApi or ""
+    if type(d.songs) ~= "table" then d.songs = {} end
+    if type(d.playlists) ~= "table" then d.playlists = {} end
+    return d
+end
+
+local function saveLibrary(lib)
+    return Storage.saveTable(LIB_PATH, lib)
+end
+
+local function loadInbox()
+    local d = Storage.loadTable(INBOX_PATH, nil)
+    if type(d) ~= "table" then return {} end
+    return d
+end
+
+local function saveInbox(items)
+    while #items > MAX_INBOX do table.remove(items, 1) end
+    return Storage.saveTable(INBOX_PATH, items)
+end
+
+local function findSongByUrl(lib, url)
+    local needle = trim(url)
+    for i = 1, #lib.songs do
+        if trim(lib.songs[i].url) == needle then
+            return i, lib.songs[i]
+        end
+    end
+    return nil, nil
+end
+
+local function cloneTrack(t)
+    return {
+        id = t.id or newId("trk"),
+        title = trim(t.title or "") ~= "" and trunc(trim(t.title), 40) or guessTitleFromUrl(t.url),
+        artist = trunc(trim(t.artist or ""), 28),
+        url = trim(t.url or ""),
+        duration = tonumber(t.duration),
+    }
+end
+
+local function saveSong(lib, track)
+    if not track or not isValidHttpUrl(track.url) then
+        return false, "Invalid URL"
+    end
+    local idx = findSongByUrl(lib, track.url)
+    local entry = cloneTrack(track)
+    entry.addedAt = Storage.nowEpoch()
+    if idx then
+        lib.songs[idx].title = entry.title
+        lib.songs[idx].artist = entry.artist
+        lib.songs[idx].duration = entry.duration or lib.songs[idx].duration
+        saveLibrary(lib)
+        return true, "Updated saved song"
+    end
+    if #lib.songs >= MAX_SONGS then
+        return false, "Library full (" .. MAX_SONGS .. ")"
+    end
+    lib.songs[#lib.songs + 1] = entry
+    saveLibrary(lib)
+    return true, "Saved to Songs"
+end
+
+-- ============================================================
+-- Speaker & DFPWM Streaming Engine
+-- ============================================================
+
+local function findSpeakers()
+    local list = {}
+    if not peripheral or not peripheral.find then return list end
+    local found = { peripheral.find("speaker") }
+    for i = 1, #found do
+        local s = found[i]
+        if type(s) == "table" and type(s.playAudio) == "function" then
+            local name = nil
+            if peripheral.getName then
+                local ok, nm = pcall(peripheral.getName, s)
+                if ok then name = nm end
+            end
+            list[#list + 1] = { periph = s, name = name or ("speaker_" .. i) }
+        end
+    end
+    return list
+end
+
+local function stopAllSpeakers(speakers)
+    for i = 1, #speakers do
+        if type(speakers[i].periph.stop) == "function" then
+            pcall(speakers[i].periph.stop)
+        end
+    end
+end
+
+local function makeDecoder()
+    local ok, dfpwm = pcall(require, "cc.audio.dfpwm")
+    if ok and type(dfpwm) == "table" and type(dfpwm.make_decoder) == "function" then
+        return dfpwm.make_decoder()
+    end
+    return nil
+end
+
+local function extractContentLength(resp)
+    if not resp or type(resp.getResponseHeaders) ~= "function" then return nil end
+    local ok, hdrs = pcall(resp.getResponseHeaders)
+    if not ok or type(hdrs) ~= "table" then return nil end
+    for k, v in pairs(hdrs) do
+        if tostring(k):lower() == "content-length" then
+            local n = tonumber(v)
+            if n and n > 0 then return n end
+        end
+    end
+    return nil
+end
+
+local function parseSearchResults(raw, lib)
+    local data = Storage.safeDecodeJSON(raw)
+    if type(data) ~= "table" then
+        return nil, "Invalid JSON from API"
+    end
+    local items = data
+    if #data == 0 then
+        if type(data.results) == "table" then items = data.results
+        elseif type(data.songs) == "table" then items = data.songs
+        elseif type(data.items) == "table" then items = data.items
+        elseif type(data.tracks) == "table" then items = data.tracks
+        end
+    end
+    local out = {}
+    for i = 1, #items do
+        local it = items[i]
+        if type(it) == "table" then
+            local url = trim(it.url or it.streamUrl or it.dfpwm or "")
+            local id = trim(it.id or it.videoId or "")
+            if url == "" and id ~= "" and trim(lib.streamApi) ~= "" then
+                local tpl = trim(lib.streamApi)
+                if tpl:find("{id}", 1, true) then
+                    url = tpl:gsub("{id}", urlEncode(id))
+                else
+                    url = tpl .. urlEncode(id)
+                end
+            end
+            local title = trim(it.title or it.name or "")
+            local artist = trim(it.artist or it.channel or it.author or "")
+            if title ~= "" and isValidHttpUrl(url) then
+                out[#out + 1] = {
+                    id = newId("s"),
+                    title = trunc(title, 40),
+                    artist = trunc(artist, 28),
+                    url = url,
+                    duration = tonumber(it.duration or it.lengthSeconds),
+                }
+            end
+        end
+    end
+    return out, nil
+end
+
+-- ============================================================
+-- Main App Runner
+-- ============================================================
+
+function MusicApp.run(settings, theme)
+    local th = safeTheme(theme)
+    local lib = loadLibrary()
+    local inbox = loadInbox()
+    local speakers = findSpeakers()
+    local decoder = makeDecoder()
+    local myName = (type(settings) == "table" and trim(settings.username or "") ~= "") and trim(settings.username) or ("PC#" .. os.getComputerID())
+    local hasModem = openRednetModems()
+
+    local state = {
+        tab = "player",        -- "player" | "queue" | "songs" | "playlists" | "playlist_view" | "search" | "bt" | "inbox"
+        queue = {},
+        qIndex = 0,
+        status = "stopped",    -- "stopped" | "loading" | "playing" | "paused" | "error"
+        statusMsg = "",
+        toast = "",
+        toastUntil = 0,
+        resp = nil,
+        activeUrl = nil,
+        pendingBuf = nil,
+        waitingSpeaker = false,
+        eof = false,
+        bytesRead = 0,
+        totalBytes = nil,
+        loadTimer = nil,
+        eqTick = 0,
+        eqBars = { 1, 2, 1, 3, 2, 1 },
+        scroll = 0,
+        selected = 1,
+        openPlaylistId = nil,
+        searchQuery = "",
+        searchResults = {},
+        searchPendingUrl = nil,
+        searchTimer = nil,
+        lastTapKey = nil,
+        lastTapTime = 0,
+        -- Bluetooth Box state
+        bt = nil,              -- { id, name, range, x, y, z, dist, status, title, artist, url, elapsed, total, volume, loop, shuffle, qIndex, qLen, queue }
+        btBoxes = {},          -- discovered boxes
+        btScanning = false,
+        btScanTimer = nil,
+        btMyCoords = nil,
+    }
+
+    local hits = {}
+    local running = true
+
+    local function setToast(msg, secs)
+        state.toast = tostring(msg or "")
+        state.toastUntil = os.clock() + (secs or 2.2)
+    end
+
+    local function addHit(x, y, w, h, action, data)
+        hits[#hits + 1] = { x = x, y = y, w = w, h = h, action = action, data = data }
+    end
+
+    local function writeAt(x, y, text, fg, bg)
+        term.setCursorPos(x, y)
+        if fg then term.setTextColor(fg) end
+        if bg then term.setBackgroundColor(bg) end
+        term.write(text)
+    end
+
+    local function fillLine(y, bg, fg, text)
+        local w = term.getSize()
+        term.setCursorPos(1, y)
+        term.setBackgroundColor(bg or th.bg)
+        term.setTextColor(fg or th.text)
+        term.write(padRight(text or "", w))
+    end
+
+    local function closeStream()
+        if state.resp then
+            pcall(state.resp.close)
+            state.resp = nil
+        end
+        state.activeUrl = nil
+        state.pendingBuf = nil
+        state.waitingSpeaker = false
+        state.eof = false
+        state.loadTimer = nil
+    end
+
+    local function stopLocalPlayback(keepMsg)
+        closeStream()
+        stopAllSpeakers(speakers)
+        if not state.bt then
+            state.status = "stopped"
+            state.bytesRead = 0
+            state.totalBytes = nil
+            if not keepMsg then state.statusMsg = "" end
+        end
+    end
+
+    local function sendBoxCmd(payload)
+        if not state.bt or not rednet then return false end
+        openRednetModems()
+        payload.from = myName
+        local ok = pcall(rednet.send, state.bt.id, payload, BOX_PROTOCOL)
+        return ok
+    end
+
+    local function applyBoxStatus(st)
+        if not state.bt or type(st) ~= "table" then return end
+        state.bt.status = st.status or state.bt.status or "stopped"
+        state.bt.statusMsg = st.statusMsg or ""
+        state.bt.title = st.title or ""
+        state.bt.artist = st.artist or ""
+        state.bt.url = st.url or ""
+        state.bt.elapsed = tonumber(st.elapsed) or 0
+        state.bt.total = tonumber(st.total)
+        state.bt.volume = tonumber(st.volume) or state.bt.volume or 1.0
+        state.bt.loop = st.loop or state.bt.loop or "off"
+        state.bt.shuffle = (st.shuffle == true)
+        state.bt.qIndex = tonumber(st.qIndex) or 0
+        state.bt.qLen = tonumber(st.qLen) or 0
+        if type(st.queue) == "table" then
+            state.bt.queue = st.queue
+        end
+        if st.x ~= nil then
+            state.bt.x, state.bt.y, state.bt.z = st.x, st.y, st.z
+        end
+        if state.btMyCoords and state.bt.x ~= nil then
+            state.bt.dist = calcDist(state.btMyCoords[1], state.btMyCoords[2], state.btMyCoords[3], state.bt.x, state.bt.y, state.bt.z)
+        end
+    end
+
+    local function activeQueue()
+        if state.bt then return state.bt.queue or {} end
+        return state.queue
+    end
+
+    local function activeQIndex()
+        if state.bt then return state.bt.qIndex or 0 end
+        return state.qIndex
+    end
+
+    local function activeVolume()
+        if state.bt then return state.bt.volume or 1.0 end
+        return lib.volume
+    end
+
+    local function activeLoop()
+        if state.bt then return state.bt.loop or "off" end
+        return lib.loop
+    end
+
+    local function activeShuffle()
+        if state.bt then return state.bt.shuffle == true end
+        return lib.shuffle == true
+    end
+
+    local function activeStatus()
+        if state.bt then return state.bt.status or "stopped" end
+        return state.status
+    end
+
+    local function activeStatusMsg()
+        if state.bt then return state.bt.statusMsg or "" end
+        return state.statusMsg
+    end
+
+    local function currentTrack()
+        if state.bt then
+            if state.bt.url and state.bt.url ~= "" then
+                return {
+                    title = state.bt.title ~= "" and state.bt.title or guessTitleFromUrl(state.bt.url),
+                    artist = state.bt.artist or "",
+                    url = state.bt.url,
+                    duration = state.bt.total,
+                }
+            end
+            return nil
+        end
+        if state.qIndex >= 1 and state.qIndex <= #state.queue then
+            return state.queue[state.qIndex]
+        end
+        return nil
+    end
+
+    local function getOpenPlaylist()
+        if not state.openPlaylistId then return nil, nil end
+        for i = 1, #lib.playlists do
+            if lib.playlists[i].id == state.openPlaylistId then
+                return i, lib.playlists[i]
+            end
+        end
+        return nil, nil
+    end
+
+    local function pushPendingToSpeakers()
+        if not state.pendingBuf then return true end
+        if #speakers == 0 then return true end
+        local primary = speakers[1].periph
+        local ok, accepted = pcall(primary.playAudio, state.pendingBuf, lib.volume)
+        if not ok then
+            speakers = findSpeakers()
+            if #speakers == 0 then
+                state.status = "error"
+                state.statusMsg = "Speaker lost"
+                closeStream()
+                return false
+            end
+            return false
+        end
+        if not accepted then
+            state.waitingSpeaker = true
+            return false
+        end
+        for i = 2, #speakers do
+            pcall(speakers[i].periph.playAudio, state.pendingBuf, lib.volume)
+        end
+        state.pendingBuf = nil
+        state.waitingSpeaker = false
+        return true
+    end
+
+    local function pumpAudio()
+        if state.bt or state.status ~= "playing" or not state.resp then return end
+        if not decoder then
+            state.status = "error"
+            state.statusMsg = "No DFPWM decoder"
+            closeStream()
+            return
+        end
+        if #speakers == 0 then
+            speakers = findSpeakers()
+            if #speakers == 0 then
+                state.status = "error"
+                state.statusMsg = "No speaker attached"
+                closeStream()
+                return
+            end
+        end
+        if state.pendingBuf then
+            if not pushPendingToSpeakers() then return end
+        end
+        if state.eof then return "eof" end
+        local okR, chunk = pcall(state.resp.read, CHUNK_SIZE)
+        if not okR then
+            state.status = "error"
+            state.statusMsg = "Stream read error"
+            closeStream()
+            return
+        end
+        if not chunk or #chunk == 0 then
+            state.eof = true
+            return "eof"
+        end
+        state.bytesRead = state.bytesRead + #chunk
+        local okD, buf = pcall(decoder, chunk)
+        if not okD or not buf then
+            state.status = "error"
+            state.statusMsg = "Bad DFPWM audio data"
+            closeStream()
+            return
+        end
+        state.pendingBuf = buf
+        pushPendingToSpeakers()
+    end
+
+    local function startTrackAt(idx)
+        if state.bt then
+            sendBoxCmd({ cmd = "jump", index = idx })
+            return
+        end
+        if idx < 1 or idx > #state.queue then
+            stopLocalPlayback(true)
+            state.statusMsg = "Queue empty"
+            return
+        end
+        local trk = state.queue[idx]
+        state.qIndex = idx
+        closeStream()
+        stopAllSpeakers(speakers)
+        state.bytesRead = 0
+        state.totalBytes = trk.duration and (trk.duration * DFPWM_BYTES_PER_SEC) or nil
+        state.statusMsg = ""
+
+        if not http or not http.request then
+            state.status = "error"
+            state.statusMsg = "HTTP API disabled"
+            return
+        end
+        speakers = findSpeakers()
+        if #speakers == 0 then
+            state.status = "error"
+            state.statusMsg = "Attach speaker or [BT]"
+            return
+        end
+        if not decoder then
+            decoder = makeDecoder()
+            if not decoder then
+                state.status = "error"
+                state.statusMsg = "Missing cc.audio.dfpwm"
+                return
+            end
+        end
+        if not isValidHttpUrl(trk.url) then
+            state.status = "error"
+            state.statusMsg = "Invalid http(s) URL"
+            return
+        end
+
+        decoder = makeDecoder()
+        local okReq = pcall(http.request, { url = trk.url, binary = true })
+        if not okReq then
+            state.status = "error"
+            state.statusMsg = "HTTP blocked/invalid"
+            return
+        end
+        state.activeUrl = trk.url
+        state.status = "loading"
+        state.loadTimer = os.startTimer(12)
+        if lib.autoSave then
+            saveSong(lib, trk)
+        end
+    end
+
+    local function enqueue(track, playNow)
+        if not track or not isValidHttpUrl(track.url) then
+            setToast("Need http(s) URL", 2.0)
+            return false
+        end
+        local item = cloneTrack(track)
+        if state.bt then
+            sendBoxCmd({ cmd = "add_track", track = item, playNow = (playNow == true) })
+            setToast(playNow and "Sent to Box!" or "Queued on Box!", 1.8)
+            return true
+        end
+        if #state.queue >= MAX_QUEUE then
+            setToast("Queue full!", 2.0)
+            return false
+        end
+        state.queue[#state.queue + 1] = item
+        if playNow or state.qIndex == 0 then
+            startTrackAt(#state.queue)
+        else
+            setToast("Queued: " .. trunc(item.title, 14), 1.8)
+        end
+        return true
+    end
+
+    local function playNext(auto)
+        if state.bt then
+            sendBoxCmd({ cmd = "next" })
+            return
+        end
+        if #state.queue == 0 then
+            stopLocalPlayback(true)
+            return
+        end
+        if auto and lib.loop == "song" and state.qIndex >= 1 then
+            startTrackAt(state.qIndex)
+            return
+        end
+        if lib.shuffle and #state.queue > 1 then
+            local nxt = state.qIndex
+            local tries = 0
+            while nxt == state.qIndex and tries < 10 do
+                nxt = math.random(1, #state.queue)
+                tries = tries + 1
+            end
+            startTrackAt(nxt)
+            return
+        end
+        if state.qIndex < #state.queue then
+            startTrackAt(state.qIndex + 1)
+        elseif lib.loop == "queue" or not auto then
+            startTrackAt(1)
+        else
+            stopLocalPlayback(true)
+            state.statusMsg = "End of queue"
+        end
+    end
+
+    local function playPrev()
+        if state.bt then
+            sendBoxCmd({ cmd = "prev" })
+            return
+        end
+        if #state.queue == 0 then return end
+        if state.bytesRead > DFPWM_BYTES_PER_SEC * 3 then
+            startTrackAt(state.qIndex)
+        elseif state.qIndex > 1 then
+            startTrackAt(state.qIndex - 1)
+        else
+            startTrackAt(#state.queue)
+        end
+    end
+
+    local function togglePlayPause()
+        if state.bt then
+            sendBoxCmd({ cmd = "toggle" })
+            return
+        end
+        if state.status == "playing" then
+            state.status = "paused"
+            stopAllSpeakers(speakers)
+            setToast("Paused", 1.2)
+        elseif state.status == "paused" then
+            state.status = "playing"
+            state.waitingSpeaker = false
+            setToast("Resumed", 1.2)
+            local r = pumpAudio()
+            if r == "eof" then playNext(true) end
+        elseif state.status == "loading" then
+            stopLocalPlayback(true)
+            state.statusMsg = "Canceled"
+        else
+            if #state.queue > 0 then
+                local idx = state.qIndex >= 1 and state.qIndex or 1
+                startTrackAt(idx)
+            elseif #lib.songs > 0 then
+                enqueue(lib.songs[1], true)
+            else
+                setToast("Add a URL first!", 2.0)
+            end
+        end
+    end
+
+    local function stopPlayback()
+        if state.bt then
+            sendBoxCmd({ cmd = "stop" })
+            setToast("Box stopped", 1.2)
+            return
+        end
+        stopLocalPlayback(true)
+        setToast("Stopped", 1.2)
+    end
+
+    local function cycleLoop()
+        local curMode = activeLoop()
+        local cur = 1
+        for i = 1, #LOOP_MODES do
+            if LOOP_MODES[i] == curMode then cur = i end
+        end
+        local nxt = LOOP_MODES[(cur % #LOOP_MODES) + 1]
+        if state.bt then
+            sendBoxCmd({ cmd = "loop", loop = nxt })
+        else
+            lib.loop = nxt
+            saveLibrary(lib)
+        end
+        setToast("Loop: " .. nxt:upper(), 1.4)
+    end
+
+    local function toggleShuffle()
+        local nxt = not activeShuffle()
+        if state.bt then
+            sendBoxCmd({ cmd = "shuffle", shuffle = nxt })
+        else
+            lib.shuffle = nxt
+            saveLibrary(lib)
+        end
+        setToast("Shuffle: " .. (nxt and "ON" or "OFF"), 1.4)
+    end
+
+    local function adjustVolume(delta)
+        local nxt = clamp(math.floor((activeVolume() + delta) * 100 + 0.5) / 100, 0.0, 3.0)
+        if state.bt then
+            state.bt.volume = nxt
+            sendBoxCmd({ cmd = "volume", volume = nxt })
+        else
+            lib.volume = nxt
+            saveLibrary(lib)
+        end
+        setToast("Vol: " .. math.floor(nxt * 100 + 0.5) .. "%", 1.0)
+    end
+
+    local function disconnectBox()
+        if state.bt then
+            sendBoxCmd({ cmd = "unpair" })
+            local nm = state.bt.name
+            state.bt = nil
+            setToast("Disconnected " .. trunc(nm, 10), 1.8)
+        end
+    end
+
+    -- ============================================================
+    -- Modal Input Prompts (Notify-safe)
+    -- ============================================================
+
+    local function promptInput(title, label, defaultVal, hint)
+        local w, h = term.getSize()
+        term.setBackgroundColor(th.bg)
+        term.clear()
+        fillLine(1, th.panel, th.accent, " " .. trunc(title, w - 2))
+        writeAt(2, 3, trunc(label, w - 2), th.text, th.bg)
+        if hint and hint ~= "" then
+            writeAt(2, 4, trunc(hint, w - 2), th.muted, th.bg)
+        end
+        writeAt(2, 6, string.rep(" ", math.max(1, w - 2)), th.text, th.panel)
+        fillLine(h, th.panel, th.muted, " Enter=OK  Blank=Cancel")
+        term.setCursorPos(2, 6)
+        term.setBackgroundColor(th.panel)
+        term.setTextColor(th.text)
+        term.setCursorBlink(true)
+        Notify.setInputBusy(true)
+        local ok, val = pcall(read, nil, nil, nil, defaultVal or "")
+        Notify.setInputBusy(false)
+        term.setCursorBlink(false)
+        if not ok or val == nil then return nil end
+        return trim(val)
+    end
+
+    local function chooseAction(title, subtitle, options)
+        local w, h = term.getSize()
+        while true do
+            term.setBackgroundColor(th.bg)
+            term.clear()
+            fillLine(1, th.panel, th.accent, " " .. trunc(title, w - 2))
+            if subtitle and subtitle ~= "" then
+                writeAt(2, 3, trunc(subtitle, w - 2), th.muted, th.bg)
+            end
+            local rowHits = {}
+            local startY = (subtitle and subtitle ~= "") and 5 or 3
+            for i = 1, #options do
+                local y = startY + (i - 1) * 2
+                if y >= h - 1 then break end
+                local opt = options[i]
+                local bg = opt.bg or th.panel
+                local fg = opt.fg or th.text
+                writeAt(2, y, padRight(" [" .. tostring(i) .. "] " .. opt.label, w - 2), fg, bg)
+                rowHits[#rowHits + 1] = { y = y, val = opt.value }
+            end
+            fillLine(h, th.panel, th.muted, " [C/X] Cancel")
+            Notify.drawBanner(term, theme)
+            local ev, p1, p2, p3 = os.pullEvent()
+            if ev == "mouse_click" then
+                local nAct = Notify.handleClick(p1, p2, p3)
+                if not nAct then
+                    if p3 == h then return nil end
+                    for i = 1, #rowHits do
+                        if p3 == rowHits[i].y and p2 >= 2 and p2 <= w - 1 then
+                            return rowHits[i].val
+                        end
+                    end
+                end
+            elseif ev == "char" then
+                local ch = tostring(p1):lower()
+                if ch == "c" or ch == "x" or ch == "q" then return nil end
+                local num = tonumber(ch)
+                if num and options[num] then return options[num].value end
+            elseif ev == "key" then
+                if p1 == keys.backspace or p1 == keys.escape then return nil end
+            end
+        end
+    end
+
+    -- ============================================================
+    -- Bluetooth Speaker Box Discovery & Pairing
+    -- ============================================================
+
+    local function scanForBoxes()
+        hasModem = openRednetModems()
+        if not hasModem or not rednet then
+            setToast("No Ender Modem!", 2.2)
+            return
+        end
+        state.btBoxes = {}
+        state.btScanning = true
+        setToast("Scanning BT boxes...", 1.5)
+        local mx, my, mz = getMyCoords()
+        if mx then state.btMyCoords = { mx, my, mz } else state.btMyCoords = nil end
+        pcall(rednet.broadcast, { cmd = "discover", x = mx, y = my, z = mz, from = myName }, BOX_PROTOCOL)
+        state.btScanTimer = os.startTimer(1.4)
+    end
+
+    local function pairWithBox(box)
+        if not box then return end
+        local mx, my, mz = getMyCoords()
+        if mx then state.btMyCoords = { mx, my, mz } end
+        local pin = nil
+        if box.needsPin or (box.hasGps and not mx) then
+            pin = promptInput("Pair " .. box.name, "4-digit PIN on Box:", "", "Shown on Box screen")
+            if not pin or pin == "" then return end
+        elseif box.dist ~= nil and box.dist > (box.range or 10) then
+            setToast(string.format("Too far! %.0fm > %dm", box.dist, box.range or 10), 2.5)
+            return
+        end
+        pcall(rednet.send, box.boxID, {
+            cmd = "pair",
+            from = myName,
+            x = mx, y = my, z = mz,
+            pin = pin,
+        }, BOX_PROTOCOL)
+        setToast("Pairing...", 2.0)
+    end
+
+    -- ============================================================
+    -- Sharing & Inbox (Hub Persistent + Live P2P Rednet)
+    -- ============================================================
+
+    local function withHub(fn)
+        if not ClientNet.ensureModem() then
+            return false, "No Ender Modem"
+        end
+        local net = ClientNet.new()
+        local ok, err = ClientNet.connectAndJoin(net, settings and settings.username, 3.5, settings and settings.authToken)
+        if not ok then
+            return false, tostring(err or "Hub offline")
+        end
+        local r1, r2 = fn(net)
+        ClientNet.disconnect(net)
+        return r1, r2
+    end
+
+    local function fetchInboxFromHub()
+        setToast("Checking inbox...", 1.5)
+        local ok, res = withHub(function(net)
+            local reqId = ClientNet.send(net, "music_inbox_request", {})
+            local deadline = os.clock() + 3.0
+            while os.clock() < deadline do
+                local env = ClientNet.receive(net, 0.4)
+                if env and env.type == "music_inbox" and env.requestID == reqId then
+                    return true, (env.payload and env.payload.items) or {}
+                elseif env and env.type == "error" and env.requestID == reqId then
+                    return false, (env.payload and env.payload.message) or "Error"
+                end
+            end
+            return false, "Hub timeout"
+        end)
+        if ok and type(res) == "table" then
+            -- Merge Hub items into local inbox (dedupe by id)
+            local seen = {}
+            local merged = {}
+            for i = 1, #res do
+                local it = res[i]
+                if type(it) == "table" and it.id then
+                    seen[it.id] = true
+                    merged[#merged + 1] = it
+                end
+            end
+            for i = 1, #inbox do
+                local it = inbox[i]
+                if type(it) == "table" and (not it.id or not seen[it.id]) and it.localOnly then
+                    merged[#merged + 1] = it
+                end
+            end
+            inbox = merged
+            saveInbox(inbox)
+            setToast("Inbox: " .. #inbox .. " items", 1.8)
+        else
+            setToast(tostring(res or "Offline"), 2.0)
+        end
+    end
+
+    local function shareItem(kind, itemData)
+        local mode = chooseAction("Share " .. (kind == "playlist" and "Playlist" or "Song"), trunc(itemData.name or itemData.title or "", 22), {
+            { label = "Player DM (in Chats)", value = "player", bg = th.accent, fg = colors.black },
+            { label = "Everyone (in Chats)", value = "all", bg = colors.cyan, fg = colors.black },
+            { label = "Beam Nearby (P2P)", value = "p2p" },
+        })
+        if not mode then return end
+
+        local target = "all"
+        if mode == "player" or mode == "p2p" then
+            local p = promptInput("Recipient", "Player username:", "", "Exact name")
+            if not p or p == "" then return end
+            target = p
+        end
+
+        local pkg = {
+            id = newId("shr"),
+            kind = kind,
+            from = myName,
+            to = target,
+            name = kind == "playlist" and itemData.name or itemData.title,
+            artist = kind == "song" and (itemData.artist or "") or "",
+            url = kind == "song" and itemData.url or "",
+            tracks = kind == "playlist" and itemData.tracks or nil,
+            at = Storage.nowEpoch(),
+        }
+
+        if mode == "p2p" then
+            if not openRednetModems() or not rednet then
+                setToast("No Ender Modem!", 2.0)
+                return
+            end
+            pcall(rednet.broadcast, { cmd = "share", item = pkg }, SHARE_PROTOCOL)
+            setToast("Beamed to " .. trunc(target, 10), 2.0)
+            return
+        end
+
+        local ok, msg = withHub(function(net)
+            local reqId = ClientNet.send(net, "music_share_send", {
+                target = target,
+                kind = kind,
+                name = pkg.name,
+                artist = pkg.artist,
+                url = pkg.url,
+                tracks = pkg.tracks,
+            })
+            local deadline = os.clock() + 3.5
+            while os.clock() < deadline do
+                local env = ClientNet.receive(net, 0.4)
+                if env and env.type == "music_share_result" and env.requestID == reqId then
+                    return true, (env.payload and env.payload.message) or "Shared!"
+                elseif env and env.type == "error" and env.requestID == reqId then
+                    return false, (env.payload and env.payload.message) or "Failed"
+                end
+            end
+            return false, "Hub timeout"
+        end)
+        setToast(ok and tostring(msg) or ("Err: " .. trunc(tostring(msg), 16)), 2.4)
+    end
+
+    local function deleteInboxItem(item)
+        if not item then return end
+        for i = #inbox, 1, -1 do
+            if inbox[i] == item or (item.id and inbox[i].id == item.id) then
+                table.remove(inbox, i)
+                break
+            end
+        end
+        saveInbox(inbox)
+        if item.id and not item.localOnly then
+            withHub(function(net)
+                ClientNet.send(net, "music_inbox_delete", { id = item.id })
+                os.sleep(0.15)
+                return true
+            end)
+        end
+    end
+
+    local function loadPlaylistToQueue(pl, shuffleIt, startNow)
+        if not pl or not pl.tracks or #pl.tracks == 0 then
+            setToast("Playlist is empty", 1.8)
+            return
+        end
+        local list = {}
+        for i = 1, #pl.tracks do
+            list[#list + 1] = cloneTrack(pl.tracks[i])
+        end
+        if shuffleIt then
+            for i = #list, 2, -1 do
+                local j = math.random(1, i)
+                list[i], list[j] = list[j], list[i]
+            end
+        end
+        if state.bt then
+            if startNow then
+                sendBoxCmd({
+                    cmd = "load_queue",
+                    queue = list,
+                    index = 1,
+                    volume = state.bt.volume,
+                    loop = state.bt.loop,
+                    shuffle = shuffleIt,
+                })
+                state.tab = "player"
+                setToast("Sent list to Box!", 1.8)
+            else
+                for i = 1, #list do
+                    sendBoxCmd({ cmd = "add_track", track = list[i], playNow = false })
+                end
+                setToast("Queued " .. #list .. " on Box", 1.8)
+            end
+            return
+        end
+        if startNow then
+            state.queue = list
+            startTrackAt(1)
+            state.tab = "player"
+        else
+            for i = 1, #list do
+                if #state.queue < MAX_QUEUE then
+                    state.queue[#state.queue + 1] = list[i]
+                end
+            end
+            setToast("Queued " .. #list .. " tracks", 1.8)
+        end
+    end
+
+    -- ============================================================
+    -- Add / Save / Config / Search Modals
+    -- ============================================================
+
+    local function modalAddUrl(targetPlaylist)
+        local url = promptInput("Add DFPWM URL", "Paste direct .dfpwm URL:", "", "https://.../song.dfpwm")
+        if not url or url == "" then return end
+        if not isValidHttpUrl(url) then
+            setToast("URL must start http(s)://", 2.4)
+            return
+        end
+        local guessed = guessTitleFromUrl(url)
+        local title = promptInput("Track Title", "Song title:", guessed, "Leave blank for filename")
+        if title == nil then return end
+        if title == "" then title = guessed end
+        local artist = promptInput("Artist / Tag", "Artist (optional):", "", "Leave blank to skip")
+        if artist == nil then return end
+
+        local trk = cloneTrack({ title = title, artist = artist, url = url })
+        if targetPlaylist then
+            targetPlaylist.tracks[#targetPlaylist.tracks + 1] = trk
+            saveLibrary(lib)
+            local act = chooseAction("Added to Playlist", trunc(trk.title, 24), {
+                { label = "Also Save to Songs", value = "save", bg = colors.green, fg = colors.black },
+                { label = "Play Now", value = "play", bg = th.accent, fg = colors.black },
+                { label = "Done", value = "done" },
+            })
+            if act == "save" then
+                local _, msg = saveSong(lib, trk)
+                setToast(msg, 2.0)
+            elseif act == "play" then
+                enqueue(trk, true)
+                state.tab = "player"
+            end
+            return
+        end
+
+        local act = chooseAction("Add Track", trunc(trk.title, 24), {
+            { label = "Play & Save Song", value = "playsave", bg = th.accent, fg = colors.black },
+            { label = "Play Now (no save)", value = "play" },
+            { label = "Add to Queue", value = "queue" },
+            { label = "Save to Songs Only", value = "save", bg = colors.cyan, fg = colors.black },
+        })
+        if act == "playsave" then
+            saveSong(lib, trk)
+            enqueue(trk, true)
+            state.tab = "player"
+        elseif act == "play" then
+            enqueue(trk, true)
+            state.tab = "player"
+        elseif act == "queue" then
+            enqueue(trk, false)
+        elseif act == "save" then
+            local _, msg = saveSong(lib, trk)
+            setToast(msg, 2.0)
+        end
+    end
+
+    local function modalSaveCurrent()
+        local trk = currentTrack()
+        if not trk then
+            setToast("Nothing playing", 1.8)
+            return
+        end
+        local title = promptInput("Save Song", "Title:", trk.title, "")
+        if title == nil then return end
+        if title == "" then title = trk.title end
+        local artist = promptInput("Save Song", "Artist (optional):", trk.artist or "", "")
+        if artist == nil then return end
+        local entry = cloneTrack({ title = title, artist = artist, url = trk.url, duration = trk.duration })
+        if not state.bt then
+            trk.title = entry.title
+            trk.artist = entry.artist
+        end
+        local ok, msg = saveSong(lib, entry)
+        setToast(msg, 2.0)
+        if ok and #lib.playlists > 0 then
+            local opts = {}
+            for i = 1, math.min(5, #lib.playlists) do
+                opts[#opts + 1] = { label = trunc(lib.playlists[i].name, 20), value = lib.playlists[i].id }
+            end
+            local pick = chooseAction("Also Add to Playlist?", trunc(entry.title, 22), opts)
+            if pick then
+                for i = 1, #lib.playlists do
+                    if lib.playlists[i].id == pick then
+                        lib.playlists[i].tracks[#lib.playlists[i].tracks + 1] = cloneTrack(entry)
+                        saveLibrary(lib)
+                        setToast("Added to " .. trunc(lib.playlists[i].name, 12), 2.0)
+                        break
+                    end
+                end
+            end
+        end
+    end
+
+    local function modalAddToPlaylist(trk)
+        if not trk then return end
+        if #lib.playlists == 0 then
+            local name = promptInput("New Playlist", "Create first playlist:", "Favorites", "")
+            if not name or name == "" then return end
+            lib.playlists[#lib.playlists + 1] = {
+                id = newId("pl"),
+                name = trunc(name, 24),
+                tracks = { cloneTrack(trk) },
+            }
+            saveLibrary(lib)
+            setToast("Created & added!", 2.0)
+            return
+        end
+        local opts = {
+            { label = "+ New Playlist", value = "__new__", bg = th.accent, fg = colors.black },
+        }
+        for i = 1, math.min(6, #lib.playlists) do
+            local pl = lib.playlists[i]
+            opts[#opts + 1] = {
+                label = trunc(pl.name, 16) .. " (" .. #pl.tracks .. ")",
+                value = pl.id,
+            }
+        end
+        local pick = chooseAction("Add to Playlist", trunc(trk.title, 22), opts)
+        if not pick then return end
+        if pick == "__new__" then
+            local name = promptInput("New Playlist", "Playlist name:", "", "")
+            if not name or name == "" then return end
+            lib.playlists[#lib.playlists + 1] = {
+                id = newId("pl"),
+                name = trunc(name, 24),
+                tracks = { cloneTrack(trk) },
+            }
+            saveLibrary(lib)
+            setToast("Created & added!", 2.0)
+            return
+        end
+        for i = 1, #lib.playlists do
+            if lib.playlists[i].id == pick then
+                lib.playlists[i].tracks[#lib.playlists[i].tracks + 1] = cloneTrack(trk)
+                saveLibrary(lib)
+                setToast("Added to " .. trunc(lib.playlists[i].name, 12), 2.0)
+                return
+            end
+        end
+    end
+
+    local function modalConfig()
+        while true do
+            local autoLbl = lib.autoSave and "ON" or "OFF"
+            local srchLbl = lib.searchApi ~= "" and trunc(lib.searchApi, 14) or "(none)"
+            local strmLbl = lib.streamApi ~= "" and trunc(lib.streamApi, 14) or "(none)"
+            local act = chooseAction("CaveMusic Config", "Direct .dfpwm needs no key", {
+                { label = "Auto-Save: " .. autoLbl, value = "auto" },
+                { label = "Search API: " .. srchLbl, value = "search" },
+                { label = "Stream API: " .. strmLbl, value = "stream" },
+                { label = "Refresh Speakers (" .. #speakers .. ")", value = "spk" },
+                { label = "Shared Inbox (" .. #inbox .. ")", value = "inbox", bg = colors.cyan, fg = colors.black },
+                { label = "Bluetooth Boxes", value = "bt", bg = th.accent, fg = colors.black },
+            })
+            if not act then return end
+            if act == "auto" then
+                lib.autoSave = not lib.autoSave
+                saveLibrary(lib)
+                setToast("Auto-Save: " .. (lib.autoSave and "ON" or "OFF"), 1.5)
+            elseif act == "search" then
+                local v = promptInput("Search API URL", "JSON endpoint ({q} optional):", lib.searchApi, "Blank to clear")
+                if v ~= nil then
+                    lib.searchApi = v
+                    saveLibrary(lib)
+                    setToast(v == "" and "Search API cleared" or "Search API saved", 1.8)
+                end
+            elseif act == "stream" then
+                local v = promptInput("Stream URL Template", "Base URL ({id} optional):", lib.streamApi, "Blank to clear")
+                if v ~= nil then
+                    lib.streamApi = v
+                    saveLibrary(lib)
+                    setToast(v == "" and "Stream API cleared" or "Stream API saved", 1.8)
+                end
+            elseif act == "spk" then
+                speakers = findSpeakers()
+                setToast("Speakers found: " .. #speakers, 1.8)
+            elseif act == "inbox" then
+                state.tab = "inbox"
+                state.selected = 1
+                state.scroll = 0
+                fetchInboxFromHub()
+                return
+            elseif act == "bt" then
+                state.tab = "bt"
+                state.selected = 1
+                state.scroll = 0
+                scanForBoxes()
+                return
+            end
+        end
+    end
+
+    local function startSearch()
+        if trim(lib.searchApi) == "" then
+            local go = chooseAction("No Search API Set", "Direct .dfpwm needs no key", {
+                { label = "Add Direct URL Instead", value = "url", bg = th.accent, fg = colors.black },
+                { label = "Set Search API URL", value = "cfg" },
+            })
+            if go == "url" then
+                modalAddUrl(nil)
+            elseif go == "cfg" then
+                modalConfig()
+            end
+            return
+        end
+        local q = promptInput("Search Music", "Song or artist:", state.searchQuery, "")
+        if not q or q == "" then return end
+        state.searchQuery = q
+        local tpl = trim(lib.searchApi)
+        local url
+        if tpl:find("{q}", 1, true) then
+            url = tpl:gsub("{q}", urlEncode(q))
+        elseif tpl:find("?", 1, true) then
+            url = tpl .. "&q=" .. urlEncode(q)
+        else
+            url = tpl .. "?q=" .. urlEncode(q)
+        end
+        if not http or not http.request then
+            setToast("HTTP API disabled", 2.0)
+            return
+        end
+        local ok = pcall(http.request, { url = url })
+        if not ok then
+            setToast("Search request failed", 2.0)
+            return
+        end
+        state.searchPendingUrl = url
+        state.searchTimer = os.startTimer(10)
+        state.searchResults = {}
+        state.tab = "search"
+        state.scroll = 0
+        state.selected = 1
+        setToast("Searching...", 2.0)
+    end
+
+    -- ============================================================
+    -- Rendering (Adapts cleanly to 26x20 Pocket & 51x19 Desktop)
+    -- ============================================================
+
+    local function drawHeader(w)
+        fillLine(1, th.panel, th.accent, "")
+        writeAt(2, 1, "CaveMusic", th.accent, th.panel)
+        local btTxt, btCol
+        if state.bt then
+            if state.bt.dist then
+                btTxt = string.format("BT:%dm", math.floor(state.bt.dist + 0.5))
+            else
+                btTxt = "BT:ON"
+            end
+            btCol = colors.lime
+        else
+            btTxt = "[BT]"
+            btCol = (#speakers > 0) and colors.cyan or th.warn
+        end
+        writeAt(w - 3 - #btTxt, 1, btTxt, btCol, th.panel)
+        addHit(w - 3 - #btTxt, 1, #btTxt, 1, "open_bt")
+        writeAt(w - 2, 1, "[X]", th.err, th.panel)
+        addHit(w - 2, 1, 3, 1, "quit")
+    end
+
+    local function drawTabs(w)
+        fillLine(2, th.bg, th.muted, "")
+        local qLen = #activeQueue()
+        local tabs = {
+            { id = "player", lbl = "Play" },
+            { id = "queue", lbl = "Q:" .. qLen },
+            { id = "songs", lbl = "Song" },
+            { id = "playlists", lbl = "List" },
+        }
+        local slot = math.max(5, math.floor((w - 2) / 4))
+        local x = 2
+        for i = 1, #tabs do
+            local t = tabs[i]
+            local active = (state.tab == t.id) or (state.tab == "playlist_view" and t.id == "playlists")
+            local bg = active and th.accent or th.panel
+            local fg = active and colors.black or th.text
+            local txt = padRight(" " .. t.lbl, slot - 1)
+            writeAt(x, 2, txt, fg, bg)
+            addHit(x, 2, #txt, 1, "tab", t.id)
+            x = x + slot
+        end
+    end
+
+    local function drawFooter(w, h)
+        fillLine(h, th.panel, th.muted, "")
+        if state.toast ~= "" and os.clock() < state.toastUntil then
+            writeAt(2, h, trunc(state.toast, w - 2), th.warn, th.panel)
+            return
+        end
+        local inLbl = #inbox > 0 and ("IN" .. #inbox) or "IN"
+        local btns = {
+            { lbl = "+URL", act = "add_url", fg = th.accent },
+            { lbl = "SAV", act = "save_cur", fg = colors.cyan },
+            { lbl = inLbl, act = "open_inbox", fg = #inbox > 0 and colors.lime or th.text },
+            { lbl = "CFG", act = "config", fg = th.text },
+        }
+        local x = 2
+        for i = 1, #btns do
+            local b = btns[i]
+            local txt = "[" .. b.lbl .. "]"
+            if x + #txt - 1 <= w then
+                writeAt(x, h, txt, b.fg, th.panel)
+                addHit(x, h, #txt, 1, b.act)
+                x = x + #txt + 1
+            end
+        end
+    end
+
+    local function drawPlayer(w, h)
+        local trk = currentTrack()
+        local innerW = w - 2
+        local st = activeStatus()
+        local stMsg = activeStatusMsg()
+        local q = activeQueue()
+        local qi = activeQIndex()
+
+        for y = 4, 7 do
+            writeAt(2, y, string.rep(" ", innerW), th.text, th.panel)
+        end
+        local stLabel = "STOPPED"
+        local stColor = th.muted
+        if st == "playing" then stLabel = "PLAYING"; stColor = colors.lime
+        elseif st == "paused" then stLabel = "PAUSED"; stColor = th.warn
+        elseif st == "loading" then stLabel = "BUFFERING"; stColor = colors.cyan
+        elseif st == "error" then stLabel = "ERROR"; stColor = th.err
+        end
+        if state.bt then
+            stLabel = stLabel .. " >" .. trunc(state.bt.name, 7)
+        end
+        writeAt(3, 4, trunc(stLabel, innerW - 6), stColor, th.panel)
+        if #q > 0 then
+            local qPos = qi .. "/" .. #q
+            writeAt(w - #qPos - 1, 4, qPos, th.muted, th.panel)
+        end
+
+        if trk then
+            writeAt(3, 5, trunc(trk.title, innerW - 2), th.text, th.panel)
+            local sub = trk.artist ~= "" and trk.artist or trunc(trk.url, innerW - 2)
+            writeAt(3, 6, trunc(sub, innerW - 2), th.muted, th.panel)
+            if st == "error" and stMsg ~= "" then
+                writeAt(3, 7, trunc(stMsg, innerW - 2), th.err, th.panel)
+            else
+                local _, savedSong = findSongByUrl(lib, trk.url)
+                local tag = savedSong and "* Saved in Library" or "  Tap SAV or [Sh] share"
+                writeAt(3, 7, trunc(tag, innerW - 2), savedSong and th.accent or th.muted, th.panel)
+            end
+        else
+            writeAt(3, 5, state.bt and ("Box: " .. trunc(state.bt.name, 16)) or "No track loaded", th.muted, th.panel)
+            writeAt(3, 6, "Tap [+URL] or Songs", th.text, th.panel)
+            if stMsg ~= "" then
+                writeAt(3, 7, trunc(stMsg, innerW - 2), th.err, th.panel)
+            else
+                writeAt(3, 7, #lib.songs .. " songs, " .. #lib.playlists .. " lists", th.accent, th.panel)
+            end
+        end
+
+        -- Mini Equalizer (rows 9..10)
+        local eqRowBase = 9
+        local barCount = math.min(10, math.max(6, math.floor((innerW - 2) / 3)))
+        local eqStart = math.floor((w - barCount * 3) / 2) + 1
+        for i = 1, barCount do
+            local level = 0
+            if st == "playing" then
+                level = ((state.eqBars[((i - 1) % #state.eqBars) + 1] + (i % 2)) % 3) + 1
+            elseif st == "loading" then
+                level = ((state.eqTick + i) % 2) + 1
+            end
+            local bx = eqStart + (i - 1) * 3
+            local colTop = (level >= 3) and th.warn or colors.cyan
+            local colBot = (level >= 1) and (state.bt and colors.cyan or th.accent) or th.panel
+            writeAt(bx, eqRowBase, (level >= 3) and "##" or (level == 2 and "__" or "  "), colTop, th.bg)
+            writeAt(bx, eqRowBase + 1, (level >= 1) and "##" or "..", colBot, th.bg)
+        end
+
+        -- Progress Bar (rows 12..13)
+        local elapsed = state.bt and (state.bt.elapsed or 0) or (state.bytesRead / DFPWM_BYTES_PER_SEC)
+        local totalSec = state.bt and state.bt.total or (state.totalBytes and (state.totalBytes / DFPWM_BYTES_PER_SEC) or nil)
+        local barW = innerW - 2
+        local ratio = 0
+        local timeRight = "STREAM"
+        if totalSec and totalSec > 0 then
+            ratio = clamp(elapsed / totalSec, 0, 1)
+            timeRight = fmtTime(totalSec)
+        elseif st == "playing" or st == "paused" then
+            ratio = (elapsed % 30) / 30
+        end
+        local filled = math.floor(barW * ratio + 0.5)
+        writeAt(3, 12, string.rep("=", filled), state.bt and colors.cyan or th.accent, th.bg)
+        writeAt(3 + filled, 12, string.rep("-", math.max(0, barW - filled)), th.panel, th.bg)
+        writeAt(3, 13, fmtTime(elapsed), th.muted, th.bg)
+        writeAt(w - #timeRight - 1, 13, timeRight, th.muted, th.bg)
+
+        -- Transport Controls (row 15)
+        local ppLbl = (st == "playing" or st == "loading") and "PAUS" or "PLAY"
+        local controls = {
+            { lbl = "|<", act = "prev", bg = th.panel, fg = th.text },
+            { lbl = ppLbl, act = "toggle", bg = th.accent, fg = colors.black },
+            { lbl = "[]", act = "stop", bg = th.panel, fg = th.err },
+            { lbl = ">|", act = "next", bg = th.panel, fg = th.text },
+        }
+        local totalCW = 0
+        for i = 1, #controls do totalCW = totalCW + #controls[i].lbl + 2 + 1 end
+        local cx = math.max(2, math.floor((w - totalCW + 1) / 2) + 1)
+        for i = 1, #controls do
+            local c = controls[i]
+            local txt = " " .. c.lbl .. " "
+            writeAt(cx, 15, txt, c.fg, c.bg)
+            addHit(cx, 15, #txt, 1, c.act)
+            cx = cx + #txt + 1
+        end
+
+        -- Volume Control (row 17)
+        if h >= 19 then
+            local vol = activeVolume()
+            local volPct = math.floor(vol * 100 + 0.5)
+            writeAt(2, 17, "[-]", th.text, th.panel)
+            addHit(2, 17, 3, 1, "vol_down")
+            writeAt(w - 3, 17, "[+]", th.text, th.panel)
+            addHit(w - 3, 17, 3, 1, "vol_up")
+            local vbW = math.max(4, w - 15)
+            local vf = math.floor(vbW * clamp(vol / 3.0, 0, 1) + 0.5)
+            writeAt(6, 17, string.rep("#", vf), (volPct > 150) and th.warn or colors.cyan, th.bg)
+            writeAt(6 + vf, 17, string.rep("-", math.max(0, vbW - vf)), th.panel, th.bg)
+            local vp = string.format("%3d%%", volPct)
+            writeAt(w - 8, 17, vp, th.text, th.bg)
+        end
+
+        -- Loop, Shuffle & Share row (row 18)
+        if h >= 20 then
+            local lp = activeLoop()
+            local lpShort = (lp == "queue") and "QUE" or ((lp == "song") and "SNG" or "OFF")
+            local lpTxt = " Lp:" .. lpShort .. " "
+            local lpBg = (lp ~= "off") and colors.cyan or th.panel
+            local lpFg = (lp ~= "off") and colors.black or th.muted
+            writeAt(2, 18, lpTxt, lpFg, lpBg)
+            addHit(2, 18, #lpTxt, 1, "loop")
+
+            local sh = activeShuffle()
+            local shTxt = " Shf:" .. (sh and "ON" or "OF") .. " "
+            local shBg = sh and colors.lime or th.panel
+            local shFg = sh and colors.black or th.muted
+            writeAt(2 + #lpTxt + 1, 18, shTxt, shFg, shBg)
+            addHit(2 + #lpTxt + 1, 18, #shTxt, 1, "shuffle")
+
+            local shrTxt = " Shr "
+            writeAt(w - #shrTxt, 18, shrTxt, colors.black, colors.yellow)
+            addHit(w - #shrTxt, 18, #shrTxt, 1, "share_cur")
+        end
+    end
+
+    local function drawListView(w, h, title, items, emptyHint, buttons, renderRow, rowAction)
+        fillLine(3, th.bg, th.accent, " " .. trunc(title, w - 2))
+        local listTop = 4
+        local listBot = h - 3
+        local visible = math.max(1, listBot - listTop + 1)
+
+        if #items == 0 then
+            writeAt(2, listTop + 1, trunc(emptyHint, w - 2), th.muted, th.bg)
+        else
+            state.selected = clamp(state.selected, 1, #items)
+            if state.selected <= state.scroll then state.scroll = state.selected - 1 end
+            if state.selected > state.scroll + visible then state.scroll = state.selected - visible end
+            state.scroll = clamp(state.scroll, 0, math.max(0, #items - visible))
+
+            for i = 1, visible do
+                local idx = state.scroll + i
+                local y = listTop + i - 1
+                if idx <= #items then
+                    local isSel = (idx == state.selected)
+                    local txt, fg, bg = renderRow(idx, items[idx], isSel, w - 2)
+                    writeAt(2, y, padRight(txt, w - 2), fg, bg)
+                    addHit(2, y, w - 2, 1, rowAction, idx)
+                end
+            end
+        end
+
+        fillLine(h - 1, th.bg, th.text, "")
+        local x = 2
+        for i = 1, #buttons do
+            local b = buttons[i]
+            local txt = "[" .. b.lbl .. "]"
+            if x + #txt - 1 <= w then
+                writeAt(x, h - 1, txt, b.fg or th.text, b.bg or th.panel)
+                addHit(x, h - 1, #txt, 1, b.act)
+                x = x + #txt + 1
+            end
+        end
+    end
+
+    local function draw()
+        local w, h = term.getSize()
+        hits = {}
+        term.setBackgroundColor(th.bg)
+        term.clear()
+        drawHeader(w)
+        drawTabs(w)
+
+        if state.tab == "player" then
+            drawPlayer(w, h)
+        elseif state.tab == "queue" then
+            local q = activeQueue()
+            local qi = activeQIndex()
+            drawListView(
+                w, h,
+                (state.bt and "Box Queue (" or "Queue (") .. #q .. ")",
+                q,
+                "Empty. Tap [+URL] or Songs.",
+                {
+                    { lbl = "Go", act = "q_play", bg = th.accent, fg = colors.black },
+                    { lbl = "Up", act = "q_up" },
+                    { lbl = "Dn", act = "q_down" },
+                    { lbl = "Rm", act = "q_del", fg = th.err },
+                    { lbl = "Cl", act = "q_clr", fg = th.warn },
+                },
+                function(idx, trk, isSel)
+                    local mark = (idx == qi) and "> " or "  "
+                    local fg = isSel and colors.black or ((idx == qi) and th.accent or th.text)
+                    local bg = isSel and th.accent or th.bg
+                    if isSel and idx == qi then bg = colors.lime; fg = colors.black end
+                    return mark .. (trk.title or "Track"), fg, bg
+                end,
+                "q_select"
+            )
+        elseif state.tab == "songs" then
+            drawListView(
+                w, h,
+                "Saved Songs (" .. #lib.songs .. ")",
+                lib.songs,
+                "No saved songs yet.",
+                {
+                    { lbl = "Go", act = "s_play", bg = th.accent, fg = colors.black },
+                    { lbl = ">Q", act = "s_queue" },
+                    { lbl = "+P", act = "s_to_pl", fg = colors.cyan },
+                    { lbl = "Sh", act = "s_share", fg = colors.yellow },
+                    { lbl = "Rm", act = "s_del", fg = th.err },
+                },
+                function(idx, trk, isSel, iw)
+                    local label = trk.title
+                    if trk.artist and trk.artist ~= "" and iw >= 20 then
+                        label = trunc(trk.title, iw - 8) .. " -" .. trunc(trk.artist, 6)
+                    end
+                    return " " .. label, isSel and colors.black or th.text, isSel and th.accent or th.bg
+                end,
+                "s_select"
+            )
+        elseif state.tab == "playlists" then
+            drawListView(
+                w, h,
+                "Playlists (" .. #lib.playlists .. ")",
+                lib.playlists,
+                "No playlists. Tap [Nw].",
+                {
+                    { lbl = "Op", act = "pl_open", bg = th.accent, fg = colors.black },
+                    { lbl = "Go", act = "pl_play", fg = colors.lime },
+                    { lbl = "Nw", act = "pl_new", fg = colors.cyan },
+                    { lbl = "Sh", act = "pl_share", fg = colors.yellow },
+                    { lbl = "Rm", act = "pl_del", fg = th.err },
+                },
+                function(idx, pl, isSel, iw)
+                    local cnt = "(" .. #pl.tracks .. ")"
+                    return " " .. padRight(pl.name, iw - #cnt - 2) .. cnt, isSel and colors.black or th.text, isSel and th.accent or th.bg
+                end,
+                "pl_select"
+            )
+        elseif state.tab == "playlist_view" then
+            local _, pl = getOpenPlaylist()
+            if not pl then
+                state.tab = "playlists"
+                return draw()
+            end
+            drawListView(
+                w, h,
+                pl.name .. " (" .. #pl.tracks .. ")",
+                pl.tracks,
+                "Empty. Tap [+].",
+                {
+                    { lbl = "All", act = "plv_all", bg = th.accent, fg = colors.black },
+                    { lbl = "Shf", act = "plv_shf", fg = colors.lime },
+                    { lbl = "+", act = "plv_add", fg = colors.cyan },
+                    { lbl = "Rm", act = "plv_rem", fg = th.err },
+                    { lbl = "Bk", act = "plv_back" },
+                },
+                function(idx, trk, isSel)
+                    return " " .. trk.title, isSel and colors.black or th.text, isSel and th.accent or th.bg
+                end,
+                "plv_select"
+            )
+        elseif state.tab == "bt" then
+            local btTitle = state.bt and ("BT: " .. trunc(state.bt.name, 14)) or "Bluetooth Boxes (10m)"
+            local btns = {
+                { lbl = "Scn", act = "bt_scan", fg = colors.cyan },
+                { lbl = "Con", act = "bt_conn", bg = th.accent, fg = colors.black },
+                { lbl = "Dis", act = "bt_disc", fg = th.warn },
+                { lbl = "Bk", act = "sr_back" },
+            }
+            drawListView(
+                w, h,
+                btTitle,
+                state.btBoxes,
+                state.btScanning and "Scanning nearby boxes..." or "No Box found. Run Role 9.",
+                btns,
+                function(idx, box, isSel, iw)
+                    local tag
+                    if state.bt and state.bt.id == box.boxID then
+                        tag = "*ON"
+                    elseif box.dist ~= nil then
+                        if box.dist <= (box.range or 10) then
+                            tag = string.format("%dm", math.floor(box.dist + 0.5))
+                        else
+                            tag = string.format("FAR", math.floor(box.dist + 0.5))
+                        end
+                    else
+                        tag = "PIN"
+                    end
+                    local line = " " .. padRight(box.name, iw - #tag - 2) .. tag
+                    local fg = isSel and colors.black or (tag == "FAR" and th.err or (tag == "*ON" and colors.lime or th.text))
+                    local bg = isSel and th.accent or th.bg
+                    return line, fg, bg
+                end,
+                "bt_select"
+            )
+        elseif state.tab == "inbox" then
+            drawListView(
+                w, h,
+                "Shared Inbox (" .. #inbox .. ")",
+                inbox,
+                "No shared music yet.",
+                {
+                    { lbl = "Get", act = "in_import", bg = th.accent, fg = colors.black },
+                    { lbl = "Go", act = "in_play", fg = colors.lime },
+                    { lbl = "Ref", act = "in_refresh", fg = colors.cyan },
+                    { lbl = "Rm", act = "in_del", fg = th.err },
+                    { lbl = "Bk", act = "sr_back" },
+                },
+                function(idx, it, isSel, iw)
+                    local k = (it.kind == "playlist") and "[L]" or "[S]"
+                    local from = trunc(it.from or "?", 6)
+                    local line = " " .. k .. " " .. padRight(it.name or "Music", iw - #from - 6) .. " " .. from
+                    return line, isSel and colors.black or th.text, isSel and th.accent or th.bg
+                end,
+                "in_select"
+            )
+        elseif state.tab == "search" then
+            drawListView(
+                w, h,
+                "Search: " .. trunc(state.searchQuery, 14),
+                state.searchResults,
+                state.searchPendingUrl and "Searching..." or "No results found.",
+                {
+                    { lbl = "Go", act = "sr_play", bg = th.accent, fg = colors.black },
+                    { lbl = ">Q", act = "sr_queue" },
+                    { lbl = "Sav", act = "sr_save", fg = colors.cyan },
+                    { lbl = "Bk", act = "sr_back" },
+                },
+                function(idx, trk, isSel)
+                    return " " .. trk.title, isSel and colors.black or th.text, isSel and th.accent or th.bg
+                end,
+                "sr_select"
+            )
+        end
+
+        drawFooter(w, h)
+        Notify.drawBanner(term, theme)
+    end
+
+    -- ============================================================
+    -- Action Dispatcher
+    -- ============================================================
+
+    local function isDoubleTap(key)
+        local now = os.clock()
+        if state.lastTapKey == key and (now - state.lastTapTime) < 0.45 then
+            state.lastTapKey = nil
+            return true
+        end
+        state.lastTapKey = key
+        state.lastTapTime = now
+        return false
+    end
+
+    local function importInboxItem(it, playNow)
+        if not it then return end
+        if it.kind == "playlist" and type(it.tracks) == "table" and #it.tracks > 0 then
+            local name = trunc(trim(it.name or "Shared List"), 24)
+            local tracks = {}
+            for i = 1, #it.tracks do
+                if isValidHttpUrl(it.tracks[i].url) then
+                    tracks[#tracks + 1] = cloneTrack(it.tracks[i])
+                end
+            end
+            if #tracks == 0 then setToast("Empty playlist", 1.8); return end
+            local pl = { id = newId("pl"), name = name, tracks = tracks }
+            if playNow then
+                loadPlaylistToQueue(pl, false, true)
+            else
+                if #lib.playlists >= MAX_PLAYLISTS then
+                    setToast("Max playlists full", 2.0); return
+                end
+                lib.playlists[#lib.playlists + 1] = pl
+                saveLibrary(lib)
+                setToast("Saved list (" .. #tracks .. ")", 2.0)
+            end
+        elseif isValidHttpUrl(it.url) then
+            local trk = cloneTrack({ title = it.name, artist = it.artist, url = it.url })
+            if playNow then
+                enqueue(trk, true)
+                state.tab = "player"
+            else
+                local _, msg = saveSong(lib, trk)
+                setToast(msg, 2.0)
+            end
+        else
+            setToast("Invalid shared item", 2.0)
+        end
+    end
+
+    local function handleAction(act, data)
+        if act == "quit" then
+            running = false
+        elseif act == "tab" then
+            state.tab = data
+            state.scroll = 0
+            state.selected = 1
+        elseif act == "open_bt" then
+            state.tab = "bt"
+            state.scroll = 0
+            state.selected = 1
+            scanForBoxes()
+        elseif act == "open_inbox" then
+            state.tab = "inbox"
+            state.scroll = 0
+            state.selected = 1
+            fetchInboxFromHub()
+        elseif act == "toggle" then
+            togglePlayPause()
+        elseif act == "stop" then
+            stopPlayback()
+        elseif act == "next" then
+            playNext(false)
+        elseif act == "prev" then
+            playPrev()
+        elseif act == "vol_up" then
+            adjustVolume(0.1)
+        elseif act == "vol_down" then
+            adjustVolume(-0.1)
+        elseif act == "loop" then
+            cycleLoop()
+        elseif act == "shuffle" then
+            toggleShuffle()
+        elseif act == "add_url" then
+            modalAddUrl(nil)
+        elseif act == "save_cur" then
+            modalSaveCurrent()
+        elseif act == "share_cur" then
+            local trk = currentTrack()
+            if trk then shareItem("song", trk) else setToast("Nothing playing", 1.6) end
+        elseif act == "search" then
+            startSearch()
+        elseif act == "config" then
+            modalConfig()
+
+        -- Bluetooth actions
+        elseif act == "bt_select" then
+            state.selected = data
+            if isDoubleTap("bt:" .. data) and state.btBoxes[data] then
+                pairWithBox(state.btBoxes[data])
+            end
+        elseif act == "bt_scan" then
+            scanForBoxes()
+        elseif act == "bt_conn" then
+            if state.btBoxes[state.selected] then pairWithBox(state.btBoxes[state.selected]) end
+        elseif act == "bt_disc" then
+            disconnectBox()
+
+        -- Inbox actions
+        elseif act == "in_select" then
+            state.selected = data
+            if isDoubleTap("in:" .. data) and inbox[data] then
+                importInboxItem(inbox[data], true)
+            end
+        elseif act == "in_import" then
+            importInboxItem(inbox[state.selected], false)
+        elseif act == "in_play" then
+            importInboxItem(inbox[state.selected], true)
+        elseif act == "in_refresh" then
+            fetchInboxFromHub()
+        elseif act == "in_del" then
+            if inbox[state.selected] then
+                deleteInboxItem(inbox[state.selected])
+                state.selected = math.max(1, math.min(state.selected, #inbox))
+                setToast("Removed", 1.4)
+            end
+
+        -- Queue actions
+        elseif act == "q_select" then
+            state.selected = data
+            if isDoubleTap("q:" .. data) then
+                startTrackAt(data)
+                state.tab = "player"
+            end
+        elseif act == "q_play" then
+            local q = activeQueue()
+            if q[state.selected] then
+                startTrackAt(state.selected)
+                state.tab = "player"
+            end
+        elseif act == "q_up" then
+            if state.bt then setToast("Reorder local queue", 1.5); return end
+            local i = state.selected
+            if i > 1 and state.queue[i] then
+                state.queue[i], state.queue[i - 1] = state.queue[i - 1], state.queue[i]
+                if state.qIndex == i then state.qIndex = i - 1
+                elseif state.qIndex == i - 1 then state.qIndex = i end
+                state.selected = i - 1
+            end
+        elseif act == "q_down" then
+            if state.bt then setToast("Reorder local queue", 1.5); return end
+            local i = state.selected
+            if i < #state.queue and state.queue[i] then
+                state.queue[i], state.queue[i + 1] = state.queue[i + 1], state.queue[i]
+                if state.qIndex == i then state.qIndex = i + 1
+                elseif state.qIndex == i + 1 then state.qIndex = i end
+                state.selected = i + 1
+            end
+        elseif act == "q_del" then
+            if state.bt then
+                sendBoxCmd({ cmd = "remove", index = state.selected })
+                return
+            end
+            local i = state.selected
+            if state.queue[i] then
+                table.remove(state.queue, i)
+                if #state.queue == 0 then
+                    state.qIndex = 0
+                    stopLocalPlayback(true)
+                elseif i == state.qIndex then
+                    state.qIndex = math.min(i, #state.queue)
+                    if state.status == "playing" or state.status == "loading" then
+                        startTrackAt(state.qIndex)
+                    end
+                elseif i < state.qIndex then
+                    state.qIndex = state.qIndex - 1
+                end
+                state.selected = math.max(1, math.min(state.selected, #state.queue))
+            end
+        elseif act == "q_clr" then
+            if state.bt then
+                sendBoxCmd({ cmd = "clear" })
+                setToast("Box queue cleared", 1.5)
+                return
+            end
+            state.queue = {}
+            state.qIndex = 0
+            stopLocalPlayback(true)
+            setToast("Queue cleared", 1.5)
+
+        -- Saved Songs actions
+        elseif act == "s_select" then
+            state.selected = data
+            if isDoubleTap("s:" .. data) and lib.songs[data] then
+                enqueue(lib.songs[data], true)
+                state.tab = "player"
+            end
+        elseif act == "s_play" then
+            if lib.songs[state.selected] then
+                enqueue(lib.songs[state.selected], true)
+                state.tab = "player"
+            end
+        elseif act == "s_queue" then
+            if lib.songs[state.selected] then enqueue(lib.songs[state.selected], false) end
+        elseif act == "s_to_pl" then
+            if lib.songs[state.selected] then modalAddToPlaylist(lib.songs[state.selected]) end
+        elseif act == "s_share" then
+            if lib.songs[state.selected] then shareItem("song", lib.songs[state.selected]) end
+        elseif act == "s_del" then
+            if lib.songs[state.selected] then
+                table.remove(lib.songs, state.selected)
+                saveLibrary(lib)
+                state.selected = math.max(1, math.min(state.selected, #lib.songs))
+                setToast("Removed song", 1.5)
+            end
+
+        -- Playlists list actions
+        elseif act == "pl_select" then
+            state.selected = data
+            if isDoubleTap("pl:" .. data) and lib.playlists[data] then
+                state.openPlaylistId = lib.playlists[data].id
+                state.tab = "playlist_view"
+                state.selected = 1
+                state.scroll = 0
+            end
+        elseif act == "pl_open" then
+            local pl = lib.playlists[state.selected]
+            if pl then
+                state.openPlaylistId = pl.id
+                state.tab = "playlist_view"
+                state.selected = 1
+                state.scroll = 0
+            end
+        elseif act == "pl_play" then
+            local pl = lib.playlists[state.selected]
+            if pl then loadPlaylistToQueue(pl, false, true) end
+        elseif act == "pl_new" then
+            if #lib.playlists >= MAX_PLAYLISTS then
+                setToast("Max playlists reached", 2.0)
+                return
+            end
+            local name = promptInput("New Playlist", "Playlist name:", "", "")
+            if name and name ~= "" then
+                lib.playlists[#lib.playlists + 1] = {
+                    id = newId("pl"),
+                    name = trunc(name, 24),
+                    tracks = {},
+                }
+                saveLibrary(lib)
+                state.selected = #lib.playlists
+                setToast("Playlist created", 1.6)
+            end
+        elseif act == "pl_share" then
+            local pl = lib.playlists[state.selected]
+            if pl then
+                if #pl.tracks == 0 then setToast("Playlist is empty", 1.8)
+                else shareItem("playlist", pl) end
+            end
+        elseif act == "pl_del" then
+            if lib.playlists[state.selected] then
+                table.remove(lib.playlists, state.selected)
+                saveLibrary(lib)
+                state.selected = math.max(1, math.min(state.selected, #lib.playlists))
+                setToast("Deleted playlist", 1.5)
+            end
+
+        -- Inside Playlist actions
+        elseif act == "plv_select" then
+            state.selected = data
+            local _, pl = getOpenPlaylist()
+            if pl and isDoubleTap("plv:" .. data) and pl.tracks[data] then
+                enqueue(pl.tracks[data], true)
+                state.tab = "player"
+            end
+        elseif act == "plv_all" then
+            local _, pl = getOpenPlaylist()
+            if pl then loadPlaylistToQueue(pl, false, true) end
+        elseif act == "plv_shf" then
+            local _, pl = getOpenPlaylist()
+            if pl then loadPlaylistToQueue(pl, true, true) end
+        elseif act == "plv_add" then
+            local _, pl = getOpenPlaylist()
+            if not pl then return end
+            local opts = {
+                { label = "Paste New DFPWM URL", value = "url", bg = th.accent, fg = colors.black },
+            }
+            if #lib.songs > 0 then
+                opts[#opts + 1] = { label = "Pick from Saved Songs", value = "saved", bg = colors.cyan, fg = colors.black }
+            end
+            local mode = chooseAction("Add to Playlist", trunc(pl.name, 22), opts)
+            if mode == "url" then
+                modalAddUrl(pl)
+            elseif mode == "saved" then
+                local sOpts = {}
+                local start = math.max(1, #lib.songs - 5)
+                for i = #lib.songs, start, -1 do
+                    sOpts[#sOpts + 1] = { label = trunc(lib.songs[i].title, 20), value = i }
+                end
+                local pick = chooseAction("Pick Saved Song", "Recent saved songs", sOpts)
+                if pick and lib.songs[pick] then
+                    pl.tracks[#pl.tracks + 1] = cloneTrack(lib.songs[pick])
+                    saveLibrary(lib)
+                    setToast("Added to playlist", 1.6)
+                end
+            end
+        elseif act == "plv_rem" then
+            local _, pl = getOpenPlaylist()
+            if pl and pl.tracks[state.selected] then
+                table.remove(pl.tracks, state.selected)
+                saveLibrary(lib)
+                state.selected = math.max(1, math.min(state.selected, #pl.tracks))
+                setToast("Removed from list", 1.4)
+            end
+        elseif act == "plv_back" then
+            state.tab = "playlists"
+            state.selected = 1
+            state.scroll = 0
+
+        -- Search results actions
+        elseif act == "sr_select" then
+            state.selected = data
+            if isDoubleTap("sr:" .. data) and state.searchResults[data] then
+                enqueue(state.searchResults[data], true)
+                state.tab = "player"
+            end
+        elseif act == "sr_play" then
+            local trk = state.searchResults[state.selected]
+            if trk then enqueue(trk, true); state.tab = "player" end
+        elseif act == "sr_queue" then
+            local trk = state.searchResults[state.selected]
+            if trk then enqueue(trk, false) end
+        elseif act == "sr_save" then
+            local trk = state.searchResults[state.selected]
+            if trk then
+                local _, msg = saveSong(lib, trk)
+                setToast(msg, 2.0)
+            end
+        elseif act == "sr_back" then
+            state.tab = "player"
+            state.selected = 1
+            state.scroll = 0
+        end
+    end
+
+    -- ============================================================
+    -- Main Event Loop (non-blocking audio + Bluetooth + P2P share)
+    -- ============================================================
+
+    local animTimer = os.startTimer(0.25)
+
+    local function runLoop()
+        while running do
+            draw()
+            local ev, p1, p2, p3 = os.pullEvent()
+
+            if ev == "rednet_message" then
+                local senderID, msg, proto = p1, p2, p3
+                if proto == BOX_PROTOCOL and type(msg) == "table" then
+                    if msg.cmd == "discover_reply" then
+                        local exists = false
+                        for i = 1, #state.btBoxes do
+                            if state.btBoxes[i].boxID == msg.boxID then
+                                state.btBoxes[i] = msg
+                                exists = true
+                                break
+                            end
+                        end
+                        if not exists then
+                            state.btBoxes[#state.btBoxes + 1] = msg
+                        end
+                    elseif msg.cmd == "pair_result" then
+                        if msg.ok then
+                            local handoffQ = state.queue
+                            local handoffIdx = state.qIndex >= 1 and state.qIndex or 1
+                            local hadLocal = (#handoffQ > 0 and state.status ~= "stopped")
+                            stopLocalPlayback(true)
+                            state.bt = {
+                                id = msg.boxID,
+                                name = msg.name or ("Box#" .. msg.boxID),
+                                range = msg.range or 10,
+                                dist = msg.dist,
+                                status = "stopped",
+                                queue = {},
+                            }
+                            if msg.state then applyBoxStatus(msg.state) end
+                            if hadLocal then
+                                sendBoxCmd({
+                                    cmd = "load_queue",
+                                    queue = handoffQ,
+                                    index = handoffIdx,
+                                    volume = lib.volume,
+                                    loop = lib.loop,
+                                    shuffle = lib.shuffle,
+                                })
+                                setToast("Streaming on " .. trunc(state.bt.name, 9) .. "!", 2.2)
+                            else
+                                setToast("Paired: " .. trunc(state.bt.name, 12), 2.0)
+                            end
+                            state.tab = "player"
+                        else
+                            setToast(trunc(msg.error or "Pair failed", 24), 2.6)
+                        end
+                    elseif msg.cmd == "status" and state.bt and msg.boxID == state.bt.id then
+                        applyBoxStatus(msg)
+                    end
+                elseif proto == SHARE_PROTOCOL and type(msg) == "table" and msg.cmd == "share" and type(msg.item) == "table" then
+                    local it = msg.item
+                    local target = trim(it.to or "all"):lower()
+                    if target == "all" or target == myName:lower() then
+                        it.localOnly = true
+                        inbox[#inbox + 1] = it
+                        saveInbox(inbox)
+                        setToast("Got: " .. trunc(it.name or "song", 14) .. " [IN]", 3.0)
+                    end
+                end
+
+            elseif ev == "speaker_audio_empty" then
+                if not state.bt and state.status == "playing" then
+                    state.waitingSpeaker = false
+                    local r = pumpAudio()
+                    if r == "eof" then playNext(true) end
+                end
+
+            elseif ev == "http_success" then
+                local url, handle = p1, p2
+                if state.searchPendingUrl and url == state.searchPendingUrl then
+                    state.searchPendingUrl = nil
+                    state.searchTimer = nil
+                    local okR, raw = pcall(handle.readAll)
+                    pcall(handle.close)
+                    if okR and raw then
+                        local results, err = parseSearchResults(raw, lib)
+                        if results then
+                            state.searchResults = results
+                            setToast("Found " .. #results .. " tracks", 2.0)
+                        else
+                            setToast(err or "Search failed", 2.4)
+                        end
+                    else
+                        setToast("Empty API reply", 2.0)
+                    end
+                elseif not state.bt and state.activeUrl and url == state.activeUrl then
+                    state.resp = handle
+                    state.loadTimer = nil
+                    state.bytesRead = 0
+                    local len = extractContentLength(handle)
+                    if len and len > 0 then state.totalBytes = len end
+                    state.eof = false
+                    state.pendingBuf = nil
+                    state.waitingSpeaker = false
+                    state.status = "playing"
+                    local r = pumpAudio()
+                    if r == "eof" then playNext(true) end
+                else
+                    pcall(handle.close)
+                end
+
+            elseif ev == "http_failure" then
+                local url, errMsg = p1, p2
+                if state.searchPendingUrl and url == state.searchPendingUrl then
+                    state.searchPendingUrl = nil
+                    state.searchTimer = nil
+                    setToast("Search failed: " .. trunc(errMsg or "err", 12), 2.5)
+                elseif not state.bt and state.activeUrl and url == state.activeUrl then
+                    closeStream()
+                    state.status = "error"
+                    state.statusMsg = trunc(errMsg or "HTTP failed", 22)
+                    setToast("Stream failed", 2.2)
+                end
+
+            elseif ev == "timer" then
+                if p1 == animTimer then
+                    state.eqTick = state.eqTick + 1
+                    local st = activeStatus()
+                    if st == "playing" then
+                        for i = 1, #state.eqBars do
+                            state.eqBars[i] = math.random(1, 3)
+                        end
+                        if not state.bt and not state.waitingSpeaker then
+                            local r = pumpAudio()
+                            if r == "eof" then playNext(true) end
+                        end
+                    end
+                    animTimer = os.startTimer(0.25)
+                elseif state.btScanTimer and p1 == state.btScanTimer then
+                    state.btScanning = false
+                    state.btScanTimer = nil
+                    if #state.btBoxes == 0 then
+                        setToast("No BT boxes found", 2.0)
+                    else
+                        setToast("Found " .. #state.btBoxes .. " box(es)", 1.8)
+                    end
+                elseif state.loadTimer and p1 == state.loadTimer then
+                    if not state.bt and state.status == "loading" then
+                        closeStream()
+                        state.status = "error"
+                        state.statusMsg = "Connect timeout"
+                    end
+                elseif state.searchTimer and p1 == state.searchTimer then
+                    state.searchPendingUrl = nil
+                    state.searchTimer = nil
+                    setToast("Search timed out", 2.2)
+                end
+
+            elseif ev == "mouse_click" then
+                local nAct = Notify.handleClick(p1, p2, p3)
+                if not nAct then
+                    for i = #hits, 1, -1 do
+                        local hb = hits[i]
+                        if p2 >= hb.x and p2 < hb.x + hb.w and p3 >= hb.y and p3 < hb.y + hb.h then
+                            handleAction(hb.action, hb.data)
+                            break
+                        end
+                    end
+                end
+
+            elseif ev == "mouse_scroll" then
+                if state.tab == "player" then
+                    adjustVolume(p1 < 0 and 0.1 or -0.1)
+                else
+                    state.selected = math.max(1, state.selected + (p1 > 0 and 1 or -1))
+                end
+
+            elseif ev == "key" then
+                if p1 == keys.space then
+                    togglePlayPause()
+                elseif p1 == keys.up then
+                    if state.tab == "player" then adjustVolume(0.1)
+                    else state.selected = math.max(1, state.selected - 1) end
+                elseif p1 == keys.down then
+                    if state.tab == "player" then adjustVolume(-0.1)
+                    else state.selected = state.selected + 1 end
+                elseif p1 == keys.left then
+                    if state.tab == "player" then playPrev() end
+                elseif p1 == keys.right then
+                    if state.tab == "player" then playNext(false) end
+                elseif p1 == keys.enter then
+                    if state.tab == "queue" then handleAction("q_play")
+                    elseif state.tab == "songs" then handleAction("s_play")
+                    elseif state.tab == "playlists" then handleAction("pl_open")
+                    elseif state.tab == "playlist_view" then handleAction("plv_all")
+                    elseif state.tab == "search" then handleAction("sr_play")
+                    elseif state.tab == "bt" then handleAction("bt_conn")
+                    elseif state.tab == "inbox" then handleAction("in_play")
+                    end
+                elseif p1 == keys.backspace then
+                    if state.tab == "playlist_view" then handleAction("plv_back")
+                    elseif state.tab == "search" or state.tab == "bt" or state.tab == "inbox" then handleAction("sr_back")
+                    else running = false end
+                end
+
+            elseif ev == "char" then
+                local ch = tostring(p1):lower()
+                if ch == "q" then
+                    running = false
+                elseif ch == "p" then
+                    togglePlayPause()
+                elseif ch == "n" then
+                    playNext(false)
+                elseif ch == "b" then
+                    handleAction("open_bt")
+                elseif ch == "i" then
+                    handleAction("open_inbox")
+                elseif ch == "l" then
+                    cycleLoop()
+                elseif ch == "s" then
+                    toggleShuffle()
+                elseif ch == "a" then
+                    modalAddUrl(nil)
+                elseif ch == "+" or ch == "=" then
+                    adjustVolume(0.1)
+                elseif ch == "-" or ch == "_" then
+                    adjustVolume(-0.1)
+                elseif ch == "c" then
+                    modalConfig()
+                elseif ch == "1" then
+                    state.tab = "player"
+                elseif ch == "2" then
+                    state.tab = "queue"; state.selected = 1
+                elseif ch == "3" then
+                    state.tab = "songs"; state.selected = 1
+                elseif ch == "4" then
+                    state.tab = "playlists"; state.selected = 1
+                end
+
+            elseif ev == "peripheral" or ev == "peripheral_detach" then
+                speakers = findSpeakers()
+                hasModem = openRednetModems()
+            end
+        end
+    end
+
+    local okRun, errRun = pcall(runLoop)
+    closeStream()
+    stopAllSpeakers(speakers)
+    if not okRun then
+        error(errRun, 0)
+    end
+end
+
+return MusicApp

@@ -244,6 +244,27 @@ local function openThread(net, thread, settings, theme, hbRef)
                         }
                     end
                     renderRows[#renderRows + 1] = { kind = "gap" }
+                elseif rawTxt:sub(1, 6) == "MUSIC:" then
+                    local rest = rawTxt:sub(7)
+                    local sep = rest:find("|", 1, true)
+                    local shareId = sep and rest:sub(1, sep - 1) or rest
+                    local shareLabel = sep and rest:sub(sep + 1) or "Shared Music"
+                    local mLine1 = "[Music] " .. shareLabel:sub(1, math.max(6, maxBubbleText - 8))
+                    local mLine2 = "Tap to Save/Play"
+                    local bIn = math.max(#mLine1, #mLine2)
+                    if isMulti and not isMine then
+                        local sLabel = tostring(m.sender):sub(1, maxBubbleText)
+                        if #sLabel > bIn then bIn = #sLabel end
+                        renderRows[#renderRows + 1] = {
+                            kind = "sender",
+                            text = sLabel,
+                            innerW = bIn,
+                            mine = false,
+                        }
+                    end
+                    renderRows[#renderRows + 1] = { kind = "music", text = mLine1, innerW = bIn, mine = isMine, shareId = shareId, label = shareLabel }
+                    renderRows[#renderRows + 1] = { kind = "music_sub", text = mLine2, innerW = bIn, mine = isMine, shareId = shareId, label = shareLabel }
+                    renderRows[#renderRows + 1] = { kind = "gap" }
                 else
                     local wrapped = wrapWords(rawTxt, maxBubbleText)
                     local bubbleInner = 0
@@ -281,6 +302,7 @@ local function openThread(net, thread, settings, theme, hbRef)
 
             local hasScrollBar = (maxScroll > 0)
             local rightPad = hasScrollBar and 1 or 0
+            local musicHits = {}
             if #renderRows == 0 then
                 if not historyLoaded then
                     writePad(4, " Loading messages...", theme.interface.muted, theme.interface.background)
@@ -305,6 +327,18 @@ local function openThread(net, thread, settings, theme, hbRef)
                             term.setBackgroundColor(colors.gray)
                             term.write("[Doodle]")
                         end
+                        y = y + 1
+                    elseif r.kind == "music" or r.kind == "music_sub" then
+                        local bw = r.innerW + 2
+                        local bx = r.mine and math.max(2, w - bw - rightPad) or 2
+                        local bg = (r.kind == "music") and colors.cyan or colors.blue
+                        local fg = (r.kind == "music") and colors.black or colors.white
+                        term.setCursorPos(bx, y)
+                        term.setBackgroundColor(bg)
+                        term.setTextColor(fg)
+                        local padded = " " .. r.text .. string.rep(" ", math.max(0, r.innerW - #r.text)) .. " "
+                        term.write(padded)
+                        musicHits[#musicHits + 1] = { y = y, x1 = bx, x2 = bx + bw - 1, shareId = r.shareId, label = r.label }
                         y = y + 1
                     else
                         local bw = r.innerW + 2
@@ -492,6 +526,55 @@ local function openThread(net, thread, settings, theme, hbRef)
                         return
                     else
                         composeAndSend()
+                    end
+                else
+                    for mi = 1, #musicHits do
+                        local mh = musicHits[mi]
+                        if c == mh.y and b >= mh.x1 and b <= mh.x2 then
+                            status = "Loading music..."
+                            writePad(h - 1, " " .. status, theme.interface.accent, theme.interface.background)
+                            local rid = ClientNet.send(net, "music_share_get", { id = mh.shareId })
+                            local dl = os.clock() + 3.0
+                            local fetched = nil
+                            while os.clock() < dl do
+                                local env = ClientNet.receive(net, 0.35)
+                                if env and env.type == "music_share_data" and env.requestID == rid and env.payload then
+                                    fetched = env.payload.item
+                                    break
+                                elseif env and env.type == "error" and env.requestID == rid then
+                                    status = tostring((env.payload and env.payload.message) or "Share missing")
+                                    break
+                                end
+                            end
+                            if fetched then
+                                local libPath = "/cave_data/music_library.tbl"
+                                local lib = Storage.loadTable(libPath, { volume = 1.0, loop = "off", shuffle = false, autoSave = false, searchApi = "", streamApi = "", songs = {}, playlists = {} })
+                                if type(lib.songs) ~= "table" then lib.songs = {} end
+                                if type(lib.playlists) ~= "table" then lib.playlists = {} end
+                                if fetched.kind == "playlist" and type(fetched.tracks) == "table" then
+                                    lib.playlists[#lib.playlists + 1] = {
+                                        id = Storage.randomId("pl"),
+                                        name = tostring(fetched.name or "Shared List"):sub(1, 24),
+                                        tracks = fetched.tracks,
+                                    }
+                                    Storage.saveTable(libPath, lib)
+                                    status = "Saved playlist to CaveMusic!"
+                                elseif fetched.url then
+                                    lib.songs[#lib.songs + 1] = {
+                                        id = Storage.randomId("trk"),
+                                        title = tostring(fetched.name or "Shared Song"):sub(1, 40),
+                                        artist = tostring(fetched.artist or ""):sub(1, 28),
+                                        url = tostring(fetched.url),
+                                        addedAt = Storage.nowEpoch(),
+                                    }
+                                    Storage.saveTable(libPath, lib)
+                                    status = "Saved song to CaveMusic!"
+                                end
+                            elseif status == "Loading music..." then
+                                status = "Hub timeout"
+                            end
+                            break
+                        end
                     end
                 end
             end
