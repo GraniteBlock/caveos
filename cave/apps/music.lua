@@ -18,7 +18,7 @@ local INBOX_PATH = "/cave_data/music_inbox.tbl"
 local BOX_PROTOCOL = "cave_music_box"
 local SHARE_PROTOCOL = "cave_music_share"
 local DFPWM_BYTES_PER_SEC = 6000 -- 48kHz, 1 bit per sample
-local CHUNK_SIZE = 16 * 1024
+local CHUNK_SIZE = 12 * 1024
 local MAX_QUEUE = 200
 local MAX_SONGS = 300
 local MAX_PLAYLISTS = 40
@@ -350,12 +350,14 @@ local function parseSearchResults(raw, lib)
         if type(it) == "table" then
             local url = trim(it.url or it.streamUrl or it.dfpwm or "")
             local id = trim(it.id or it.videoId or "")
-            if url == "" and id ~= "" and trim(lib.streamApi) ~= "" then
-                local tpl = trim(lib.streamApi)
-                if tpl:find("{id}", 1, true) then
-                    url = tpl:gsub("{id}", urlEncode(id))
+            local effStream = getEffectiveStreamApi(lib)
+            if url == "" and id ~= "" and effStream ~= "" then
+                if effStream:find("{id}", 1, true) then
+                    url = effStream:gsub("{id}", urlEncode(id))
+                elseif effStream:find("?", 1, true) then
+                    url = effStream .. "&id=" .. urlEncode(id)
                 else
-                    url = tpl .. urlEncode(id)
+                    url = effStream .. urlEncode(id)
                 end
             end
             local title = trim(it.title or it.name or "")
@@ -420,6 +422,7 @@ function MusicApp.run(settings, theme)
         btScanning = false,
         btScanTimer = nil,
         btMyCoords = nil,
+        btMyCoordsAt = 0,
     }
 
     local hits = {}
@@ -690,7 +693,7 @@ function MusicApp.run(settings, theme)
         end
 
         decoder = makeDecoder()
-        local okReq = pcall(http.request, { url = playUrl, binary = true })
+        local okReq = pcall(http.request, { url = playUrl, binary = true, timeout = 60 })
         if not okReq then
             state.status = "error"
             state.statusMsg = "HTTP blocked/invalid"
@@ -698,7 +701,7 @@ function MusicApp.run(settings, theme)
         end
         state.activeUrl = playUrl
         state.status = "loading"
-        state.loadTimer = os.startTimer(18)
+        state.loadTimer = os.startTimer(65)
         if lib.autoSave then
             saveSong(lib, trk)
         end
@@ -941,6 +944,25 @@ function MusicApp.run(settings, theme)
     -- Bluetooth Speaker Box Discovery & Pairing
     -- ============================================================
 
+    local function sortBtBoxes()
+        table.sort(state.btBoxes, function(a, b)
+            local aConn = (state.bt and state.bt.id == a.boxID) and 1 or 0
+            local bConn = (state.bt and state.bt.id == b.boxID) and 1 or 0
+            if aConn ~= bConn then return aConn > bConn end
+
+            local aIn = (a.dist ~= nil and a.dist <= (a.range or 10)) and 1 or 0
+            local bIn = (b.dist ~= nil and b.dist <= (b.range or 10)) and 1 or 0
+            if aIn ~= bIn then return aIn > bIn end
+
+            if a.dist ~= nil and b.dist ~= nil then
+                if a.dist ~= b.dist then return a.dist < b.dist end
+            elseif (a.dist ~= nil) ~= (b.dist ~= nil) then
+                return a.dist ~= nil
+            end
+            return tostring(a.name or "") < tostring(b.name or "")
+        end)
+    end
+
     local function scanForBoxes()
         hasModem = openRednetModems()
         if not hasModem or not rednet then
@@ -951,15 +973,29 @@ function MusicApp.run(settings, theme)
         state.btScanning = true
         setToast("Scanning BT boxes...", 1.5)
         local mx, my, mz = getMyCoords()
-        if mx then state.btMyCoords = { mx, my, mz } else state.btMyCoords = nil end
+        if mx then
+            state.btMyCoords = { mx, my, mz }
+            state.btMyCoordsAt = os.clock()
+        else
+            state.btMyCoords = nil
+            state.btMyCoordsAt = 0
+        end
         pcall(rednet.broadcast, { cmd = "discover", x = mx, y = my, z = mz, from = myName }, BOX_PROTOCOL)
         state.btScanTimer = os.startTimer(1.4)
     end
 
     local function pairWithBox(box)
         if not box then return end
-        local mx, my, mz = getMyCoords()
-        if mx then state.btMyCoords = { mx, my, mz } end
+        local mx, my, mz
+        if state.btMyCoords and (os.clock() - (state.btMyCoordsAt or 0)) < 15 then
+            mx, my, mz = state.btMyCoords[1], state.btMyCoords[2], state.btMyCoords[3]
+        else
+            mx, my, mz = getMyCoords()
+            if mx then
+                state.btMyCoords = { mx, my, mz }
+                state.btMyCoordsAt = os.clock()
+            end
+        end
         local pin = nil
         if box.needsPin or (box.hasGps and not mx) then
             pin = promptInput("Pair " .. box.name, "4-digit PIN on Box:", "", "Shown on Box screen")
@@ -974,7 +1010,7 @@ function MusicApp.run(settings, theme)
             x = mx, y = my, z = mz,
             pin = pin,
         }, BOX_PROTOCOL)
-        setToast("Pairing...", 2.0)
+        setToast("Connecting...", 2.0)
     end
 
     -- ============================================================
@@ -1312,8 +1348,8 @@ function MusicApp.run(settings, theme)
     local function modalConfig()
         while true do
             local autoLbl = lib.autoSave and "ON" or "OFF"
-            local srchLbl = lib.searchApi ~= "" and trunc(lib.searchApi, 14) or "(none)"
-            local strmLbl = lib.streamApi ~= "" and trunc(lib.streamApi, 14) or "(none)"
+            local srchLbl = lib.searchApi ~= "" and trunc(lib.searchApi, 14) or (getEffectiveSearchApi(lib) ~= "" and "(default)" or "(none)")
+            local strmLbl = lib.streamApi ~= "" and trunc(lib.streamApi, 14) or (getEffectiveStreamApi(lib) ~= "" and "(default)" or "(none)")
             local act = chooseAction("CaveMusic Config", "Direct .dfpwm needs no key", {
                 { label = "Auto-Save: " .. autoLbl, value = "auto" },
                 { label = "Search API: " .. srchLbl, value = "search" },
@@ -1390,13 +1426,13 @@ function MusicApp.run(settings, theme)
             setToast("HTTP API disabled", 2.0)
             return
         end
-        local ok = pcall(http.request, { url = url })
+        local ok = pcall(http.request, { url = url, timeout = 25 })
         if not ok then
             setToast("Search request failed", 2.0)
             return
         end
         state.searchPendingUrl = url
-        state.searchTimer = os.startTimer(10)
+        state.searchTimer = os.startTimer(28)
         state.searchResults = {}
         state.tab = "search"
         state.scroll = 0
@@ -1510,6 +1546,8 @@ function MusicApp.run(settings, theme)
             writeAt(3, 6, trunc(sub, innerW - 2), th.muted, th.panel)
             if st == "error" and stMsg ~= "" then
                 writeAt(3, 7, trunc(stMsg, innerW - 2), th.err, th.panel)
+            elseif st == "loading" then
+                writeAt(3, 7, trunc("Converting audio (~20s)...", innerW - 2), colors.cyan, th.panel)
             else
                 local _, savedSong = findSongByUrl(lib, trk.url)
                 local tag = savedSong and "* Saved in Library" or "  Tap SAV or [Sh] share"
@@ -1517,7 +1555,7 @@ function MusicApp.run(settings, theme)
             end
         else
             writeAt(3, 5, state.bt and ("Box: " .. trunc(state.bt.name, 16)) or "No track loaded", th.muted, th.panel)
-            writeAt(3, 6, "Tap [+URL] or Songs", th.text, th.panel)
+            writeAt(3, 6, (#speakers == 0 and not state.bt) and "Tap [BT] to connect box" or "Tap [+URL] or Songs", th.text, th.panel)
             if stMsg ~= "" then
                 writeAt(3, 7, trunc(stMsg, innerW - 2), th.err, th.panel)
             else
@@ -1757,34 +1795,40 @@ function MusicApp.run(settings, theme)
                 "plv_select"
             )
         elseif state.tab == "bt" then
-            local btTitle = state.bt and ("BT: " .. trunc(state.bt.name, 14)) or "Bluetooth Boxes (10m)"
-            local btns = {
-                { lbl = "Scn", act = "bt_scan", fg = colors.cyan },
-                { lbl = "Con", act = "bt_conn", bg = th.accent, fg = colors.black },
-                { lbl = "Dis", act = "bt_disc", fg = th.warn },
-                { lbl = "Bk", act = "sr_back" },
+            local btTitle = state.bt and ("BT: " .. trunc(state.bt.name, 14)) or "Tap a Box or Connect"
+            local btns = state.bt and {
+                { lbl = "Discon", act = "bt_disc", bg = th.warn, fg = colors.black },
+                { lbl = "Scan", act = "bt_scan", fg = colors.cyan },
+                { lbl = "Back", act = "sr_back" },
+            } or {
+                { lbl = "Connect", act = "bt_conn", bg = th.accent, fg = colors.black },
+                { lbl = "Scan", act = "bt_scan", fg = colors.cyan },
+                { lbl = "Back", act = "sr_back" },
             }
             drawListView(
                 w, h,
                 btTitle,
                 state.btBoxes,
-                state.btScanning and "Scanning nearby boxes..." or "No Box found. Run Role 9.",
+                state.btScanning and "Scanning nearby boxes..." or "No Box found. Run Role 5.",
                 btns,
                 function(idx, box, isSel, iw)
                     local tag
-                    if state.bt and state.bt.id == box.boxID then
+                    local isConn = (state.bt and state.bt.id == box.boxID)
+                    local isFar = false
+                    if isConn then
                         tag = "*ON"
                     elseif box.dist ~= nil then
                         if box.dist <= (box.range or 10) then
                             tag = string.format("%dm", math.floor(box.dist + 0.5))
                         else
-                            tag = string.format("FAR", math.floor(box.dist + 0.5))
+                            isFar = true
+                            tag = string.format("%dm!", math.floor(box.dist + 0.5))
                         end
                     else
                         tag = "PIN"
                     end
                     local line = " " .. padRight(box.name, iw - #tag - 2) .. tag
-                    local fg = isSel and colors.black or (tag == "FAR" and th.err or (tag == "*ON" and colors.lime or th.text))
+                    local fg = isSel and colors.black or (isFar and th.err or (isConn and colors.lime or th.text))
                     local bg = isSel and th.accent or th.bg
                     return line, fg, bg
                 end,
@@ -1930,16 +1974,26 @@ function MusicApp.run(settings, theme)
         elseif act == "config" then
             modalConfig()
 
-        -- Bluetooth actions
+        -- Bluetooth actions (single-tap connect!)
         elseif act == "bt_select" then
             state.selected = data
-            if isDoubleTap("bt:" .. data) and state.btBoxes[data] then
-                pairWithBox(state.btBoxes[data])
+            local box = state.btBoxes[data]
+            if box then
+                if state.bt and state.bt.id == box.boxID then
+                    setToast("Connected. Tap [Discon]", 1.8)
+                else
+                    pairWithBox(box)
+                end
             end
         elseif act == "bt_scan" then
             scanForBoxes()
         elseif act == "bt_conn" then
-            if state.btBoxes[state.selected] then pairWithBox(state.btBoxes[state.selected]) end
+            local box = state.btBoxes[state.selected] or state.btBoxes[1]
+            if box then
+                pairWithBox(box)
+            else
+                scanForBoxes()
+            end
         elseif act == "bt_disc" then
             disconnectBox()
 
@@ -2205,6 +2259,8 @@ function MusicApp.run(settings, theme)
                         if not exists then
                             state.btBoxes[#state.btBoxes + 1] = msg
                         end
+                        sortBtBoxes()
+                        state.selected = 1
                     elseif msg.cmd == "pair_result" then
                         if msg.ok then
                             local handoffQ = state.queue

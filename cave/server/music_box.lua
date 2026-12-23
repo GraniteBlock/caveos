@@ -1,5 +1,5 @@
 -- cave/server/music_box.lua
--- CaveMusic Bluetooth Speaker Box (Role 9).
+-- CaveMusic Bluetooth Speaker Box (Role 5).
 -- Attach a Speaker (direct or wired cable) + Ender Modem (or Wireless Modem).
 -- Players within range (default 10 blocks via GPS, or 4-digit PIN when GPS
 -- is unavailable) can connect from CaveMusic to stream and remote-control audio.
@@ -13,7 +13,7 @@ local MusicBox = {}
 MusicBox.PROTOCOL = "cave_music_box"
 local CONFIG_PATH = "/cave_data/music_box.tbl"
 local DFPWM_BYTES_PER_SEC = 6000
-local CHUNK_SIZE = 16 * 1024
+local CHUNK_SIZE = 12 * 1024
 local MAX_QUEUE = 200
 local LOOP_MODES = { "off", "queue", "song" }
 
@@ -437,7 +437,7 @@ function MusicBox.run()
         end
 
         decoder = makeDecoder()
-        local okReq = pcall(http.request, { url = playUrl, binary = true })
+        local okReq = pcall(http.request, { url = playUrl, binary = true, timeout = 60 })
         if not okReq then
             state.status = "error"
             state.statusMsg = "HTTP request blocked"
@@ -446,7 +446,7 @@ function MusicBox.run()
         end
         state.activeUrl = playUrl
         state.status = "loading"
-        state.loadTimer = os.startTimer(18)
+        state.loadTimer = os.startTimer(65)
         sendStatus()
     end
 
