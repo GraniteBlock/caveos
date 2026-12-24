@@ -88,18 +88,37 @@ function Storage.writeAtomic(path, content)
 
     local tmpPath = path .. ".tmp"
     local bakPath = path .. ".bak"
+    local isUserData = (path:match("^/cave_data/") ~= nil)
 
-    local writeOk, writeErr = pcall(function()
+    local function cleanErr(err)
+        local s = tostring(err or "write failed")
+        return (s:gsub("^.-:%d+:%s*", ""))
+    end
+
+    local function tryWriteTmp()
         if fs.exists(tmpPath) then fs.delete(tmpPath) end
         local fh = fs.open(tmpPath, "w")
-        if not fh then error("cannot open temp file (disk full?)") end
+        if not fh then
+            local free = (fs.getFreeSpace and fs.getFreeSpace("/")) or nil
+            if free then
+                error("disk full (free " .. tostring(free) .. "B)")
+            end
+            error("cannot open temp file (disk full?)")
+        end
         fh.write(content)
         fh.close()
-    end)
+    end
+
+    local writeOk, writeErr = pcall(tryWriteTmp)
+    if not writeOk and not isUserData and fs.exists(bakPath) then
+        pcall(fs.delete, bakPath)
+        writeOk, writeErr = pcall(tryWriteTmp)
+    end
     if not writeOk then
         pcall(function() if fs.exists(tmpPath) then fs.delete(tmpPath) end end)
-        Storage.log("ERROR", "writeAtomic failed for " .. path .. ": " .. tostring(writeErr))
-        return false, tostring(writeErr)
+        local msg = cleanErr(writeErr)
+        Storage.log("ERROR", "writeAtomic failed for " .. path .. ": " .. msg)
+        return false, msg
     end
 
     -- Verify readable and non-truncated before replacing live file.
@@ -116,6 +135,9 @@ function Storage.writeAtomic(path, content)
             fs.move(path, bakPath)
         end
         fs.move(tmpPath, path)
+        if not isUserData and fs.exists(bakPath) then
+            fs.delete(bakPath)
+        end
     end)
     if not swapOk then
         -- Restore backup if swap failed midway.
@@ -125,8 +147,9 @@ function Storage.writeAtomic(path, content)
             end
             if fs.exists(tmpPath) then fs.delete(tmpPath) end
         end)
-        Storage.log("ERROR", "writeAtomic swap failed for " .. path .. ": " .. tostring(swapErr))
-        return false, tostring(swapErr)
+        local msg = cleanErr(swapErr)
+        Storage.log("ERROR", "writeAtomic swap failed for " .. path .. ": " .. msg)
+        return false, msg
     end
 
     if Storage.onAfterWrite then

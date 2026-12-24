@@ -164,8 +164,48 @@ function Updater.applyUpdate(info, onProgress)
         downloaded[#downloaded + 1] = { path = "/" .. item.path, content = body }
     end
 
+    -- Reclaim space from stale .bak/.tmp code backups (never touch /cave_data/).
+    local function cleanStaleBackups(dir)
+        if not fs or not fs.list or not fs.isDir then return end
+        local okList, entries = pcall(fs.list, dir)
+        if not okList or type(entries) ~= "table" then return end
+        for _, name in ipairs(entries) do
+            local full = (dir == "/") and ("/" .. name) or (dir .. "/" .. name)
+            if full ~= "/cave_data" and full ~= "/rom" and full ~= "/disk" then
+                if fs.isDir(full) then
+                    cleanStaleBackups(full)
+                elseif name:match("%.bak$") or name:match("%.tmp$") then
+                    pcall(fs.delete, full)
+                end
+            end
+        end
+    end
+    cleanStaleBackups("/")
+
     for i = 1, #downloaded do
-        local ok, wErr = Storage.writeAtomic(downloaded[i].path, downloaded[i].content)
+        local target = downloaded[i].path
+        local content = downloaded[i].content
+        local ok, wErr = Storage.writeAtomic(target, content)
+        if not ok and not target:match("^/cave_data/") and fs and fs.open then
+            -- Fallback: content is already SHA-verified in RAM; overwrite in place to avoid needing 2x disk space.
+            local dOk, dErr = pcall(function()
+                Storage.ensureDir(Storage.getDir(target))
+                if fs.exists(target .. ".bak") then fs.delete(target .. ".bak") end
+                if fs.exists(target .. ".tmp") then fs.delete(target .. ".tmp") end
+                local fh = fs.open(target, "w")
+                if not fh then
+                    local free = (fs.getFreeSpace and fs.getFreeSpace("/")) or "?"
+                    error("disk full (free " .. tostring(free) .. "B)")
+                end
+                fh.write(content)
+                fh.close()
+            end)
+            if dOk then
+                ok = true
+            else
+                wErr = tostring(dErr):gsub("^.-:%d+:%s*", "")
+            end
+        end
         if not ok then
             return false, "Write failed: " .. tostring(wErr)
         end
@@ -252,8 +292,14 @@ function Updater.autoCheckAndUpdate(role, interactive)
         term.write("Update skipped:")
         term.setCursorPos(2, 8)
         term.setTextColor(colors.lightGray)
-        term.write(tostring(countOrErr):sub(1, w - 3))
-        os.sleep(2.0)
+        local errStr = tostring(countOrErr or "unknown")
+        local maxW = math.max(10, w - 3)
+        term.write(errStr:sub(1, maxW))
+        if #errStr > maxW then
+            term.setCursorPos(2, 9)
+            term.write(errStr:sub(maxW + 1, maxW * 2))
+        end
+        os.sleep(2.5)
         return false, countOrErr
     end
 end

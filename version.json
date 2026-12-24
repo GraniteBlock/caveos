@@ -1,33 +1,33 @@
 {
-  "version": "2.1.9",
+  "version": "2.1.10",
   "baseUrl": "https://raw.githubusercontent.com/GraniteBlock/caveos/main",
   "files": {
     "install.lua": {
-      "hash": "78a94d2d",
+      "hash": "14fdb800",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 22304
+      "bytes": 22835
     },
     "cave/shared/config.lua": {
-      "hash": "5164933f",
+      "hash": "7a55ddb1",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 5361
+      "bytes": 5362
     },
     "cave/shared/storage.lua": {
-      "hash": "3f9b1469",
+      "hash": "281b7778",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 10703
+      "bytes": 11407
     },
     "cave/shared/auth.lua": {
       "hash": "3c8fb766",
@@ -310,13 +310,13 @@
       "bytes": 38721
     },
     "cave/os/updater.lua": {
-      "hash": "55154522",
+      "hash": "0ba390e0",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 9704
+      "bytes": 11732
     },
     "cave/server/games/connect4.lua": {
       "hash": "00a825d0",
@@ -706,8 +706,7 @@
     "cave/tests/test_app_store.lua": {
       "hash": "4375d755",
       "targets": [
-        "full",
-        "pocket"
+        "full"
       ],
       "bytes": 6665
     },
@@ -715,8 +714,7 @@
       "hash": "6c0069f9",
       "targets": [
         "full",
-        "server",
-        "pocket"
+        "server"
       ],
       "bytes": 1367
     }

@@ -66,8 +66,6 @@ local POCKET_FILES = {
     "cave/apps/shop.lua",
     "cave/apps/music.lua",
     "startup.lua",
-    "cave/tests/test_app_store.lua",
-    "cave/tests/test_runner.lua",
 }
 
 local SERVER_FILES = {
@@ -126,9 +124,25 @@ local function writeAtomic(path, content)
     ensureDir(fs.getDir(path))
     local tmp = path .. ".tmp"
     local bak = path .. ".bak"
+    local isUserData = (path:match("^/cave_data/") ~= nil)
     if fs.exists(tmp) then fs.delete(tmp) end
     local fh = fs.open(tmp, "w")
-    if not fh then return false, "Cannot write " .. path end
+    if not fh then
+        if not isUserData and fs.exists(bak) then pcall(fs.delete, bak) end
+        fh = fs.open(tmp, "w")
+    end
+    if not fh then
+        if not isUserData then
+            local direct = fs.open(path, "w")
+            if direct then
+                direct.write(content)
+                direct.close()
+                return true
+            end
+        end
+        local free = (fs.getFreeSpace and fs.getFreeSpace("/")) or "?"
+        return false, "Disk full (free " .. tostring(free) .. "B): " .. path
+    end
     fh.write(content)
     fh.close()
     if fs.exists(path) then
@@ -136,6 +150,7 @@ local function writeAtomic(path, content)
         fs.move(path, bak)
     end
     fs.move(tmp, path)
+    if not isUserData and fs.exists(bak) then fs.delete(bak) end
     return true
 end
 
@@ -154,7 +169,7 @@ local function pickRole()
     term.setTextColor(colors.yellow)
     print("+------------------------------+")
     term.setTextColor(colors.lime)
-    print("|    CaveOS 2.1.9 Installer    |")
+    print("|   CaveOS 2.1.10 Installer    |")
     term.setTextColor(colors.yellow)
     print("+------------------------------+")
     term.setTextColor(colors.white)
@@ -580,7 +595,7 @@ elseif role == "hub" and newHubSetupPw then
         print("CaveCorp Setup Password saved to Hub!")
     end
 end
-writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1.9" }))
+writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1.10" }))
 
 term.setTextColor(colors.lime)
 print("")
