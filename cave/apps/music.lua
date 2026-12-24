@@ -17,6 +17,7 @@ local LIB_PATH = "/cave_data/music_library.tbl"
 local INBOX_PATH = "/cave_data/music_inbox.tbl"
 local BOX_PROTOCOL = "cave_music_box"
 local SHARE_PROTOCOL = "cave_music_share"
+local VAULT_PROTOCOL = "cave_music_vault"
 local DFPWM_BYTES_PER_SEC = 6000 -- 48kHz, 1 bit per sample
 local CHUNK_SIZE = 12 * 1024
 local MAX_QUEUE = 200
@@ -423,6 +424,14 @@ function MusicApp.run(settings, theme)
         btScanTimer = nil,
         btMyCoords = nil,
         btMyCoordsAt = 0,
+        -- Song Vault Database state
+        vaultGatewayID = nil,
+        vaultPingTimer = nil,
+        pendingVaultSaves = {},
+        vaultMemData = nil,
+        vaultMemPos = 1,
+        vaultFactor = 1,
+        vaultFetch = nil,
     }
 
     local hits = {}
@@ -462,6 +471,10 @@ function MusicApp.run(settings, theme)
         state.waitingSpeaker = false
         state.eof = false
         state.loadTimer = nil
+        state.vaultMemData = nil
+        state.vaultMemPos = 1
+        state.vaultFactor = 1
+        state.vaultFetch = nil
     end
 
     local function stopLocalPlayback(keepMsg)
@@ -599,7 +612,7 @@ function MusicApp.run(settings, theme)
     end
 
     local function pumpAudio()
-        if state.bt or state.status ~= "playing" or not state.resp then return end
+        if state.bt or state.status ~= "playing" or (not state.resp and not state.vaultMemData) then return end
         if not decoder then
             state.status = "error"
             state.statusMsg = "No DFPWM decoder"
@@ -619,12 +632,25 @@ function MusicApp.run(settings, theme)
             if not pushPendingToSpeakers() then return end
         end
         if state.eof then return "eof" end
-        local okR, chunk = pcall(state.resp.read, CHUNK_SIZE)
-        if not okR then
-            state.status = "error"
-            state.statusMsg = "Stream read error"
-            closeStream()
-            return
+        local chunk = nil
+        if state.vaultMemData then
+            local memLen = #state.vaultMemData
+            if state.vaultMemPos > memLen then
+                state.eof = true
+                return "eof"
+            end
+            local step = math.max(1024, math.floor(CHUNK_SIZE / math.max(1, state.vaultFactor or 1)))
+            chunk = state.vaultMemData:sub(state.vaultMemPos, state.vaultMemPos + step - 1)
+            state.vaultMemPos = state.vaultMemPos + #chunk
+        else
+            local okR, raw = pcall(state.resp.read, CHUNK_SIZE)
+            if not okR then
+                state.status = "error"
+                state.statusMsg = "Stream read error"
+                closeStream()
+                return
+            end
+            chunk = raw
         end
         if not chunk or #chunk == 0 then
             state.eof = true
@@ -645,8 +671,80 @@ function MusicApp.run(settings, theme)
             closeStream()
             return
         end
+        local fac = state.vaultMemData and (state.vaultFactor or 1) or 1
+        if fac > 1 then
+            local up = {}
+            local j = 0
+            for i = 1, #buf do
+                local s = buf[i]
+                for _ = 1, fac do
+                    j = j + 1
+                    up[j] = s
+                end
+            end
+            buf = up
+        end
         state.pendingBuf = buf
         pushPendingToSpeakers()
+    end
+
+    local function sendSaveToVault(trk)
+        if not trk or not isValidHttpUrl(trk.url) then return end
+        if not openRednetModems() or not rednet then return end
+        if state.vaultGatewayID then
+            pcall(rednet.send, state.vaultGatewayID, {
+                cmd = "save",
+                url = trim(trk.url),
+                title = trk.title,
+            }, VAULT_PROTOCOL)
+            setToast("Sending to Vault DB...", 2.0)
+        else
+            state.pendingVaultSaves[#state.pendingVaultSaves + 1] = {
+                url = trim(trk.url),
+                title = trk.title,
+            }
+            pcall(rednet.broadcast, { cmd = "db_ping" }, VAULT_PROTOCOL)
+            if not state.vaultPingTimer then
+                state.vaultPingTimer = os.startTimer(2.5)
+            end
+        end
+    end
+
+    local function saveAndVaultSong(targetLib, trk)
+        local ok, msg = saveSong(targetLib, trk)
+        if ok then
+            sendSaveToVault(trk)
+        end
+        return ok, msg
+    end
+
+    local function startHttpStream(trk)
+        if not http or not http.request then
+            state.status = "error"
+            state.statusMsg = "HTTP API disabled"
+            return
+        end
+        if not isValidHttpUrl(trk.url) then
+            state.status = "error"
+            state.statusMsg = "Invalid http(s) URL"
+            return
+        end
+        local playUrl, ytErr = resolvePlayUrl(trk.url, lib)
+        if not playUrl then
+            state.status = "error"
+            state.statusMsg = ytErr or "Set Stream API in [CFG]"
+            return
+        end
+        decoder = makeDecoder()
+        local okReq = pcall(http.request, { url = playUrl, binary = true, timeout = 60 })
+        if not okReq then
+            state.status = "error"
+            state.statusMsg = "HTTP blocked/invalid"
+            return
+        end
+        state.activeUrl = playUrl
+        state.status = "loading"
+        state.loadTimer = os.startTimer(65)
     end
 
     local function startTrackAt(idx)
@@ -667,11 +765,6 @@ function MusicApp.run(settings, theme)
         state.totalBytes = trk.duration and (trk.duration * DFPWM_BYTES_PER_SEC) or nil
         state.statusMsg = ""
 
-        if not http or not http.request then
-            state.status = "error"
-            state.statusMsg = "HTTP API disabled"
-            return
-        end
         speakers = findSpeakers()
         if #speakers == 0 then
             state.status = "error"
@@ -686,32 +779,32 @@ function MusicApp.run(settings, theme)
                 return
             end
         end
-        if not isValidHttpUrl(trk.url) then
-            state.status = "error"
-            state.statusMsg = "Invalid http(s) URL"
-            return
-        end
 
-        local playUrl, ytErr = resolvePlayUrl(trk.url, lib)
-        if not playUrl then
-            state.status = "error"
-            state.statusMsg = ytErr or "Set Stream API in [CFG]"
-            return
-        end
-
-        decoder = makeDecoder()
-        local okReq = pcall(http.request, { url = playUrl, binary = true, timeout = 60 })
-        if not okReq then
-            state.status = "error"
-            state.statusMsg = "HTTP blocked/invalid"
-            return
-        end
-        state.activeUrl = playUrl
-        state.status = "loading"
-        state.loadTimer = os.startTimer(65)
         if lib.autoSave then
-            saveSong(lib, trk)
+            saveAndVaultSong(lib, trk)
         end
+
+        -- Try streaming directly from the Song Vault DB first if already saved there
+        local _, savedMatch = findSongByUrl(lib, trk.url)
+        local vSongId = trk.vaultSongId or (savedMatch and savedMatch.vaultSongId)
+        local vTarget = state.vaultGatewayID or trk.vaultID or (savedMatch and savedMatch.vaultID)
+        if vSongId and vTarget and openRednetModems() and rednet then
+            state.vaultFetch = {
+                id = tostring(vSongId),
+                trk = trk,
+                target = vTarget,
+                pieces = {},
+                expected = nil,
+                got = 0,
+                timer = os.startTimer(4.0),
+            }
+            state.status = "loading"
+            state.statusMsg = "Loading from Vault DB..."
+            pcall(rednet.send, vTarget, { cmd = "get", id = tostring(vSongId) }, VAULT_PROTOCOL)
+            return
+        end
+
+        startHttpStream(trk)
     end
 
     local function enqueue(track, playNow)
@@ -1237,7 +1330,7 @@ function MusicApp.run(settings, theme)
                 { label = "Done", value = "done" },
             })
             if act == "save" then
-                local _, msg = saveSong(lib, trk)
+                local _, msg = saveAndVaultSong(lib, trk)
                 setToast(msg, 2.0)
             elseif act == "play" then
                 enqueue(trk, true)
@@ -1253,7 +1346,7 @@ function MusicApp.run(settings, theme)
             { label = "Save to Songs Only", value = "save", bg = colors.cyan, fg = colors.black },
         })
         if act == "playsave" then
-            saveSong(lib, trk)
+            saveAndVaultSong(lib, trk)
             enqueue(trk, true)
             state.tab = "player"
         elseif act == "play" then
@@ -1262,7 +1355,7 @@ function MusicApp.run(settings, theme)
         elseif act == "queue" then
             enqueue(trk, false)
         elseif act == "save" then
-            local _, msg = saveSong(lib, trk)
+            local _, msg = saveAndVaultSong(lib, trk)
             setToast(msg, 2.0)
         end
     end
@@ -1283,7 +1376,7 @@ function MusicApp.run(settings, theme)
             trk.title = entry.title
             trk.artist = entry.artist
         end
-        local ok, msg = saveSong(lib, entry)
+        local ok, msg = saveAndVaultSong(lib, entry)
         setToast(msg, 2.0)
         if ok and #lib.playlists > 0 then
             local opts = {}
@@ -1554,11 +1647,13 @@ function MusicApp.run(settings, theme)
             if st == "error" and stMsg ~= "" then
                 writeAt(3, 7, trunc(stMsg, innerW - 2), th.err, th.panel)
             elseif st == "loading" then
-                writeAt(3, 7, trunc("Converting (~20-40s)...", innerW - 2), colors.cyan, th.panel)
+                local loadTxt = state.vaultFetch and "Loading from Vault DB..." or "Converting (~20-40s)..."
+                writeAt(3, 7, trunc(loadTxt, innerW - 2), colors.cyan, th.panel)
             else
                 local _, savedSong = findSongByUrl(lib, trk.url)
-                local tag = savedSong and "* Saved in Library" or "  Tap SAV or [Sh] share"
-                writeAt(3, 7, trunc(tag, innerW - 2), savedSong and th.accent or th.muted, th.panel)
+                local tag = (savedSong and savedSong.vaultSongId) and "* Saved in Vault DB"
+                    or (savedSong and "* Saved in Library" or "  Tap SAV or [Sh] share")
+                writeAt(3, 7, trunc(tag, innerW - 2), (savedSong and savedSong.vaultSongId) and colors.cyan or (savedSong and th.accent or th.muted), th.panel)
             end
         else
             writeAt(3, 5, state.bt and ("Box: " .. trunc(state.bt.name, 16)) or "No track loaded", th.muted, th.panel)
@@ -1589,8 +1684,9 @@ function MusicApp.run(settings, theme)
         end
 
         -- Progress Bar (rows 12..13)
-        local elapsed = state.bt and (state.bt.elapsed or 0) or (state.bytesRead / DFPWM_BYTES_PER_SEC)
-        local totalSec = state.bt and state.bt.total or (state.totalBytes and (state.totalBytes / DFPWM_BYTES_PER_SEC) or nil)
+        local bps = state.vaultMemData and math.max(1, DFPWM_BYTES_PER_SEC / math.max(1, state.vaultFactor or 1)) or DFPWM_BYTES_PER_SEC
+        local elapsed = state.bt and (state.bt.elapsed or 0) or (state.bytesRead / bps)
+        local totalSec = state.bt and state.bt.total or (state.totalBytes and (state.totalBytes / bps) or nil)
         local barW = innerW - 2
         local ratio = 0
         local timeRight = "STREAM"
@@ -1751,11 +1847,12 @@ function MusicApp.run(settings, theme)
                     { lbl = "Rm", act = "s_del", fg = th.err },
                 },
                 function(idx, trk, isSel, iw)
+                    local mark = trk.vaultSongId and "*" or " "
                     local label = trk.title
                     if trk.artist and trk.artist ~= "" and iw >= 20 then
                         label = trunc(trk.title, iw - 8) .. " -" .. trunc(trk.artist, 6)
                     end
-                    return " " .. label, isSel and colors.black or th.text, isSel and th.accent or th.bg
+                    return mark .. label, isSel and colors.black or (trk.vaultSongId and colors.cyan or th.text), isSel and th.accent or th.bg
                 end,
                 "s_select"
             )
@@ -1928,7 +2025,7 @@ function MusicApp.run(settings, theme)
                 enqueue(trk, true)
                 state.tab = "player"
             else
-                local _, msg = saveSong(lib, trk)
+                local _, msg = saveAndVaultSong(lib, trk)
                 setToast(msg, 2.0)
             end
         else
@@ -2230,7 +2327,7 @@ function MusicApp.run(settings, theme)
         elseif act == "sr_save" then
             local trk = state.searchResults[state.selected]
             if trk then
-                local _, msg = saveSong(lib, trk)
+                local _, msg = saveAndVaultSong(lib, trk)
                 setToast(msg, 2.0)
             end
         elseif act == "sr_back" then
@@ -2311,6 +2408,80 @@ function MusicApp.run(settings, theme)
                         inbox[#inbox + 1] = it
                         saveInbox(inbox)
                         setToast("Got: " .. trunc(it.name or "song", 14) .. " [IN]", 3.0)
+                    end
+                elseif proto == VAULT_PROTOCOL and type(msg) == "table" then
+                    if msg.cmd == "db_pong" then
+                        state.vaultGatewayID = msg.vaultID or senderID
+                        state.vaultPingTimer = nil
+                        if #state.pendingVaultSaves > 0 then
+                            local list = state.pendingVaultSaves
+                            state.pendingVaultSaves = {}
+                            for i = 1, #list do
+                                pcall(rednet.send, state.vaultGatewayID, {
+                                    cmd = "save",
+                                    url = list[i].url,
+                                    title = list[i].title,
+                                }, VAULT_PROTOCOL)
+                            end
+                            setToast("Sending to Vault #" .. state.vaultGatewayID, 2.0)
+                        end
+                    elseif msg.cmd == "vault_saved" then
+                        if msg.ok and type(msg.song) == "table" then
+                            local matchUrl = trim(msg.sourceUrl or msg.song.sourceUrl or "")
+                            if matchUrl ~= "" then
+                                local sIdx = findSongByUrl(lib, matchUrl)
+                                if sIdx and lib.songs[sIdx] then
+                                    lib.songs[sIdx].vaultID = msg.vaultID or senderID
+                                    lib.songs[sIdx].vaultSongId = msg.song.id
+                                    lib.songs[sIdx].vaultRate = msg.song.rate
+                                    lib.songs[sIdx].vaultFactor = msg.song.factor
+                                    saveLibrary(lib)
+                                end
+                            end
+                            if msg.already then
+                                setToast("Already in Vault #" .. tostring(msg.vaultID or senderID), 2.2)
+                            else
+                                setToast("Stored in Vault #" .. tostring(msg.vaultID or senderID), 2.4)
+                            end
+                        else
+                            setToast("DB err: " .. trunc(tostring(msg.error or "full"), 16), 2.8)
+                        end
+                    elseif msg.cmd == "vault_chunk" and state.vaultFetch and tostring(msg.id) == state.vaultFetch.id then
+                        local vf = state.vaultFetch
+                        vf.expected = msg.total or 1
+                        vf.factor = tonumber(msg.factor) or vf.factor or 4
+                        if msg.seq and not vf.pieces[msg.seq] then
+                            vf.pieces[msg.seq] = msg.data or ""
+                            vf.got = vf.got + 1
+                        end
+                        vf.timer = os.startTimer(5.0)
+                        if vf.got >= vf.expected then
+                            local blob = table.concat(vf.pieces)
+                            local fac = vf.factor or 4
+                            local trkRef = vf.trk
+                            state.vaultFetch = nil
+                            if #blob > 0 then
+                                state.vaultMemData = blob
+                                state.vaultMemPos = 1
+                                state.vaultFactor = fac
+                                state.bytesRead = 0
+                                state.totalBytes = #blob
+                                state.eof = false
+                                state.pendingBuf = nil
+                                state.waitingSpeaker = false
+                                state.status = "playing"
+                                state.statusMsg = ""
+                                decoder = makeDecoder()
+                                local r = pumpAudio()
+                                if r == "eof" then playNext(true) end
+                            else
+                                startHttpStream(trkRef)
+                            end
+                        end
+                    elseif msg.cmd == "vault_error" and state.vaultFetch and tostring(msg.id) == state.vaultFetch.id then
+                        local trkRef = state.vaultFetch.trk
+                        state.vaultFetch = nil
+                        startHttpStream(trkRef)
                     end
                 end
 
@@ -2400,6 +2571,13 @@ function MusicApp.run(settings, theme)
                     state.searchPendingUrl = nil
                     state.searchTimer = nil
                     setToast("Search timed out", 2.2)
+                elseif state.vaultPingTimer and p1 == state.vaultPingTimer then
+                    state.vaultPingTimer = nil
+                    state.pendingVaultSaves = {}
+                elseif state.vaultFetch and p1 == state.vaultFetch.timer then
+                    local trkRef = state.vaultFetch.trk
+                    state.vaultFetch = nil
+                    startHttpStream(trkRef)
                 end
 
             elseif ev == "mouse_click" then

@@ -170,7 +170,7 @@ local function pickRole()
     term.setTextColor(colors.yellow)
     print("+------------------------------+")
     term.setTextColor(colors.lime)
-    print("|   CaveOS 2.1.12 Installer    |")
+    print("|   CaveOS 2.1.15 Installer    |")
     term.setTextColor(colors.yellow)
     print("+------------------------------+")
     term.setTextColor(colors.white)
@@ -181,7 +181,7 @@ local function pickRole()
         { n = "3", lbl = "CaveDesktop OS (PC/Touch)", rec = false },
         { n = "4", lbl = "Shop & Logistics (Create/PNC)", rec = false },
         { n = "5", lbl = "CaveMusic Box (BT Speaker)", rec = false },
-        { n = "6", lbl = "Song Vault (tiny, 12kHz row)", rec = false },
+        { n = "6", lbl = "Song Vault (tiny, 24kHz row)", rec = false },
     }
     local corpRoles = {
         { n = "7", lbl = "Home Server Hub (only 1)", rec = (recommended == 2) },
@@ -606,10 +606,10 @@ elseif role == "music_vault" then
     write("Vault Name [Vault-" .. os.getComputerID() .. "]: ")
     local vname = read()
     if not vname or vname:gsub("%s+", "") == "" then vname = "Vault-" .. tostring(os.getComputerID()) end
-    writeAtomic("/songs/vault.tbl", textutils.serialize({ name = vname:sub(1, 18), rate = 12000, volume = 1.0 }))
+    writeAtomic("/songs/vault.tbl", textutils.serialize({ name = vname:sub(1, 18), rate = 24000, volume = 1.0 }))
     writeAtomic("/startup.lua", "-- CaveVault standalone auto-boot\nif fs.exists(\"/cave/server/music_vault.lua\") then\n    shell.run(\"/cave/server/music_vault.lua\")\nend\n")
 end
-writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1.12" }))
+writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1.15" }))
 
 term.setTextColor(colors.lime)
 print("")
@@ -634,7 +634,7 @@ elseif role == "storage" then
 elseif role == "music_box" then
     print("Tip: Attach a Speaker + Ender Modem. Pair within 10 blocks via CaveMusic!")
 elseif role == "music_vault" then
-    print("Tip: Tiny 12kHz crunchy song storage! Chain more Vaults in a row with Wired Modems + Cable!")
+    print("Tip: Tiny 24kHz FM song storage! Chain Vaults with Wired Modems + Cable; [U] updates all.")
 end
 print("")
 write("Reboot now? [Y/n]: ")

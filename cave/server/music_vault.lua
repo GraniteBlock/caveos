@@ -15,12 +15,15 @@
 --   48000 Hz (factor 1, full):     6,000 B/s (~1.08 MB / 3 min, ~1.44 MB / 4 min)
 
 local VAULT_PROTO = "cave_music_vault"
+local VAULT_VERSION = "2.1.15"
+local UPDATE_URL = "https://raw.githubusercontent.com/GraniteBlock/caveos/main/cave/server/music_vault.lua"
 local SONGS_DIR = "/songs"
 local INDEX_PATH = "/songs/index.tbl"
 local CFG_PATH = "/songs/vault.tbl"
 local DEFAULT_STREAM_API = "https://cavemusic.onrender.com/stream?id={id}"
 local RATES = { 12000, 16000, 24000, 48000 }
 local RATE_LABELS = { [12000] = "12k", [16000] = "16k", [24000] = "24k", [48000] = "48k" }
+local RATE_DESCS = { [12000] = "12k crunchy", [16000] = "16k lo-fi", [24000] = "24k FM", [48000] = "48k full" }
 local MY_ID = os.getComputerID()
 
 local function trim(s)
@@ -182,18 +185,167 @@ end
 -- Load Vault Config, Local Song Index & Row Cluster State
 -- ============================================================
 
+local function getSelfPath()
+    if shell and shell.getRunningProgram then
+        local p = shell.getRunningProgram()
+        if p and p ~= "" then return "/" .. p:gsub("^/+", "") end
+    end
+    return "/startup.lua"
+end
+
+local function readSelfSource()
+    local sp = getSelfPath()
+    if fs.exists(sp) then
+        local fh = fs.open(sp, "r")
+        if fh then
+            local raw = fh.readAll()
+            fh.close()
+            if raw and #raw > 200 then return raw end
+        end
+    end
+    for _, p in ipairs({ "/cave/server/music_vault.lua", "/startup.lua" }) do
+        if fs.exists(p) then
+            local fh = fs.open(p, "r")
+            if fh then
+                local raw = fh.readAll()
+                fh.close()
+                if raw and raw:find("VAULT_PROTO", 1, true) then return raw end
+            end
+        end
+    end
+    return nil
+end
+
+local function writeSelfSource(code)
+    local sp = getSelfPath()
+    local tmp = sp .. ".tmp"
+    if fs.exists(tmp) then fs.delete(tmp) end
+    local fh = fs.open(tmp, "w")
+    if not fh then return false end
+    fh.write(code)
+    fh.close()
+    if fs.exists(sp) then fs.delete(sp) end
+    fs.move(tmp, sp)
+    return true
+end
+
+local wiredPCs = {}
+local stagedDisk = false
+
+local function wakeAndStageConnected()
+    wiredPCs = {}
+    stagedDisk = false
+    if not peripheral or not peripheral.getNames then return end
+    local names = peripheral.getNames()
+    local src = nil
+    for i = 1, #names do
+        local nm = names[i]
+        local t = peripheral.getType(nm)
+        if t == "computer" then
+            local p = peripheral.wrap(nm)
+            if p then
+                local cid = nil
+                if p.getID then
+                    local okId, v = pcall(p.getID)
+                    if okId and v then cid = v end
+                end
+                if p.isOn and p.turnOn then
+                    local okOn, isOn = pcall(p.isOn)
+                    if okOn and not isOn then pcall(p.turnOn) end
+                end
+                if cid and cid ~= MY_ID then
+                    wiredPCs[#wiredPCs + 1] = cid
+                end
+            end
+        elseif t == "drive" then
+            local d = peripheral.wrap(nm)
+            if d and d.isDiskPresent and d.getMountPath then
+                local okP, has = pcall(d.isDiskPresent)
+                if okP and has then
+                    local okM, mnt = pcall(d.getMountPath)
+                    if okM and mnt and mnt ~= "" then
+                        if not src then src = readSelfSource() end
+                        if src then
+                            local target = "/" .. mnt .. "/music_vault.lua"
+                            local boot = "/" .. mnt .. "/startup.lua"
+                            local f1 = fs.open(target, "w")
+                            if f1 then f1.write(src); f1.close() end
+                            local f2 = fs.open(boot, "w")
+                            if f2 then
+                                f2.write("-- Auto-install CaveVault from floppy\nlocal src = fs.exists('/disk/music_vault.lua') and '/disk/music_vault.lua' or '/" .. mnt .. "/music_vault.lua'\nif fs.exists(src) then\n    if fs.exists('/startup.lua') then fs.delete('/startup.lua') end\n    fs.copy(src, '/startup.lua')\n    print('Installed CaveVault! Rebooting...')\n    os.sleep(0.5)\n    os.reboot()\nend\n")
+                                f2.close()
+                                stagedDisk = true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function pushUpdateToRow(code)
+    if not code or #code < 200 then return false end
+    openModems()
+    if not rednet or not rednet.isOpen or not rednet.isOpen() then return false end
+    pcall(rednet.broadcast, { cmd = "vault_update", ver = VAULT_VERSION, code = code }, VAULT_PROTO)
+    return true
+end
+
 ensureDir(SONGS_DIR)
 local cfg = loadTbl(CFG_PATH, {})
 if type(cfg.name) ~= "string" or trim(cfg.name) == "" then
     cfg.name = "Vault-" .. tostring(MY_ID)
 end
-cfg.rate = select(2, rateFactor(cfg.rate or 12000))
+cfg.rate = select(2, rateFactor(cfg.rate or 24000))
 cfg.volume = clamp(tonumber(cfg.volume) or 1.0, 0.0, 3.0)
 cfg.streamApi = type(cfg.streamApi) == "string" and cfg.streamApi or DEFAULT_STREAM_API
 saveTbl(CFG_PATH, cfg)
 
 local index = loadTbl(INDEX_PATH, {})
-local peers = {} -- [vaultID] = { vaultID, name, free, rate, songs = {}, seen = clock }
+local peers = {} -- [vaultID] = { vaultID, name, free, rate, songs = {}, seen = clock, hops = n }
+local nextHop = {} -- [vaultID] = neighborID
+local seenMsgs = {}
+local seenOrder = {}
+local msgSeq = 0
+
+local function nextMsgId()
+    msgSeq = msgSeq + 1
+    return tostring(MY_ID) .. "_" .. tostring(msgSeq) .. "_" .. tostring(math.floor(os.clock() * 1000))
+end
+
+local function markSeen(id)
+    if not id then return false end
+    if seenMsgs[id] then return true end
+    seenMsgs[id] = true
+    seenOrder[#seenOrder + 1] = id
+    if #seenOrder > 250 then
+        local old = table.remove(seenOrder, 1)
+        if old then seenMsgs[old] = nil end
+    end
+    return false
+end
+
+local function sendToVault(destID, payload)
+    if not rednet or not rednet.isOpen or not rednet.isOpen() then return end
+    payload.destID = destID
+    if payload.srcID == nil then payload.srcID = MY_ID end
+    if payload.msgId == nil then payload.msgId = nextMsgId() end
+    if payload.hops == nil then payload.hops = 0 end
+    if payload.maxHops == nil then payload.maxHops = 32 end
+    markSeen(payload.msgId)
+    local hop = nextHop[destID] or destID
+    pcall(rednet.send, hop, payload, VAULT_PROTO)
+end
+
+local function relayBroadcast(payload)
+    if not rednet or not rednet.isOpen or not rednet.isOpen() then return end
+    local hops = tonumber(payload.hops) or 0
+    local maxHops = tonumber(payload.maxHops) or 32
+    if hops >= maxHops then return end
+    payload.hops = hops + 1
+    pcall(rednet.broadcast, payload, VAULT_PROTO)
+end
 
 local function listLocalSongs()
     local out = {}
@@ -224,12 +376,19 @@ local function buildListPayload()
             factor = s.factor,
             size = s.size,
             duration = s.duration,
+            sourceUrl = s.sourceUrl,
+            ytId = s.ytId,
         }
     end
     return {
         cmd = "vault_list",
         vaultID = MY_ID,
+        srcID = MY_ID,
+        msgId = nextMsgId(),
+        hops = 0,
+        maxHops = 32,
         name = cfg.name,
+        ver = VAULT_VERSION,
         rate = cfg.rate,
         free = freeBytes(),
         songs = summary,
@@ -238,14 +397,18 @@ end
 
 local function broadcastList()
     if rednet and rednet.isOpen and rednet.isOpen() then
-        pcall(rednet.broadcast, buildListPayload(), VAULT_PROTO)
+        local p = buildListPayload()
+        markSeen(p.msgId)
+        pcall(rednet.broadcast, p, VAULT_PROTO)
     end
 end
 
 local function scanCluster()
     openModems()
     if rednet and rednet.isOpen and rednet.isOpen() then
-        pcall(rednet.broadcast, { cmd = "list", from = MY_ID }, VAULT_PROTO)
+        local p = { cmd = "list", from = MY_ID, srcID = MY_ID, msgId = nextMsgId(), hops = 0, maxHops = 32 }
+        markSeen(p.msgId)
+        pcall(rednet.broadcast, p, VAULT_PROTO)
     end
 end
 
@@ -476,6 +639,8 @@ local function convertAndSave(rawUrl, title, targetRate, onStatus)
         size = totalOut,
         duration = math.floor(totalOut / bytesPerSec(normRate)),
         file = outPath,
+        sourceUrl = trim(rawUrl or ""),
+        ytId = extractYouTubeId(rawUrl or ""),
     }
     index[id] = entry
     saveSongList()
@@ -630,15 +795,42 @@ local function startMemorySong(songMeta, rawData)
     return "Playing (row): " .. trunc(songMeta.title, 14)
 end
 
-local function sendSongChunks(senderID, id)
+local function findDuplicateInRow(rawUrl)
+    local u = trim(rawUrl or "")
+    local ytId = extractYouTubeId(u)
+    local songs = getClusterSongs()
+    for i = 1, #songs do
+        local s = songs[i]
+        if (ytId and s.ytId == ytId) or (u ~= "" and s.sourceUrl == u) then
+            return s
+        end
+    end
+    return nil
+end
+
+local function findPeerOwningSong(id)
+    local now = os.clock()
+    for pid, info in pairs(peers) do
+        if pid ~= MY_ID and type(info) == "table" and (now - (info.seen or 0)) < 120 and type(info.songs) == "table" then
+            for i = 1, #info.songs do
+                if tostring(info.songs[i].id) == tostring(id) then
+                    return pid
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function sendSongChunks(targetID, id, finalTarget)
     local s = index[id]
     if not s or not s.file or not fs.exists(s.file) then
-        rednet.send(senderID, { cmd = "vault_error", id = id, error = "Song not found" }, VAULT_PROTO)
+        sendToVault(targetID, { cmd = "vault_error", id = id, error = "Song not found", finalTarget = finalTarget })
         return
     end
     local fh = fs.open(s.file, "rb")
     if not fh then
-        rednet.send(senderID, { cmd = "vault_error", id = id, error = "Read failed" }, VAULT_PROTO)
+        sendToVault(targetID, { cmd = "vault_error", id = id, error = "Read failed", finalTarget = finalTarget })
         return
     end
     local data = fh.readAll() or ""
@@ -648,7 +840,7 @@ local function sendSongChunks(senderID, id)
     for seq = 1, total do
         local startPos = (seq - 1) * CHUNK + 1
         local piece = data:sub(startPos, startPos + CHUNK - 1)
-        rednet.send(senderID, {
+        sendToVault(targetID, {
             cmd = "vault_chunk",
             vaultID = MY_ID,
             id = s.id,
@@ -658,7 +850,8 @@ local function sendSongChunks(senderID, id)
             seq = seq,
             total = total,
             data = piece,
-        }, VAULT_PROTO)
+            finalTarget = finalTarget,
+        })
         if seq % 4 == 0 then os.sleep(0.05) end
     end
 end
@@ -669,7 +862,7 @@ local function fetchAndPlayRemote(song, onStatus)
         return "No modem attached"
     end
     if onStatus then onStatus("Loading from #" .. song.vaultID .. "...") end
-    rednet.send(song.vaultID, { cmd = "get", id = song.id }, VAULT_PROTO)
+    sendToVault(song.vaultID, { cmd = "get", id = song.id, originID = MY_ID })
     local pieces = {}
     local expected = nil
     local got = 0
@@ -706,7 +899,7 @@ end
 
 local selected = 1
 local scroll = 0
-local status = "Ready (" .. (RATE_LABELS[cfg.rate] or "12k") .. " crunchy)"
+local status = "Ready (" .. (RATE_DESCS[cfg.rate] or "24k FM") .. ")"
 local running = true
 
 local function draw()
@@ -721,14 +914,34 @@ local function draw()
     term.setBackgroundColor(colors.gray)
     term.setTextColor(colors.lime)
     local hdr = (vaultCount > 1)
-        and (" Vault: " .. cfg.name .. " (" .. vaultCount .. " row) [" .. (RATE_LABELS[cfg.rate] or "12k") .. "]")
-        or (" Vault: " .. cfg.name .. " [" .. (RATE_LABELS[cfg.rate] or "12k") .. "]")
+        and (" Vault: " .. cfg.name .. " (" .. vaultCount .. " row) [" .. (RATE_LABELS[cfg.rate] or "24k") .. "]")
+        or (" Vault: " .. cfg.name .. " [" .. (RATE_LABELS[cfg.rate] or "24k") .. "]")
     term.write(padRight(hdr, w))
 
     term.setCursorPos(2, 2)
     term.setBackgroundColor(colors.black)
     term.setTextColor(colors.cyan)
     term.write(trunc(string.format("%dKB free (~%d songs) | %d stored", math.floor(totalFree / 1024), estLeft, #songs), w - 2))
+
+    local missingPCs = {}
+    local now = os.clock()
+    for i = 1, #wiredPCs do
+        local cid = wiredPCs[i]
+        local p = peers[cid]
+        if not p or (now - (p.seen or 0)) >= 120 then
+            missingPCs[#missingPCs + 1] = "#" .. tostring(cid)
+        end
+    end
+    if #missingPCs > 0 then
+        term.setCursorPos(2, 3)
+        term.setTextColor(colors.orange)
+        local extra = stagedDisk and " (disk ready)" or " (need 1x wget)"
+        term.write(trunc("New PCs: " .. table.concat(missingPCs, ",") .. extra, w - 2))
+    elseif stagedDisk then
+        term.setCursorPos(2, 3)
+        term.setTextColor(colors.lime)
+        term.write(trunc("Floppy auto-installer ready!", w - 2))
+    end
 
     local listTop = 4
     local listBot = h - 3
@@ -767,9 +980,9 @@ local function draw()
     term.setCursorPos(1, h)
     term.setBackgroundColor(colors.gray)
     term.setTextColor(colors.white)
-    local keysBar = (w >= 46)
-        and " [S]Save [P]Play [D]Del [F]Row [R]Rate [N]Name [Q]X"
-        or " [S]Sv [P]Pl [D]Dl [F]Row [R]Rt [Q]X"
+    local keysBar = (w >= 48)
+        and " [S]Save [P]Play [D]Del [U]Upd [F]Row [R]Rate [Q]X"
+        or " [S]Sv [P]Pl [D]Dl [U]Up [F]Row [R]Rt"
     term.write(padRight(keysBar, w))
 end
 
@@ -797,7 +1010,8 @@ local function showProgress(msg)
     term.write(padRight(msg, w - 2))
 end
 
--- Announce self & discover any linked Vaults in the row immediately on boot.
+-- Announce self, wake any connected PCs, stage floppy if present, & discover Vaults.
+wakeAndStageConnected()
 broadcastList()
 scanCluster()
 
@@ -830,17 +1044,102 @@ while running do
 
     elseif ev == "rednet_message" and p3 == VAULT_PROTO and type(p2) == "table" then
         local senderID, msg = p1, p2
-        if senderID ~= MY_ID then
-            if msg.cmd == "list" then
-                rednet.send(senderID, buildListPayload(), VAULT_PROTO)
+        local isDup = msg.msgId and markSeen(msg.msgId)
+        if senderID ~= MY_ID and not isDup then
+            -- Learn shortest next-hop back to the originating Vault for daisy-chained rows
+            local originVault = tonumber(msg.srcID or msg.vaultID)
+            local inHops = tonumber(msg.hops) or 0
+            if originVault and originVault ~= MY_ID then
+                local existing = peers[originVault]
+                if not nextHop[originVault] or not existing or inHops <= (existing.hops or 99) then
+                    nextHop[originVault] = senderID
+                end
+            end
+
+            -- Forward directed multi-hop packets across the chain if not meant for us
+            local dest = tonumber(msg.destID)
+            if dest and dest ~= MY_ID then
+                local hops = tonumber(msg.hops) or 0
+                if hops < (tonumber(msg.maxHops) or 32) then
+                    msg.hops = hops + 1
+                    local hop = nextHop[dest] or dest
+                    if hop ~= senderID then
+                        pcall(rednet.send, hop, msg, VAULT_PROTO)
+                    end
+                end
+            elseif msg.cmd == "list" then
+                local reply = buildListPayload()
+                markSeen(reply.msgId)
+                pcall(rednet.broadcast, reply, VAULT_PROTO)
+                relayBroadcast(msg)
+            elseif msg.cmd == "db_ping" then
+                local _, vaultCount, totalFree = getClusterSongs()
+                rednet.send(senderID, {
+                    cmd = "db_pong",
+                    vaultID = MY_ID,
+                    name = cfg.name,
+                    vaultCount = vaultCount,
+                    totalFree = totalFree,
+                    rate = cfg.rate,
+                }, VAULT_PROTO)
+            elseif msg.cmd == "db_list" then
+                local allSongs, vaultCount, totalFree = getClusterSongs()
+                rednet.send(senderID, {
+                    cmd = "db_list_reply",
+                    vaultID = MY_ID,
+                    vaultCount = vaultCount,
+                    totalFree = totalFree,
+                    songs = allSongs,
+                }, VAULT_PROTO)
             elseif msg.cmd == "vault_list" and msg.vaultID and msg.vaultID ~= MY_ID then
                 msg.seen = os.clock()
                 peers[msg.vaultID] = msg
+                relayBroadcast(msg)
+            elseif msg.cmd == "vault_update" and type(msg.code) == "string" and #msg.code > 500 then
+                relayBroadcast(msg)
+                local incomingVer = tostring(msg.ver or "")
+                if incomingVer ~= "" and incomingVer ~= VAULT_VERSION then
+                    status = "Updating to v" .. incomingVer .. "..."
+                    draw()
+                    if writeSelfSource(msg.code) then
+                        os.sleep(0.2)
+                        os.reboot()
+                    end
+                end
+            elseif msg.cmd == "vault_chunk" and msg.finalTarget and msg.finalTarget ~= MY_ID then
+                local ft = tonumber(msg.finalTarget)
+                if ft then
+                    msg.finalTarget = nil
+                    rednet.send(ft, msg, VAULT_PROTO)
+                end
+            elseif msg.cmd == "vault_error" and msg.finalTarget and msg.finalTarget ~= MY_ID then
+                local ft = tonumber(msg.finalTarget)
+                if ft then
+                    msg.finalTarget = nil
+                    rednet.send(ft, msg, VAULT_PROTO)
+                end
             elseif msg.cmd == "get" and msg.id then
-                status = "Serving song to #" .. senderID
-                draw()
-                sendSongChunks(senderID, tostring(msg.id))
-                status = "Sent song to #" .. senderID
+                local reqId = tostring(msg.id)
+                local targetID = tonumber(msg.originID) or senderID
+                local relayBack = tonumber(msg.replyVia)
+                if index[reqId] then
+                    status = "Serving song to #" .. targetID
+                    draw()
+                    if relayBack and relayBack ~= MY_ID then
+                        sendSongChunks(relayBack, reqId, targetID)
+                    else
+                        sendSongChunks(targetID, reqId, nil)
+                    end
+                    status = "Sent song to #" .. targetID
+                else
+                    local owner = findPeerOwningSong(reqId)
+                    if owner then
+                        status = "Proxying #" .. owner .. " -> #" .. targetID
+                        sendToVault(owner, { cmd = "get", id = reqId, originID = targetID, replyVia = msg.replyVia or MY_ID })
+                    else
+                        sendToVault(targetID, { cmd = "vault_error", id = reqId, error = "Song not in row" })
+                    end
+                end
             elseif msg.cmd == "play" and msg.id then
                 local s = index[tostring(msg.id)]
                 if s then status = startLocalSong(s) end
@@ -859,24 +1158,77 @@ while running do
                     saveSongList()
                     status = "Deleted " .. trunc(s.title, 14)
                     broadcastList()
-                end
-                rednet.send(senderID, buildListPayload(), VAULT_PROTO)
-            elseif msg.cmd == "save" and msg.url then
-                local ok, res = convertAndSave(msg.url, msg.title, msg.rate or cfg.rate, showProgress)
-                if ok then
-                    status = "Saved: " .. trunc(res.title, 14)
-                    rednet.send(senderID, { cmd = "vault_saved", ok = true, song = res, free = freeBytes() }, VAULT_PROTO)
+                    rednet.send(senderID, buildListPayload(), VAULT_PROTO)
                 else
-                    status = "Err: " .. trunc(tostring(res), 20)
-                    rednet.send(senderID, { cmd = "vault_saved", ok = false, error = tostring(res) }, VAULT_PROTO)
+                    local owner = findPeerOwningSong(id)
+                    if owner then
+                        sendToVault(owner, { cmd = "delete", id = id })
+                    end
+                end
+            elseif msg.cmd == "save" and msg.url then
+                local originID = tonumber(msg.originID) or senderID
+                local dup = findDuplicateInRow(msg.url)
+                if dup then
+                    status = "Already saved: " .. trunc(dup.title, 12)
+                    rednet.send(originID, {
+                        cmd = "vault_saved",
+                        ok = true,
+                        already = true,
+                        vaultID = dup.vaultID or MY_ID,
+                        song = dup,
+                        sourceUrl = trim(msg.url),
+                        free = freeBytes(),
+                    }, VAULT_PROTO)
+                elseif not msg.forceLocal then
+                    local bestID, bestFree = pickBestVaultForSave()
+                    if bestID ~= MY_ID then
+                        status = "Routing save -> #" .. bestID
+                        sendToVault(bestID, {
+                            cmd = "save",
+                            url = msg.url,
+                            title = msg.title,
+                            rate = msg.rate or cfg.rate,
+                            originID = originID,
+                            replyVia = MY_ID,
+                            forceLocal = true,
+                        })
+                    else
+                        local ok, res = convertAndSave(msg.url, msg.title, msg.rate or cfg.rate, showProgress)
+                        if ok then
+                            status = "Saved: " .. trunc(res.title, 14)
+                            rednet.send(originID, { cmd = "vault_saved", ok = true, vaultID = MY_ID, song = res, sourceUrl = trim(msg.url), free = freeBytes() }, VAULT_PROTO)
+                        else
+                            status = "Err: " .. trunc(tostring(res), 20)
+                            rednet.send(originID, { cmd = "vault_saved", ok = false, vaultID = MY_ID, sourceUrl = trim(msg.url), error = tostring(res) }, VAULT_PROTO)
+                        end
+                    end
+                else
+                    local ok, res = convertAndSave(msg.url, msg.title, msg.rate or cfg.rate, showProgress)
+                    local gw = tonumber(msg.replyVia) or senderID
+                    if ok then
+                        status = "Saved: " .. trunc(res.title, 14)
+                        local payload = { cmd = "vault_saved", ok = true, vaultID = MY_ID, song = res, sourceUrl = trim(msg.url), free = freeBytes(), finalTarget = (gw ~= originID) and originID or nil }
+                        sendToVault(gw, payload)
+                    else
+                        status = "Err: " .. trunc(tostring(res), 20)
+                        local payload = { cmd = "vault_saved", ok = false, vaultID = MY_ID, sourceUrl = trim(msg.url), error = tostring(res), finalTarget = (gw ~= originID) and originID or nil }
+                        sendToVault(gw, payload)
+                    end
                 end
             elseif msg.cmd == "vault_saved" then
+                if msg.finalTarget and msg.finalTarget ~= MY_ID then
+                    local dest = tonumber(msg.finalTarget)
+                    if dest then
+                        msg.finalTarget = nil
+                        rednet.send(dest, msg, VAULT_PROTO)
+                    end
+                end
                 if msg.ok and msg.song then
-                    status = "Saved on #" .. senderID .. ": " .. trunc(msg.song.title, 12)
-                    if peers[senderID] and msg.free then peers[senderID].free = msg.free end
+                    status = "Saved on #" .. tostring(msg.vaultID or senderID) .. ": " .. trunc(msg.song.title, 12)
+                    if peers[msg.vaultID or senderID] and msg.free then peers[msg.vaultID or senderID].free = msg.free end
                     scanCluster()
                 else
-                    status = "Save err #" .. senderID .. ": " .. trunc(tostring(msg.error or "fail"), 14)
+                    status = "Save err #" .. tostring(msg.vaultID or senderID) .. ": " .. trunc(tostring(msg.error or "fail"), 14)
                 end
             end
         end
@@ -884,6 +1236,7 @@ while running do
     elseif ev == "peripheral" or ev == "peripheral_detach" then
         speakers = findSpeakers()
         openModems()
+        wakeAndStageConnected()
         scanCluster()
 
     elseif ev == "key" then
@@ -905,9 +1258,45 @@ while running do
         if ch == "q" then
             running = false
         elseif ch == "f" then
+            wakeAndStageConnected()
             scanCluster()
             broadcastList()
-            status = "Scanning Vault row..."
+            status = "Scanning row & waking PCs..."
+        elseif ch == "u" then
+            showProgress("Updating Vault & pushing to row...")
+            local newCode = nil
+            if http and http.get then
+                local sep = UPDATE_URL:find("?", 1, true) and "&" or "?"
+                local res = http.get(UPDATE_URL .. sep .. "t=" .. tostring(os.epoch and os.epoch("utc") or math.floor(os.clock() * 1000)))
+                if res then
+                    local body = res.readAll()
+                    res.close()
+                    if body and #body > 500 and body:find("VAULT_PROTO", 1, true) then
+                        newCode = body
+                    end
+                end
+            end
+            if newCode then
+                local newVer = newCode:match('VAULT_VERSION%s*=%s*"([^"]+)"') or "latest"
+                openModems()
+                local up = { cmd = "vault_update", ver = newVer, code = newCode, srcID = MY_ID, msgId = nextMsgId(), hops = 0, maxHops = 32 }
+                markSeen(up.msgId)
+                pcall(rednet.broadcast, up, VAULT_PROTO)
+                os.sleep(0.3)
+                if newVer ~= VAULT_VERSION then
+                    writeSelfSource(newCode)
+                    os.reboot()
+                else
+                    status = "Row synced (v" .. VAULT_VERSION .. ")"
+                end
+            else
+                local selfCode = readSelfSource()
+                if selfCode and pushUpdateToRow(selfCode) then
+                    status = "Pushed local v" .. VAULT_VERSION .. " to row"
+                else
+                    status = "Update failed (HTTP/modem)"
+                end
+            end
         elseif ch == "s" then
             local url = prompt("Paste YouTube or .dfpwm URL:")
             if url and url ~= "" then
@@ -922,7 +1311,7 @@ while running do
                     end
                 else
                     showProgress("Saving to Vault #" .. bestID .. " (" .. math.floor(bestFree / 1024) .. "KB)...")
-                    rednet.send(bestID, { cmd = "save", url = url, title = title, rate = cfg.rate }, VAULT_PROTO)
+                    sendToVault(bestID, { cmd = "save", url = url, title = title, rate = cfg.rate, originID = MY_ID, replyVia = MY_ID, forceLocal = true })
                     status = "Sent save to Vault #" .. bestID
                 end
             end
@@ -949,7 +1338,7 @@ while running do
                     broadcastList()
                     status = "Deleted " .. trunc(s.title, 14)
                 else
-                    rednet.send(s.vaultID, { cmd = "delete", id = s.id }, VAULT_PROTO)
+                    sendToVault(s.vaultID, { cmd = "delete", id = s.id })
                     status = "Deleted on #" .. s.vaultID
                 end
                 selected = math.max(1, selected - 1)
@@ -960,7 +1349,7 @@ while running do
             cfg.rate = RATES[(cur % #RATES) + 1]
             saveTbl(CFG_PATH, cfg)
             broadcastList()
-            status = "Rate: " .. (RATE_LABELS[cfg.rate] or "12k") .. " (" .. bytesPerSec(cfg.rate) .. " B/s)"
+            status = "Rate: " .. (RATE_DESCS[cfg.rate] or "24k FM") .. " (" .. bytesPerSec(cfg.rate) .. " B/s)"
         elseif ch == "n" then
             local nm = prompt("Vault name:")
             if nm and nm ~= "" then
