@@ -380,6 +380,13 @@ function MusicBox.run()
         end
         if not chunk or #chunk == 0 then
             state.eof = true
+            if state.bytesRead == 0 then
+                state.status = "error"
+                state.statusMsg = "Empty stream (YT err)"
+                closeStream()
+                sendStatus()
+                return "error"
+            end
             return "eof"
         end
         state.bytesRead = state.bytesRead + #chunk

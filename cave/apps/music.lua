@@ -628,6 +628,13 @@ function MusicApp.run(settings, theme)
         end
         if not chunk or #chunk == 0 then
             state.eof = true
+            if state.bytesRead == 0 then
+                state.status = "error"
+                state.statusMsg = "Empty stream (YT err)"
+                closeStream()
+                setToast("Server sent 0 bytes!", 2.8)
+                return "error"
+            end
             return "eof"
         end
         state.bytesRead = state.bytesRead + #chunk
@@ -1547,7 +1554,7 @@ function MusicApp.run(settings, theme)
             if st == "error" and stMsg ~= "" then
                 writeAt(3, 7, trunc(stMsg, innerW - 2), th.err, th.panel)
             elseif st == "loading" then
-                writeAt(3, 7, trunc("Converting audio (~20s)...", innerW - 2), colors.cyan, th.panel)
+                writeAt(3, 7, trunc("Converting (~20-40s)...", innerW - 2), colors.cyan, th.panel)
             else
                 local _, savedSong = findSongByUrl(lib, trk.url)
                 local tag = savedSong and "* Saved in Library" or "  Tap SAV or [Sh] share"
