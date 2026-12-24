@@ -104,6 +104,7 @@ local SERVER_FILES = {
     "cave/server/storage_sync.lua",
     "cave/server/storage_node.lua",
     "cave/server/music_box.lua",
+    "cave/server/music_vault.lua",
     "startup.lua",
     "cave/tests/test_perft.lua",
     "cave/tests/test_chess.lua",
@@ -169,7 +170,7 @@ local function pickRole()
     term.setTextColor(colors.yellow)
     print("+------------------------------+")
     term.setTextColor(colors.lime)
-    print("|   CaveOS 2.1.11 Installer    |")
+    print("|   CaveOS 2.1.12 Installer    |")
     term.setTextColor(colors.yellow)
     print("+------------------------------+")
     term.setTextColor(colors.white)
@@ -180,12 +181,13 @@ local function pickRole()
         { n = "3", lbl = "CaveDesktop OS (PC/Touch)", rec = false },
         { n = "4", lbl = "Shop & Logistics (Create/PNC)", rec = false },
         { n = "5", lbl = "CaveMusic Box (BT Speaker)", rec = false },
+        { n = "6", lbl = "Song Vault (tiny, 12kHz row)", rec = false },
     }
     local corpRoles = {
-        { n = "6", lbl = "Home Server Hub (only 1)", rec = (recommended == 2) },
-        { n = "7", lbl = "Wired Worker Node", rec = false },
-        { n = "8", lbl = "GPS Tower Host (need 4)", rec = false },
-        { n = "9", lbl = "Hub Backup Storage (Wired)", rec = false },
+        { n = "7", lbl = "Home Server Hub (only 1)", rec = (recommended == 2) },
+        { n = "8", lbl = "Wired Worker Node", rec = false },
+        { n = "9", lbl = "GPS Tower Host (need 4)", rec = false },
+        { n = "0", lbl = "Hub Backup Storage (Wired)", rec = false },
     }
     for i = 1, #userRoles do
         local r = userRoles[i]
@@ -212,7 +214,7 @@ local function pickRole()
     print("  [Q] Cancel")
     print("")
     term.setTextColor(colors.yellow)
-    write("Select [1-9]: ")
+    write("Select [0-9]: ")
     term.setTextColor(colors.white)
     while true do
         local ev, k = os.pullEvent()
@@ -223,10 +225,11 @@ local function pickRole()
             if c == "3" then return "desktop" end
             if c == "4" then return "shop" end
             if c == "5" then return "music_box" end
-            if c == "6" then return "hub" end
-            if c == "7" then return "worker" end
-            if c == "8" then return "gps" end
-            if c == "9" then return "storage" end
+            if c == "6" then return "music_vault" end
+            if c == "7" then return "hub" end
+            if c == "8" then return "worker" end
+            if c == "9" then return "gps" end
+            if c == "0" then return "storage" end
             if c == "q" then return nil end
         elseif ev == "key" then
             if k == keys.escape then return nil end
@@ -405,7 +408,8 @@ if isCorpRole then
 end
 
 local bucket = (role == "pocket" or role == "casino" or role == "desktop") and "pocket" or "server"
-local files = (bucket == "pocket") and POCKET_FILES or SERVER_FILES
+local isVault = (role == "music_vault")
+local files = isVault and { "cave/server/music_vault.lua" } or ((bucket == "pocket") and POCKET_FILES or SERVER_FILES)
 local localSource = detectLocalDisk()
 local baseUrl = cliBaseUrl or DEFAULT_BASE_URL
 
@@ -423,7 +427,7 @@ if not localSource and (not baseUrl or baseUrl == "") then
     baseUrl = entered:gsub("/+$", "")
 end
 
-if not localSource and textutils and textutils.unserializeJSON then
+if not isVault and not localSource and textutils and textutils.unserializeJSON then
     local mfRaw = downloadFile(baseUrl .. "/version.json")
     if mfRaw then
         local okJ, mf = pcall(textutils.unserializeJSON, mfRaw)
@@ -448,13 +452,15 @@ if not localSource and textutils and textutils.unserializeJSON then
     end
 end
 
--- Ensure /install.lua itself stays current on disk too
-local hasInst = false
-for i = 1, #files do
-    if files[i] == "install.lua" then hasInst = true; break end
-end
-if not hasInst and not localSource then
-    files[#files + 1] = "install.lua"
+-- Ensure /install.lua itself stays current on disk too (skip on tiny Song Vault)
+if not isVault then
+    local hasInst = false
+    for i = 1, #files do
+        if files[i] == "install.lua" then hasInst = true; break end
+    end
+    if not hasInst and not localSource then
+        files[#files + 1] = "install.lua"
+    end
 end
 
 print("")
@@ -594,8 +600,16 @@ elseif role == "hub" and newHubSetupPw then
         writeAtomic(adminPath, textutils.serialize(adm))
         print("CaveCorp Setup Password saved to Hub!")
     end
+elseif role == "music_vault" then
+    ensureDir("/songs")
+    print("")
+    write("Vault Name [Vault-" .. os.getComputerID() .. "]: ")
+    local vname = read()
+    if not vname or vname:gsub("%s+", "") == "" then vname = "Vault-" .. tostring(os.getComputerID()) end
+    writeAtomic("/songs/vault.tbl", textutils.serialize({ name = vname:sub(1, 18), rate = 12000, volume = 1.0 }))
+    writeAtomic("/startup.lua", "-- CaveVault standalone auto-boot\nif fs.exists(\"/cave/server/music_vault.lua\") then\n    shell.run(\"/cave/server/music_vault.lua\")\nend\n")
 end
-writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1.11" }))
+writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1.12" }))
 
 term.setTextColor(colors.lime)
 print("")
@@ -619,6 +633,8 @@ elseif role == "storage" then
     print("Tip: Wire Modem + Network Cable to Hub for auto-backup/recovery.")
 elseif role == "music_box" then
     print("Tip: Attach a Speaker + Ender Modem. Pair within 10 blocks via CaveMusic!")
+elseif role == "music_vault" then
+    print("Tip: Tiny 12kHz crunchy song storage! Chain more Vaults in a row with Wired Modems + Cable!")
 end
 print("")
 write("Reboot now? [Y/n]: ")

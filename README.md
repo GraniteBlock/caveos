@@ -1,13 +1,14 @@
-# CaveOS 2.1.11, Home Server & Online Suite (CC:Tweaked)
+# CaveOS 2.1.12, Home Server & Online Suite (CC:Tweaked)
 
 A complete, modular **CC:Tweaked Lua** suite for Minecraft:
 
-- **CaveOS 2.1.11**  --  smartphone-style OS for **26x20 Advanced Pocket Computers** with **tappable app folders** (`Msgs`, `Games`, `Tables`, `Social`, `Tools`, `System`), standalone **UNO** (**2x3 color-coded cards** vs 1-3 bots), **CaveMusic** (DFPWM & YouTube link streaming via `https://cavemusic.onrender.com`, 60s conversion timeout, empty-stream error reporting, Hub `/health` keep-alive ping, one-tap `[BT]` -> `[Connect]` Speaker Box pairing, shared songs/playlists **in Chats**), **CaveCorp Setup Password** gating Hub/Worker/GPS/Storage installs, **automatic OTA `.bak` disk-space cleanup & in-place fallback**, **`1-6` quick-launch**, mouse-wheel paging, smart bottom dock, exact status bar, **live message & broadcast pop-up notifications**, **scrollable Messages**, **smart GPS tracking**, **password-protected accounts**, **automatic OTA updates**, and unified **CaveCorp** styling.
-- **CaveCorp Owner Setup Password (`install.lua` Roles 6-9)**  --  regular player roles (`1-5`) sit at the top of the installer, while **Hub, Worker, GPS Tower, and Storage** sit at the bottom under **`CaveCorp setup (not for regular users)`** and require the **Setup Password** set on the Hub (**Tab `5:Exp` -> `[I] SetupPw`**).
+- **CaveOS 2.1.12**  --  smartphone-style OS for **26x20 Advanced Pocket Computers** with **tappable app folders** (`Msgs`, `Games`, `Tables`, `Social`, `Tools`, `System`), standalone **UNO** (**2x3 color-coded cards** vs 1-3 bots), **CaveMusic** (DFPWM & YouTube link streaming via `https://cavemusic.onrender.com`, 60s conversion timeout, empty-stream error reporting, Hub `/health` keep-alive ping, one-tap `[BT]` -> `[Connect]` Speaker Box pairing, shared songs/playlists **in Chats**), **CaveVault (Role 6)** ultra-lightweight standalone **12kHz crunchy song storage** (~3 songs/MB, daisy-chainable in a long row with Wired Modems + Cable!), **CaveCorp Setup Password** gating Hub/Worker/GPS/Storage installs, **automatic OTA `.bak` disk-space cleanup & in-place fallback**, **`1-6` quick-launch**, mouse-wheel paging, smart bottom dock, exact status bar, **live message & broadcast pop-up notifications**, **scrollable Messages**, **smart GPS tracking**, **password-protected accounts**, **automatic OTA updates**, and unified **CaveCorp** styling.
+- **CaveCorp Owner Setup Password (`install.lua` Roles 7-9, 0)**  --  regular player roles (`1-6`) sit at the top of the installer, while **Hub, Worker, GPS Tower, and Storage** sit at the bottom under **`CaveCorp setup (not for regular users)`** and require the **Setup Password** set on the Hub (**Tab `5:Exp` -> `[I] SetupPw`**).
 - **CaveMusic (`Social -> Music`) & Bluetooth Speaker Box (Role 5)**  --  built-in **DFPWM audio streamer** with Play/Pause/Stop/Skip, live Queue management, Volume (`0%-300%`), Loop (`OFF / QUE / SNG`), Shuffle, persistent **Saved Songs & Playlists** (`/cave_data/music_library.tbl`), **Bluetooth Speaker Box** pairing (attach Speaker + Ender Modem, run Role 5, auto-connect within 10 blocks via GPS or 4-digit PIN, full remote control!), and **Song & Playlist Sharing right inside Messages Chats** (tap any `[Music]` bubble to save/import in one tap!).
-- **Verified Shopkeeps + Create Stock Keepers, Trains & PNC Drones (Role 7 + `Shops` App)**  --  **`Shops`** only appears and functions for **Owner-verified Shopkeeps** (managed from the Owner phone's **Admin -> `[K] Shopkeeps`**). Role 7 computers can run as **Storefront (`main`)**, **Wireless Create Stock Keeper Warehouse (`stock_keeper`)**, **Wireless Create Train Post Office / Station (`train_station`)**, or **Wireless PneumaticCraft Drone Bay (`drone_bay`)** over protocol `"cave_stock"`, backed by a **7-page in-game `[H]` Wiring Guide**, auto-GPS or custom `X/Y/Z` drone delivery, one-button **`[BUY]`**, and 35s timeout auto-refunds!
-- **Wired Hub Backup Storage Vault (Role 8)**  --  wire a second dedicated computer directly to the Home Server Hub using **Wired Modems + Networking Cable** (channel `48210`). Mirrors every `/cave_data/server/` write atomically into `/cave_storage/` in real time and **automatically restores corrupted or missing Hub databases on boot** (plus manual `[B] Sync` / `[R] Restore` on the Hub Console).
-- **CaveDesktop OS (Role 6)**  --  full-size desktop OS for **51x19 Advanced Computers** and attached **Advanced Touchscreen Monitors** (`[MON]`/`[PC]` toggle, `M` key, + `[SC:x]` scale cycle), featuring desktop icon tiles, **folder windows**, a bottom **Taskbar & Start Menu** (with **Check Updates**), **live message/broadcast toast banners**, **background GPS presence & role sync**, automatic OTA updates on boot, and a gold-trimmed **CaveCorp Hub** sidebar widget.
+- **CaveVault Song Storage Row (Role 6)**  --  ultra-lightweight standalone script (`cave/server/music_vault.lua`, zero CaveOS dependencies, skips full OTA) that stores **crunchy 12kHz DFPWM** songs (1,500 B/s, ~2-3 songs per 1 MB computer; `[R]` also cycles `16k / 24k / 48k`). Chain multiple Vault computers side-by-side with **Wired Modems + Networking Cable** (optional Ender Modem for wireless) to pool all songs & free space into one row: `[S]` Save routes automatically to the Vault with the most free space, `[P]` Play plays locally or streams over cable from any Vault in the row, and `[D]` Delete / `[F]` Refresh work across the entire row.
+- **Verified Shopkeeps + Create Stock Keepers, Trains & PNC Drones (Role 4 + `Shops` App)**  --  **`Shops`** only appears and functions for **Owner-verified Shopkeeps** (managed from the Owner phone's **Admin -> `[K] Shopkeeps`**). Role 4 computers can run as **Storefront (`main`)**, **Wireless Create Stock Keeper Warehouse (`stock_keeper`)**, **Wireless Create Train Post Office / Station (`train_station`)**, or **Wireless PneumaticCraft Drone Bay (`drone_bay`)** over protocol `"cave_stock"`, backed by a **7-page in-game `[H]` Wiring Guide**, auto-GPS or custom `X/Y/Z` drone delivery, one-button **`[BUY]`**, and 35s timeout auto-refunds!
+- **Wired Hub Backup Storage Vault (Role 0)**  --  wire a second dedicated computer directly to the Home Server Hub using **Wired Modems + Networking Cable** (channel `48210`). Mirrors every `/cave_data/server/` write atomically into `/cave_storage/` in real time and **automatically restores corrupted or missing Hub databases on boot** (plus manual `[B] Sync` / `[R] Restore` on the Hub Console).
+- **CaveDesktop OS (Role 3)**  --  full-size desktop OS for **51x19 Advanced Computers** and attached **Advanced Touchscreen Monitors** (`[MON]`/`[PC]` toggle, `M` key, + `[SC:x]` scale cycle), featuring desktop icon tiles, **folder windows**, a bottom **Taskbar & Start Menu** (with **Check Updates**), **live message/broadcast toast banners**, **background GPS presence & role sync**, automatic OTA updates on boot, and a gold-trimmed **CaveCorp Hub** sidebar widget.
 - **CaveTable Multi-Monitor Tabletop Mode (Role 5 + `Tables` Phone App)**  --  place one Advanced Computer in the center and attach **Advanced Monitors in any direction** (`left`, `right`, `top`, `bottom`, `front`, `back`, or wired network monitors). Every monitor is **100% touchscreen-only** (`monitor_touch`, no keyboard/physical buttons), **enforces a strict 1-to-1 exclusive wallet lock per monitor** (unique rotating 4-digit codes, zero wallet hijacking), **renders independently per screen** for smooth multi-machine performance, **scales cleanly** (`[SC]`: `auto / 0.5 / 1.0 / 1.5 / 2.0`), and runs **22 tabletop & casino games**: a **smooth circular European Roulette (0-36) wheel** rendered with 2x3 teletext pixels (mahogany bowl, gold studs, orbiting ball trail, live spin history & highlighted bets), **Go Fish**, **Connect 4**, **Shut the Box**, **Memory Match**, **Mancala**, **Pig Dice 100**, **Liar's Dice**, **Craps 2d6**, **Chuck-a-Luck 3d6**, **Farkle 6d6**, **Yacht 5d6**, **3-Card Poker**, **Table UNO**, **Table Poker**, **Shared 21 Shoe**, **Solo Blackjack**, framed **Slots**, **Dice Hi-Lo** (with die pips), **Coin Flip**, **Hub Online Poker**, and a **Live Marquee**.
 - **Phone-to-Table Private Hands & Wallet Link (`Tables`)**  --  connect your CaveOS Pocket Computer to any nearby monitor table via 4-digit table code or beacon scan to link your **CaveCoins (`C$`)** wallet securely AND receive **private cards & secret dice cups** on your phone for **Table UNO** (**2x3 color-coded mini-cards**, 8 per row x 2 rows = **16 cards visible at once** with preview bar & touch hitboxes), **Table Poker** (framed hole cards), **Liar's Dice**, and **Go Fish** while the monitor displays the shared tabletop.
 - **Featured App Store Apps**  --  install or remove **Market & Jobs** (`WTB / WTS / SVC / JOB` zero-trust listings with direct DM links), **CaveTable** (Coin Flip, 1d8 Dice Hi-Lo, weighted 27-stop Slots, plus mobile **Dice & Family** arcade with Craps, Chuck-a-Luck, Farkle, Mini-Yacht, Shut the Box, and Pig Dice 100), **Blackjack** (classic 21 with custom bets & 3:2 payout), and **Pixel Sketchpad** (12x8 16-color drawing app that sends live doodles into Messages).
@@ -32,13 +33,15 @@ A complete, modular **CC:Tweaked Lua** suite for Minecraft:
 3. Enter your raw base URL when prompted (or paste it into `DEFAULT_BASE_URL` inside `install.lua`).
 4. Pick the computer's role:
    - `1`  --  **CaveOS (Pocket Player)**
-   - `2`  --  **Home Server Hub (Ender Modem, only 1)**
-   - `3`  --  **Wired Worker Node**
-   - `4`  --  **GPS Tower Host (need 4)**
-   - `5`  --  **CaveTable (Multi-Monitor Touchscreen)**
-   - `6`  --  **CaveDesktop OS (PC & Touchscreen Monitor)**
-   - `7`  --  **Shop & Logistics (Create Stock Keepers, Trains, PNC Drones)**
-   - `8`  --  **Hub Backup Storage Vault (Wired Modem -> Hub)**
+   - `2`  --  **CaveTable (Multi-Monitor Touchscreen)**
+   - `3`  --  **CaveDesktop OS (PC & Touchscreen Monitor)**
+   - `4`  --  **Shop & Logistics (Create Stock Keepers, Trains, PNC Drones)**
+   - `5`  --  **CaveMusic Box (BT Speaker)**
+   - `6`  --  **Song Vault (tiny, 12kHz crunchy row storage)**
+   - `7`  --  **Home Server Hub (Ender Modem, only 1)**
+   - `8`  --  **Wired Worker Node**
+   - `9`  --  **GPS Tower Host (need 4)**
+   - `0`  --  **Hub Backup Storage Vault (Wired Modem -> Hub)**
 5. Press **Y** to reboot. Every role installs `/startup.lua` so it **loads automatically on every startup or chunk reload**.
 
 ### Option B  --  Offline floppy disk install
@@ -66,7 +69,7 @@ When any computer boots, a brief **1.2 second** screen shows `Press Esc for Craf
 1. Place an **Advanced Computer** in your base (chunk-load it if players play far away).
 2. Attach an **Ender Modem** to any side (preferably `back` or `top`).
 3. Optional: attach an **Advanced Monitor** to mirror the live server dashboard.
-4. Run `install.lua` -> choose `2. Home Server Hub`.
+4. Run `install.lua` -> choose `7. Home Server Hub`.
 5. Reboot. The Hub automatically:
    - Calls `rednet.host("cave_hub", "cave_home_server")` and broadcasts announcements every 8s.
    - Opens **3 universal lobbies** by default (`Lobby 1`, `Lobby 2`, `Lobby 3`; press **L** or click **New Lobby** in-game for up to 12). Any game can run in any lobby.
@@ -82,7 +85,7 @@ Build 4 chunk-loaded computers with **Ender Modems** in the same dimension, spre
 - Tower 3: `(5, 120, 9)`
 - Tower 4: `(5, 130, 3)` *(raised higher!)*
 
-On each tower, run `install.lua` -> choose `4. GPS Tower Host`, enter its exact `X / Y / Z`, and reboot.
+On each tower, run `install.lua` -> choose `9. GPS Tower Host`, enter its exact `X / Y / Z`, and reboot.
 
 ---
 
@@ -90,7 +93,7 @@ On each tower, run `install.lua` -> choose `4. GPS Tower Host`, enter its exact 
 
 Want a multi-computer server rack?
 1. Attach a **Wired Modem** to the Hub computer and connect **Network Cables** to extra Advanced Computers (each with its own **Wired Modem** -- right-click every modem so its ring turns **red**).
-2. On each extra computer, run `install.lua` -> choose `3. Wired Worker Node`.
+2. On each extra computer, run `install.lua` -> choose `8. Wired Worker Node`.
 3. Reboot. Workers communicate solely over the **private wired channel (`48210`)**, never colliding with the Ender Modem.
 4. The Hub auto-discovers workers, balances lobbies across them, and **automatically fails over back to the Hub** if a worker loses power or gets broken.
 
