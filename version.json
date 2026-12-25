@@ -1,9 +1,9 @@
 {
-  "version": "2.1.20",
+  "version": "2.1.21",
   "baseUrl": "https://raw.githubusercontent.com/GraniteBlock/caveos/main",
   "files": {
     "install.lua": {
-      "hash": "288ded9d",
+      "hash": "4b0cb617",
       "targets": [
         "full",
         "server",
@@ -12,7 +12,7 @@
       "bytes": 23876
     },
     "cave/shared/config.lua": {
-      "hash": "594bd42b",
+      "hash": "7b34407c",
       "targets": [
         "full",
         "server",
@@ -647,28 +647,28 @@
       "bytes": 10482
     },
     "cave/apps/music.lua": {
-      "hash": "4eff0032",
+      "hash": "7937867e",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 122493
+      "bytes": 123693
     },
     "cave/server/music_box.lua": {
-      "hash": "73e91965",
+      "hash": "46f6b9eb",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 52558
+      "bytes": 53538
     },
     "cave/server/music_vault.lua": {
-      "hash": "26596f7d",
+      "hash": "4dbb421f",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 56815
+      "bytes": 57132
     },
     "startup.lua": {
       "hash": "56f4cf26",

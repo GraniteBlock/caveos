@@ -15,7 +15,7 @@
 --   48000 Hz (factor 1, full):     6,000 B/s (~1.08 MB / 3 min, ~1.44 MB / 4 min)
 
 local VAULT_PROTO = "cave_music_vault"
-local VAULT_VERSION = "2.1.20"
+local VAULT_VERSION = "2.1.21"
 local UPDATE_URL = "https://raw.githubusercontent.com/GraniteBlock/caveos/main/cave/server/music_vault.lua"
 local SONGS_DIR = "/songs"
 local INDEX_PATH = "/songs/index.tbl"
@@ -825,7 +825,7 @@ local function readNextBytes(n)
     return nil
 end
 
-local function pumpLocal()
+local function pumpLocalOne()
     if not playState.playing then return end
     if #speakers == 0 then
         speakers = findSpeakers()
@@ -837,8 +837,12 @@ local function pumpLocal()
     if playState.pending then
         local ok, acc = pcall(speakers[1].playAudio, playState.pending, cfg.volume)
         if not ok then
-            stopLocal()
-            return "Speaker error"
+            speakers = findSpeakers()
+            if #speakers == 0 then
+                stopLocal()
+                return "Speaker error"
+            end
+            return
         end
         if not acc then
             playState.waiting = true
@@ -852,7 +856,7 @@ local function pumpLocal()
     end
 
     local factor = playState.factor
-    local readBytes = math.floor((12 * 1024) / factor)
+    local readBytes = math.floor((4 * 1024) / factor)
     if readBytes < 512 then readBytes = 512 end
     local chunk = readNextBytes(readBytes)
     if not chunk or #chunk == 0 then
@@ -887,6 +891,14 @@ local function pumpLocal()
         playState.waiting = false
     else
         playState.waiting = true
+    end
+end
+
+local function pumpLocal()
+    for _ = 1, 3 do
+        if not playState.playing or playState.waiting then break end
+        local msg = pumpLocalOne()
+        if msg then return msg end
     end
 end
 

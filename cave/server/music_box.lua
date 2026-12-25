@@ -15,8 +15,11 @@ local CONFIG_PATH = "/cave_data/music_box.tbl"
 local DFPWM_BYTES_PER_SEC = 6000
 local PCM_RATE = 48000
 local CHUNK_SIZE = 4 * 1024
+local BUFFER_GROUP_CHUNKS = 3
+local MAX_PUMP_BURST = 6
 local FIRST_DL_CHUNK_SIZE = 32 * 1024
 local DL_CHUNK_SIZE = 64 * 1024
+local PREFETCH_THRESHOLD = 128 * 1024
 local MAX_QUEUE = 200
 local LOOP_MODES = { "off", "queue", "song" }
 
@@ -275,6 +278,7 @@ function MusicBox.run()
         inFlight = {},
         inFlightStartMs = nil,
         samplesPlayed = 0,
+        lastPushMs = 0,
         waitingSpeaker = false,
         eof = false,
         bytesRead = 0,
@@ -410,19 +414,10 @@ function MusicBox.run()
             if remToSkip >= blen then
                 state.samplesPlayed = (state.samplesPlayed or 0) + blen
                 remToSkip = remToSkip - blen
-            elseif remToSkip > 0 then
-                state.samplesPlayed = (state.samplesPlayed or 0) + remToSkip
-                local remLen = blen - remToSkip
-                if remLen >= 16 then
-                    local rem = {}
-                    for k = 1, remLen do
-                        rem[k] = b[remToSkip + k]
-                    end
-                    saved[#saved + 1] = rem
-                end
-                remToSkip = 0
             else
+                -- Keep the entire active chunk from sample 1 so resume never skips ahead
                 saved[#saved + 1] = b
+                remToSkip = 0
             end
         end
         if state.pendingBuf then
@@ -465,6 +460,7 @@ function MusicBox.run()
         state.inFlight[#state.inFlight + 1] = state.pendingBuf
         state.pendingBuf = nil
         state.waitingSpeaker = false
+        state.lastPushMs = nowMs()
         return true
     end
 
@@ -530,12 +526,12 @@ function MusicBox.run()
     local function maybePrefetchChunk()
         local ch = state.chunk
         if not ch or ch.phase ~= "chunk" or ch.eof or ch.pendingUrl or ch.pollTimer then return end
-        if chunkBufferedBytes(ch) < (48 * 1024) then
+        if chunkBufferedBytes(ch) < PREFETCH_THRESHOLD then
             requestNextChunk()
         end
     end
 
-    local function pumpAudio()
+    local function pumpOneChunk()
         if state.status ~= "playing" or (not state.resp and not state.chunk) then return end
         if #speakers == 0 then
             speakers = findSpeakers()
@@ -623,6 +619,24 @@ function MusicBox.run()
         end
         state.pendingBuf = buf
         pushPending()
+    end
+
+    local function pumpAudio()
+        for _ = 1, MAX_PUMP_BURST do
+            if state.status ~= "playing" or state.waitingSpeaker then break end
+            if #state.inFlight >= BUFFER_GROUP_CHUNKS then break end
+            local r = pumpOneChunk()
+            if r == "eof" then return "eof" end
+            if r == "error" then return "error" end
+            if state.waitingSpeaker then break end
+            if state.chunk and not state.chunk.data and #state.chunk.dataQueue == 0 and not state.chunk.eof then
+                break
+            end
+            if state.eof and #state.inFlight == 0 and not state.pendingBuf and #state.resumeQueue == 0 then
+                return "eof"
+            end
+        end
+        return nil
     end
 
     local function startTrackAt(idx)
@@ -992,7 +1006,7 @@ function MusicBox.run()
 
         line(3, "Status:   ", state.status:upper() .. (state.statusMsg ~= "" and (" (" .. state.statusMsg .. ")") or ""),
             state.status == "playing" and colors.lime or (state.status == "error" and colors.red or colors.yellow))
-        line(4, "Speakers: ", #speakers > 0 and (#speakers .. " ready") or "NONE ATTACHED!",
+        line(4, "Speakers: ", #speakers > 0 and (#speakers == 1 and "1 ready" or (#speakers .. " wired (mall mode)")) or "NONE ATTACHED!",
             #speakers > 0 and colors.lime or colors.red)
         line(5, "Modem:    ", #modems > 0 and ("Ready (" .. #modems .. ")") or "NONE ATTACHED!",
             #modems > 0 and colors.lime or colors.red)
@@ -1304,9 +1318,16 @@ function MusicBox.run()
 
             elseif ev == "timer" then
                 if p1 == hbTimer then
-                    if state.status == "playing" and not state.waitingSpeaker then
-                        local r = pumpAudio()
-                        if r == "eof" then playNext(true) end
+                    if state.status == "playing" then
+                        if state.waitingSpeaker and (nowMs() - (state.lastPushMs or 0)) >= 2800 then
+                            flushInFlightAsPlayed()
+                            state.waitingSpeaker = false
+                        end
+                        if not state.waitingSpeaker then
+                            local r = pumpAudio()
+                            if r == "eof" then playNext(true) end
+                        end
+                        maybePrefetchChunk()
                     end
                     if state.controllerID then
                         sendStatus(state.controllerID)
