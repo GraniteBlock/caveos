@@ -13,7 +13,8 @@ local MusicBox = {}
 MusicBox.PROTOCOL = "cave_music_box"
 local CONFIG_PATH = "/cave_data/music_box.tbl"
 local DFPWM_BYTES_PER_SEC = 6000
-local CHUNK_SIZE = 12 * 1024
+local PCM_RATE = 48000
+local CHUNK_SIZE = 4 * 1024
 local MAX_QUEUE = 200
 local LOOP_MODES = { "off", "queue", "song" }
 
@@ -137,10 +138,37 @@ local function findSpeakers()
     return list
 end
 
+local function nowMs()
+    if os.epoch then
+        local ok, v = pcall(os.epoch, "utc")
+        if ok and type(v) == "number" then return v end
+    end
+    return math.floor(os.clock() * 1000)
+end
+
+local function primarySpeakerName(speakers)
+    if speakers[1] and peripheral and peripheral.getName then
+        local ok, nm = pcall(peripheral.getName, speakers[1])
+        if ok then return nm end
+    end
+    return nil
+end
+
 local function stopAllSpeakers(speakers)
+    local seen = {}
     for i = 1, #speakers do
-        if type(speakers[i].stop) == "function" then
-            pcall(speakers[i].stop)
+        local sp = speakers[i]
+        if sp and type(sp.stop) == "function" and not seen[sp] then
+            seen[sp] = true
+            pcall(sp.stop)
+        end
+    end
+    local fresh = findSpeakers()
+    for i = 1, #fresh do
+        local sp = fresh[i]
+        if sp and type(sp.stop) == "function" and not seen[sp] then
+            seen[sp] = true
+            pcall(sp.stop)
         end
     end
 end
@@ -235,6 +263,10 @@ function MusicBox.run()
         resp = nil,
         activeUrl = nil,
         pendingBuf = nil,
+        resumeQueue = {},
+        inFlight = {},
+        inFlightStartMs = nil,
+        samplesPlayed = 0,
         waitingSpeaker = false,
         eof = false,
         bytesRead = 0,
@@ -276,7 +308,16 @@ function MusicBox.run()
             title = trk and trk.title or "",
             artist = trk and trk.artist or "",
             url = trk and trk.url or "",
-            elapsed = state.bytesRead / DFPWM_BYTES_PER_SEC,
+            elapsed = (function()
+                local samples = state.samplesPlayed or 0
+                if state.status == "playing" and state.inFlightStartMs and #state.inFlight > 0 then
+                    local totalIn = 0
+                    for i = 1, #state.inFlight do totalIn = totalIn + #state.inFlight[i] end
+                    local dtMs = math.max(0, nowMs() - state.inFlightStartMs)
+                    samples = samples + math.min(totalIn, math.floor(dtMs * (PCM_RATE / 1000)))
+                end
+                return samples / PCM_RATE
+            end)(),
             total = state.totalBytes and (state.totalBytes / DFPWM_BYTES_PER_SEC) or nil,
             volume = cfg.volume,
             loop = cfg.loop,
@@ -303,6 +344,10 @@ function MusicBox.run()
         end
         state.activeUrl = nil
         state.pendingBuf = nil
+        state.resumeQueue = {}
+        state.inFlight = {}
+        state.inFlightStartMs = nil
+        state.samplesPlayed = 0
         state.waitingSpeaker = false
         state.eof = false
         state.loadTimer = nil
@@ -315,6 +360,72 @@ function MusicBox.run()
         state.bytesRead = 0
         state.totalBytes = nil
         sendStatus()
+    end
+
+    local function inFlightSampleCount()
+        local total = 0
+        for i = 1, #state.inFlight do
+            total = total + #state.inFlight[i]
+        end
+        return total
+    end
+
+    local function flushInFlightAsPlayed()
+        state.samplesPlayed = (state.samplesPlayed or 0) + inFlightSampleCount()
+        state.inFlight = {}
+        state.inFlightStartMs = nil
+    end
+
+    local function getElapsedSec()
+        local samples = state.samplesPlayed or 0
+        if state.status == "playing" and state.inFlightStartMs and #state.inFlight > 0 then
+            local totalIn = inFlightSampleCount()
+            local dtMs = math.max(0, nowMs() - state.inFlightStartMs)
+            samples = samples + math.min(totalIn, math.floor(dtMs * (PCM_RATE / 1000)))
+        end
+        return samples / PCM_RATE
+    end
+
+    local function snapshotPauseBuffers()
+        local played = 0
+        if state.inFlightStartMs and #state.inFlight > 0 then
+            local totalIn = inFlightSampleCount()
+            local dtMs = math.max(0, nowMs() - state.inFlightStartMs)
+            played = math.min(totalIn, math.floor(dtMs * (PCM_RATE / 1000)))
+        end
+        local saved = {}
+        local remToSkip = played
+        for i = 1, #state.inFlight do
+            local b = state.inFlight[i]
+            local blen = #b
+            if remToSkip >= blen then
+                state.samplesPlayed = (state.samplesPlayed or 0) + blen
+                remToSkip = remToSkip - blen
+            elseif remToSkip > 0 then
+                state.samplesPlayed = (state.samplesPlayed or 0) + remToSkip
+                local remLen = blen - remToSkip
+                if remLen >= 16 then
+                    local rem = {}
+                    for k = 1, remLen do
+                        rem[k] = b[remToSkip + k]
+                    end
+                    saved[#saved + 1] = rem
+                end
+                remToSkip = 0
+            else
+                saved[#saved + 1] = b
+            end
+        end
+        if state.pendingBuf then
+            saved[#saved + 1] = state.pendingBuf
+            state.pendingBuf = nil
+        end
+        for i = 1, #state.resumeQueue do
+            saved[#saved + 1] = state.resumeQueue[i]
+        end
+        state.resumeQueue = saved
+        state.inFlight = {}
+        state.inFlightStartMs = nil
     end
 
     local function pushPending()
@@ -339,6 +450,10 @@ function MusicBox.run()
         for i = 2, #speakers do
             pcall(speakers[i].playAudio, state.pendingBuf, cfg.volume)
         end
+        if #state.inFlight == 0 then
+            state.inFlightStartMs = nowMs()
+        end
+        state.inFlight[#state.inFlight + 1] = state.pendingBuf
         state.pendingBuf = nil
         state.waitingSpeaker = false
         return true
@@ -369,7 +484,15 @@ function MusicBox.run()
         if state.pendingBuf then
             if not pushPending() then return end
         end
-        if state.eof then return "eof" end
+        if #state.resumeQueue > 0 then
+            state.pendingBuf = table.remove(state.resumeQueue, 1)
+            pushPending()
+            return
+        end
+        if state.eof then
+            if #state.inFlight == 0 then return "eof" end
+            return
+        end
         local okR, chunk = pcall(state.resp.read, CHUNK_SIZE)
         if not okR then
             state.status = "error"
@@ -444,7 +567,7 @@ function MusicBox.run()
         end
 
         decoder = makeDecoder()
-        local okReq = pcall(http.request, { url = playUrl, binary = true, timeout = 60 })
+        local okReq = pcall(http.request, { url = playUrl, binary = true, timeout = 120 })
         if not okReq then
             state.status = "error"
             state.statusMsg = "HTTP request blocked"
@@ -453,7 +576,7 @@ function MusicBox.run()
         end
         state.activeUrl = playUrl
         state.status = "loading"
-        state.loadTimer = os.startTimer(65)
+        state.loadTimer = os.startTimer(125)
         sendStatus()
     end
 
@@ -489,7 +612,7 @@ function MusicBox.run()
 
     local function playPrev()
         if #state.queue == 0 then return end
-        if state.bytesRead > DFPWM_BYTES_PER_SEC * 3 then
+        if getElapsedSec() > 3 then
             startTrackAt(state.qIndex)
         elseif state.qIndex > 1 then
             startTrackAt(state.qIndex - 1)
@@ -500,15 +623,20 @@ function MusicBox.run()
 
     local function togglePlayPause()
         if state.status == "playing" then
+            snapshotPauseBuffers()
             state.status = "paused"
+            state.waitingSpeaker = false
             stopAllSpeakers(speakers)
             sendStatus()
         elseif state.status == "paused" then
             state.status = "playing"
             state.waitingSpeaker = false
             sendStatus()
-            local r = pumpAudio()
-            if r == "eof" then playNext(true) end
+            for _ = 1, 3 do
+                if state.status ~= "playing" or state.waitingSpeaker then break end
+                local r = pumpAudio()
+                if r == "eof" then playNext(true); break end
+            end
         elseif state.status == "loading" then
             stopPlayback()
         elseif #state.queue > 0 then
@@ -753,14 +881,15 @@ function MusicBox.run()
             term.setTextColor(muted)
             term.write(trunc(trk and (trk.artist ~= "" and trk.artist or trk.url) or "Connect within " .. cfg.range .. "m on your phone", w - 4))
 
-            local elapsed = state.bytesRead / DFPWM_BYTES_PER_SEC
+            local elapsed = getElapsedSec()
             local barW = math.max(8, w - 18)
             local ratio = 0
             local right = "STREAM"
             if state.totalBytes and state.totalBytes > 0 then
-                ratio = clamp(state.bytesRead / state.totalBytes, 0, 1)
-                right = fmtTime(state.totalBytes / DFPWM_BYTES_PER_SEC)
-            elseif state.status == "playing" then
+                local totalSec = state.totalBytes / DFPWM_BYTES_PER_SEC
+                ratio = clamp(elapsed / totalSec, 0, 1)
+                right = fmtTime(totalSec)
+            elseif state.status == "playing" or state.status == "paused" then
                 ratio = (elapsed % 30) / 30
             end
             local filled = math.floor(barW * ratio + 0.5)
@@ -847,9 +976,13 @@ function MusicBox.run()
 
             elseif ev == "speaker_audio_empty" then
                 if state.status == "playing" then
-                    state.waitingSpeaker = false
-                    local r = pumpAudio()
-                    if r == "eof" then playNext(true) end
+                    local primaryName = primarySpeakerName(speakers)
+                    if not p1 or not primaryName or p1 == primaryName then
+                        flushInFlightAsPlayed()
+                        state.waitingSpeaker = false
+                        local r = pumpAudio()
+                        if r == "eof" then playNext(true) end
+                    end
                 end
 
             elseif ev == "http_success" then
@@ -862,6 +995,10 @@ function MusicBox.run()
                     if len and len > 0 then state.totalBytes = len end
                     state.eof = false
                     state.pendingBuf = nil
+                    state.resumeQueue = {}
+                    state.inFlight = {}
+                    state.inFlightStartMs = nil
+                    state.samplesPlayed = 0
                     state.waitingSpeaker = false
                     state.status = "playing"
                     sendStatus()

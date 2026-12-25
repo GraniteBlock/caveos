@@ -19,7 +19,8 @@ local BOX_PROTOCOL = "cave_music_box"
 local SHARE_PROTOCOL = "cave_music_share"
 local VAULT_PROTOCOL = "cave_music_vault"
 local DFPWM_BYTES_PER_SEC = 6000 -- 48kHz, 1 bit per sample
-local CHUNK_SIZE = 12 * 1024
+local PCM_RATE = 48000
+local CHUNK_SIZE = 4 * 1024
 local MAX_QUEUE = 200
 local MAX_SONGS = 300
 local MAX_PLAYLISTS = 40
@@ -303,10 +304,29 @@ local function findSpeakers()
     return list
 end
 
+local function nowMs()
+    if os.epoch then
+        local ok, v = pcall(os.epoch, "utc")
+        if ok and type(v) == "number" then return v end
+    end
+    return math.floor(os.clock() * 1000)
+end
+
 local function stopAllSpeakers(speakers)
+    local seen = {}
     for i = 1, #speakers do
-        if type(speakers[i].periph.stop) == "function" then
-            pcall(speakers[i].periph.stop)
+        local sp = speakers[i] and speakers[i].periph
+        if sp and type(sp.stop) == "function" and not seen[sp] then
+            seen[sp] = true
+            pcall(sp.stop)
+        end
+    end
+    local fresh = findSpeakers()
+    for i = 1, #fresh do
+        local sp = fresh[i] and fresh[i].periph
+        if sp and type(sp.stop) == "function" and not seen[sp] then
+            seen[sp] = true
+            pcall(sp.stop)
         end
     end
 end
@@ -401,6 +421,10 @@ function MusicApp.run(settings, theme)
         resp = nil,
         activeUrl = nil,
         pendingBuf = nil,
+        resumeQueue = {},
+        inFlight = {},
+        inFlightStartMs = nil,
+        samplesPlayed = 0,
         waitingSpeaker = false,
         eof = false,
         bytesRead = 0,
@@ -468,6 +492,10 @@ function MusicApp.run(settings, theme)
         end
         state.activeUrl = nil
         state.pendingBuf = nil
+        state.resumeQueue = {}
+        state.inFlight = {}
+        state.inFlightStartMs = nil
+        state.samplesPlayed = 0
         state.waitingSpeaker = false
         state.eof = false
         state.loadTimer = nil
@@ -584,6 +612,73 @@ function MusicApp.run(settings, theme)
         return nil, nil
     end
 
+    local function inFlightSampleCount()
+        local total = 0
+        for i = 1, #state.inFlight do
+            total = total + #state.inFlight[i]
+        end
+        return total
+    end
+
+    local function flushInFlightAsPlayed()
+        state.samplesPlayed = (state.samplesPlayed or 0) + inFlightSampleCount()
+        state.inFlight = {}
+        state.inFlightStartMs = nil
+    end
+
+    local function localElapsedSec()
+        local samples = state.samplesPlayed or 0
+        if state.status == "playing" and state.inFlightStartMs and #state.inFlight > 0 then
+            local totalIn = inFlightSampleCount()
+            local dtMs = math.max(0, nowMs() - state.inFlightStartMs)
+            local adv = math.min(totalIn, math.floor(dtMs * (PCM_RATE / 1000)))
+            samples = samples + adv
+        end
+        return samples / PCM_RATE
+    end
+
+    local function snapshotPauseBuffers()
+        local played = 0
+        if state.inFlightStartMs and #state.inFlight > 0 then
+            local totalIn = inFlightSampleCount()
+            local dtMs = math.max(0, nowMs() - state.inFlightStartMs)
+            played = math.min(totalIn, math.floor(dtMs * (PCM_RATE / 1000)))
+        end
+        local saved = {}
+        local remToSkip = played
+        for i = 1, #state.inFlight do
+            local b = state.inFlight[i]
+            local blen = #b
+            if remToSkip >= blen then
+                state.samplesPlayed = (state.samplesPlayed or 0) + blen
+                remToSkip = remToSkip - blen
+            elseif remToSkip > 0 then
+                state.samplesPlayed = (state.samplesPlayed or 0) + remToSkip
+                local remLen = blen - remToSkip
+                if remLen >= 16 then
+                    local rem = {}
+                    for k = 1, remLen do
+                        rem[k] = b[remToSkip + k]
+                    end
+                    saved[#saved + 1] = rem
+                end
+                remToSkip = 0
+            else
+                saved[#saved + 1] = b
+            end
+        end
+        if state.pendingBuf then
+            saved[#saved + 1] = state.pendingBuf
+            state.pendingBuf = nil
+        end
+        for i = 1, #state.resumeQueue do
+            saved[#saved + 1] = state.resumeQueue[i]
+        end
+        state.resumeQueue = saved
+        state.inFlight = {}
+        state.inFlightStartMs = nil
+    end
+
     local function pushPendingToSpeakers()
         if not state.pendingBuf then return true end
         if #speakers == 0 then return true end
@@ -606,6 +701,10 @@ function MusicApp.run(settings, theme)
         for i = 2, #speakers do
             pcall(speakers[i].periph.playAudio, state.pendingBuf, lib.volume)
         end
+        if #state.inFlight == 0 then
+            state.inFlightStartMs = nowMs()
+        end
+        state.inFlight[#state.inFlight + 1] = state.pendingBuf
         state.pendingBuf = nil
         state.waitingSpeaker = false
         return true
@@ -631,15 +730,24 @@ function MusicApp.run(settings, theme)
         if state.pendingBuf then
             if not pushPendingToSpeakers() then return end
         end
-        if state.eof then return "eof" end
+        if #state.resumeQueue > 0 then
+            state.pendingBuf = table.remove(state.resumeQueue, 1)
+            pushPendingToSpeakers()
+            return
+        end
+        if state.eof then
+            if #state.inFlight == 0 then return "eof" end
+            return
+        end
         local chunk = nil
         if state.vaultMemData then
             local memLen = #state.vaultMemData
             if state.vaultMemPos > memLen then
                 state.eof = true
-                return "eof"
+                if #state.inFlight == 0 then return "eof" end
+                return
             end
-            local step = math.max(1024, math.floor(CHUNK_SIZE / math.max(1, state.vaultFactor or 1)))
+            local step = math.max(512, math.floor(CHUNK_SIZE / math.max(1, state.vaultFactor or 1)))
             chunk = state.vaultMemData:sub(state.vaultMemPos, state.vaultMemPos + step - 1)
             state.vaultMemPos = state.vaultMemPos + #chunk
         else
@@ -736,7 +844,7 @@ function MusicApp.run(settings, theme)
             return
         end
         decoder = makeDecoder()
-        local okReq = pcall(http.request, { url = playUrl, binary = true, timeout = 60 })
+        local okReq = pcall(http.request, { url = playUrl, binary = true, timeout = 120 })
         if not okReq then
             state.status = "error"
             state.statusMsg = "HTTP blocked/invalid"
@@ -744,7 +852,7 @@ function MusicApp.run(settings, theme)
         end
         state.activeUrl = playUrl
         state.status = "loading"
-        state.loadTimer = os.startTimer(65)
+        state.loadTimer = os.startTimer(125)
     end
 
     local function startTrackAt(idx)
@@ -796,7 +904,7 @@ function MusicApp.run(settings, theme)
                 pieces = {},
                 expected = nil,
                 got = 0,
-                timer = os.startTimer(4.0),
+                timer = os.startTimer(8.0),
             }
             state.status = "loading"
             state.statusMsg = "Loading from Vault DB..."
@@ -872,7 +980,7 @@ function MusicApp.run(settings, theme)
             return
         end
         if #state.queue == 0 then return end
-        if state.bytesRead > DFPWM_BYTES_PER_SEC * 3 then
+        if localElapsedSec() > 3 then
             startTrackAt(state.qIndex)
         elseif state.qIndex > 1 then
             startTrackAt(state.qIndex - 1)
@@ -887,15 +995,20 @@ function MusicApp.run(settings, theme)
             return
         end
         if state.status == "playing" then
+            snapshotPauseBuffers()
             state.status = "paused"
+            state.waitingSpeaker = false
             stopAllSpeakers(speakers)
             setToast("Paused", 1.2)
         elseif state.status == "paused" then
             state.status = "playing"
             state.waitingSpeaker = false
             setToast("Resumed", 1.2)
-            local r = pumpAudio()
-            if r == "eof" then playNext(true) end
+            for _ = 1, 3 do
+                if state.status ~= "playing" or state.waitingSpeaker then break end
+                local r = pumpAudio()
+                if r == "eof" then playNext(true); break end
+            end
         elseif state.status == "loading" then
             stopLocalPlayback(true)
             state.statusMsg = "Canceled"
@@ -1526,13 +1639,13 @@ function MusicApp.run(settings, theme)
             setToast("HTTP API disabled", 2.0)
             return
         end
-        local ok = pcall(http.request, { url = url, timeout = 25 })
+        local ok = pcall(http.request, { url = url, timeout = 45 })
         if not ok then
             setToast("Search request failed", 2.0)
             return
         end
         state.searchPendingUrl = url
-        state.searchTimer = os.startTimer(28)
+        state.searchTimer = os.startTimer(48)
         state.searchResults = {}
         state.tab = "search"
         state.scroll = 0
@@ -1647,7 +1760,7 @@ function MusicApp.run(settings, theme)
             if st == "error" and stMsg ~= "" then
                 writeAt(3, 7, trunc(stMsg, innerW - 2), th.err, th.panel)
             elseif st == "loading" then
-                local loadTxt = state.vaultFetch and "Loading from Vault DB..." or "Converting (~20-40s)..."
+                local loadTxt = state.vaultFetch and "Loading from Vault DB..." or "Converting (~35-60s)..."
                 writeAt(3, 7, trunc(loadTxt, innerW - 2), colors.cyan, th.panel)
             else
                 local _, savedSong = findSongByUrl(lib, trk.url)
@@ -1685,7 +1798,7 @@ function MusicApp.run(settings, theme)
 
         -- Progress Bar (rows 12..13)
         local bps = state.vaultMemData and math.max(1, DFPWM_BYTES_PER_SEC / math.max(1, state.vaultFactor or 1)) or DFPWM_BYTES_PER_SEC
-        local elapsed = state.bt and (state.bt.elapsed or 0) or (state.bytesRead / bps)
+        local elapsed = state.bt and (state.bt.elapsed or 0) or localElapsedSec()
         local totalSec = state.bt and state.bt.total or (state.totalBytes and (state.totalBytes / bps) or nil)
         local barW = innerW - 2
         local ratio = 0
@@ -2454,7 +2567,7 @@ function MusicApp.run(settings, theme)
                             vf.pieces[msg.seq] = msg.data or ""
                             vf.got = vf.got + 1
                         end
-                        vf.timer = os.startTimer(5.0)
+                        vf.timer = os.startTimer(10.0)
                         if vf.got >= vf.expected then
                             local blob = table.concat(vf.pieces)
                             local fac = vf.factor or 4
@@ -2468,6 +2581,10 @@ function MusicApp.run(settings, theme)
                                 state.totalBytes = #blob
                                 state.eof = false
                                 state.pendingBuf = nil
+                                state.resumeQueue = {}
+                                state.inFlight = {}
+                                state.inFlightStartMs = nil
+                                state.samplesPlayed = 0
                                 state.waitingSpeaker = false
                                 state.status = "playing"
                                 state.statusMsg = ""
@@ -2487,9 +2604,13 @@ function MusicApp.run(settings, theme)
 
             elseif ev == "speaker_audio_empty" then
                 if not state.bt and state.status == "playing" then
-                    state.waitingSpeaker = false
-                    local r = pumpAudio()
-                    if r == "eof" then playNext(true) end
+                    local primaryName = speakers[1] and speakers[1].name
+                    if not p1 or not primaryName or p1 == primaryName then
+                        flushInFlightAsPlayed()
+                        state.waitingSpeaker = false
+                        local r = pumpAudio()
+                        if r == "eof" then playNext(true) end
+                    end
                 end
 
             elseif ev == "http_success" then
@@ -2518,6 +2639,10 @@ function MusicApp.run(settings, theme)
                     if len and len > 0 then state.totalBytes = len end
                     state.eof = false
                     state.pendingBuf = nil
+                    state.resumeQueue = {}
+                    state.inFlight = {}
+                    state.inFlightStartMs = nil
+                    state.samplesPlayed = 0
                     state.waitingSpeaker = false
                     state.status = "playing"
                     local r = pumpAudio()

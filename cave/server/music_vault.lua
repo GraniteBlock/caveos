@@ -15,7 +15,7 @@
 --   48000 Hz (factor 1, full):     6,000 B/s (~1.08 MB / 3 min, ~1.44 MB / 4 min)
 
 local VAULT_PROTO = "cave_music_vault"
-local VAULT_VERSION = "2.1.15"
+local VAULT_VERSION = "2.1.16"
 local UPDATE_URL = "https://raw.githubusercontent.com/GraniteBlock/caveos/main/cave/server/music_vault.lua"
 local SONGS_DIR = "/songs"
 local INDEX_PATH = "/songs/index.tbl"
@@ -511,11 +511,11 @@ local function convertAndSave(rawUrl, title, targetRate, onStatus)
     local outPath = SONGS_DIR .. "/" .. id .. ".cdf"
     local tmpPath = outPath .. ".tmp"
 
-    if onStatus then onStatus("Downloading (~20-40s)...") end
-    local okReq = pcall(http.request, { url = playUrl, binary = true, timeout = 60 })
+    if onStatus then onStatus("Converting (~35-60s)...") end
+    local okReq = pcall(http.request, { url = playUrl, binary = true, timeout = 120 })
     if not okReq then return false, "HTTP blocked" end
 
-    local timer = os.startTimer(65)
+    local timer = os.startTimer(125)
     local handle = nil
     while true do
         local ev, a, b = os.pullEvent()
@@ -525,7 +525,7 @@ local function convertAndSave(rawUrl, title, targetRate, onStatus)
         elseif ev == "http_failure" and a == playUrl then
             return false, trunc(tostring(b or "HTTP failed"), 26)
         elseif ev == "timer" and a == timer then
-            return false, "Server timeout (65s)"
+            return false, "Server timeout (125s)"
         end
     end
 
@@ -867,7 +867,7 @@ local function fetchAndPlayRemote(song, onStatus)
     local expected = nil
     local got = 0
     local meta = { id = song.id, title = song.title, rate = song.rate, vaultID = song.vaultID }
-    local timer = os.startTimer(8)
+    local timer = os.startTimer(15)
     while true do
         local ev, p1, p2, p3 = os.pullEvent()
         if ev == "rednet_message" and p3 == VAULT_PROTO and type(p2) == "table" then
@@ -877,7 +877,7 @@ local function fetchAndPlayRemote(song, onStatus)
                     pieces[p2.seq] = p2.data or ""
                     got = got + 1
                 end
-                timer = os.startTimer(8)
+                timer = os.startTimer(15)
                 if got >= expected then
                     return startMemorySong(meta, table.concat(pieces))
                 end
