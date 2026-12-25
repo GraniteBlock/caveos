@@ -15,7 +15,7 @@
 --   48000 Hz (factor 1, full):     6,000 B/s (~1.08 MB / 3 min, ~1.44 MB / 4 min)
 
 local VAULT_PROTO = "cave_music_vault"
-local VAULT_VERSION = "2.1.16"
+local VAULT_VERSION = "2.1.18"
 local UPDATE_URL = "https://raw.githubusercontent.com/GraniteBlock/caveos/main/cave/server/music_vault.lua"
 local SONGS_DIR = "/songs"
 local INDEX_PATH = "/songs/index.tbl"
@@ -512,8 +512,14 @@ local function convertAndSave(rawUrl, title, targetRate, onStatus)
     local tmpPath = outPath .. ".tmp"
 
     if onStatus then onStatus("Converting (~35-60s)...") end
-    local okReq = pcall(http.request, { url = playUrl, binary = true, timeout = 120 })
-    if not okReq then return false, "HTTP blocked" end
+    local okReq, retReq, errReq = pcall(http.request, { url = playUrl, binary = true })
+    if not okReq or retReq == false then
+        local firstErr = okReq and errReq or retReq
+        local ok2, ret2, err2 = pcall(http.request, playUrl, nil, nil, true)
+        if not ok2 or ret2 == false then
+            return false, trunc(tostring((ok2 and err2) or ret2 or firstErr or "HTTP blocked"), 26)
+        end
+    end
 
     local timer = os.startTimer(125)
     local handle = nil

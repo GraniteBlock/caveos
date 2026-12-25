@@ -826,6 +826,16 @@ function MusicApp.run(settings, theme)
         return ok, msg
     end
 
+    local function safeHttpRequest(url, binary)
+        if not http or not http.request then return false, "HTTP API disabled" end
+        local ok, ret, err = pcall(http.request, { url = url, binary = (binary == true) })
+        if ok and ret ~= false then return true end
+        local firstErr = ok and err or ret
+        local ok2, ret2, err2 = pcall(http.request, url, nil, nil, (binary == true))
+        if ok2 and ret2 ~= false then return true end
+        return false, tostring((ok2 and err2) or ret2 or firstErr or "HTTP blocked")
+    end
+
     local function startHttpStream(trk)
         if not http or not http.request then
             state.status = "error"
@@ -844,10 +854,10 @@ function MusicApp.run(settings, theme)
             return
         end
         decoder = makeDecoder()
-        local okReq = pcall(http.request, { url = playUrl, binary = true, timeout = 120 })
+        local okReq, reqErr = safeHttpRequest(playUrl, true)
         if not okReq then
             state.status = "error"
-            state.statusMsg = "HTTP blocked/invalid"
+            state.statusMsg = trunc(reqErr or "HTTP blocked", 22)
             return
         end
         state.activeUrl = playUrl
@@ -1639,9 +1649,9 @@ function MusicApp.run(settings, theme)
             setToast("HTTP API disabled", 2.0)
             return
         end
-        local ok = pcall(http.request, { url = url, timeout = 45 })
+        local ok, reqErr = safeHttpRequest(url, false)
         if not ok then
-            setToast("Search request failed", 2.0)
+            setToast("Search err: " .. trunc(reqErr or "blocked", 12), 2.4)
             return
         end
         state.searchPendingUrl = url

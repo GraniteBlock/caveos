@@ -567,10 +567,18 @@ function MusicBox.run()
         end
 
         decoder = makeDecoder()
-        local okReq = pcall(http.request, { url = playUrl, binary = true, timeout = 120 })
-        if not okReq then
+        local okReq, retReq, errReq = pcall(http.request, { url = playUrl, binary = true })
+        local reqErr = nil
+        if not okReq or retReq == false then
+            local firstErr = okReq and errReq or retReq
+            local ok2, ret2, err2 = pcall(http.request, playUrl, nil, nil, true)
+            if not ok2 or ret2 == false then
+                reqErr = tostring((ok2 and err2) or ret2 or firstErr or "HTTP blocked")
+            end
+        end
+        if reqErr then
             state.status = "error"
-            state.statusMsg = "HTTP request blocked"
+            state.statusMsg = trunc(reqErr, 24)
             sendStatus()
             return
         end
