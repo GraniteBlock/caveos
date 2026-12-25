@@ -21,6 +21,8 @@ local VAULT_PROTOCOL = "cave_music_vault"
 local DFPWM_BYTES_PER_SEC = 6000 -- 48kHz, 1 bit per sample
 local PCM_RATE = 48000
 local CHUNK_SIZE = 4 * 1024
+local FIRST_DL_CHUNK_SIZE = 32 * 1024
+local DL_CHUNK_SIZE = 64 * 1024
 local MAX_QUEUE = 200
 local MAX_SONGS = 300
 local MAX_PLAYLISTS = 40
@@ -140,6 +142,11 @@ local function resolvePlayUrl(rawUrl, lib)
     else
         return tpl .. urlEncode(ytId), nil
     end
+end
+
+local function extractApiBase(tpl)
+    local t = trim(tpl or "")
+    return t:match("^(https?://[^/]+)")
 end
 
 local function guessTitleFromUrl(url)
@@ -420,6 +427,7 @@ function MusicApp.run(settings, theme)
         toastUntil = 0,
         resp = nil,
         activeUrl = nil,
+        chunk = nil,
         pendingBuf = nil,
         resumeQueue = {},
         inFlight = {},
@@ -491,6 +499,7 @@ function MusicApp.run(settings, theme)
             state.resp = nil
         end
         state.activeUrl = nil
+        state.chunk = nil
         state.pendingBuf = nil
         state.resumeQueue = {}
         state.inFlight = {}
@@ -710,8 +719,73 @@ function MusicApp.run(settings, theme)
         return true
     end
 
+    local function safeHttpRequest(url, binary)
+        if not http or not http.request then return false, "HTTP API disabled" end
+        local ok, ret, err = pcall(http.request, { url = url, binary = (binary == true) })
+        if ok and ret ~= false then return true end
+        local firstErr = ok and err or ret
+        local ok2, ret2, err2 = pcall(http.request, url, nil, nil, (binary == true))
+        if ok2 and ret2 ~= false then return true end
+        return false, tostring((ok2 and err2) or ret2 or firstErr or "HTTP blocked")
+    end
+
+    local function chunkBufferedBytes(ch)
+        local n = 0
+        if ch.data then n = n + math.max(0, #ch.data - ch.dataPos + 1) end
+        for i = 1, #ch.dataQueue do
+            n = n + #ch.dataQueue[i]
+        end
+        return n
+    end
+
+    local function getRespHeader(resp, targetName)
+        if not resp or type(resp.getResponseHeaders) ~= "function" then return nil end
+        local ok, hdrs = pcall(resp.getResponseHeaders)
+        if not ok or type(hdrs) ~= "table" then return nil end
+        local low = targetName:lower()
+        for k, v in pairs(hdrs) do
+            if tostring(k):lower() == low then return tostring(v) end
+        end
+        return nil
+    end
+
+    local function requestNextChunk()
+        local ch = state.chunk
+        if not ch or ch.phase ~= "chunk" or ch.eof or ch.pendingUrl then return end
+        local reqSize = (ch.nextOffset == 0 and not ch.started) and FIRST_DL_CHUNK_SIZE or (ch.chunkSize or DL_CHUNK_SIZE)
+        local url = ch.base .. "/chunk?id=" .. urlEncode(ch.id) .. "&offset=" .. tostring(ch.nextOffset) .. "&size=" .. tostring(reqSize)
+        local okReq, reqErr = safeHttpRequest(url, true)
+        if not okReq then
+            if ch.retries < 3 then
+                ch.retries = ch.retries + 1
+                ch.pollTimer = os.startTimer(1.0)
+            else
+                closeStream()
+                state.status = "error"
+                state.statusMsg = trunc(reqErr or "Chunk err", 22)
+            end
+            return
+        end
+        ch.lastReqSize = reqSize
+        ch.pendingUrl = url
+        state.activeUrl = url
+        if not ch.started then
+            local idx = math.floor(ch.nextOffset / math.max(1, ch.chunkSize or DL_CHUNK_SIZE)) + 1
+            state.statusMsg = (ch.nextOffset == 0) and "Starting stream..." or ("Downloading chunk " .. idx .. "...")
+            state.loadTimer = os.startTimer(45)
+        end
+    end
+
+    local function maybePrefetchChunk()
+        local ch = state.chunk
+        if not ch or ch.phase ~= "chunk" or ch.eof or ch.pendingUrl or ch.pollTimer then return end
+        if chunkBufferedBytes(ch) < (48 * 1024) then
+            requestNextChunk()
+        end
+    end
+
     local function pumpAudio()
-        if state.bt or state.status ~= "playing" or (not state.resp and not state.vaultMemData) then return end
+        if state.bt or state.status ~= "playing" or (not state.resp and not state.vaultMemData and not state.chunk) then return end
         if not decoder then
             state.status = "error"
             state.statusMsg = "No DFPWM decoder"
@@ -750,6 +824,26 @@ function MusicApp.run(settings, theme)
             local step = math.max(512, math.floor(CHUNK_SIZE / math.max(1, state.vaultFactor or 1)))
             chunk = state.vaultMemData:sub(state.vaultMemPos, state.vaultMemPos + step - 1)
             state.vaultMemPos = state.vaultMemPos + #chunk
+        elseif state.chunk then
+            local ch = state.chunk
+            if not ch.data or ch.dataPos > #ch.data then
+                if #ch.dataQueue > 0 then
+                    ch.data = table.remove(ch.dataQueue, 1)
+                    ch.dataPos = 1
+                else
+                    ch.data = nil
+                    if ch.eof then
+                        state.eof = true
+                        if #state.inFlight == 0 then return "eof" end
+                        return
+                    end
+                    maybePrefetchChunk()
+                    return
+                end
+            end
+            chunk = ch.data:sub(ch.dataPos, ch.dataPos + CHUNK_SIZE - 1)
+            ch.dataPos = ch.dataPos + #chunk
+            maybePrefetchChunk()
         else
             local okR, raw = pcall(state.resp.read, CHUNK_SIZE)
             if not okR then
@@ -826,14 +920,18 @@ function MusicApp.run(settings, theme)
         return ok, msg
     end
 
-    local function safeHttpRequest(url, binary)
-        if not http or not http.request then return false, "HTTP API disabled" end
-        local ok, ret, err = pcall(http.request, { url = url, binary = (binary == true) })
-        if ok and ret ~= false then return true end
-        local firstErr = ok and err or ret
-        local ok2, ret2, err2 = pcall(http.request, url, nil, nil, (binary == true))
-        if ok2 and ret2 ~= false then return true end
-        return false, tostring((ok2 and err2) or ret2 or firstErr or "HTTP blocked")
+    local function startLegacyStream(playUrl)
+        local okReq, reqErr = safeHttpRequest(playUrl, true)
+        if not okReq then
+            state.status = "error"
+            state.statusMsg = trunc(reqErr or "HTTP blocked", 22)
+            return
+        end
+        state.chunk = nil
+        state.activeUrl = playUrl
+        state.status = "loading"
+        state.statusMsg = "Converting (~35-60s)..."
+        state.loadTimer = os.startTimer(125)
     end
 
     local function startHttpStream(trk)
@@ -854,15 +952,38 @@ function MusicApp.run(settings, theme)
             return
         end
         decoder = makeDecoder()
-        local okReq, reqErr = safeHttpRequest(playUrl, true)
-        if not okReq then
-            state.status = "error"
-            state.statusMsg = trunc(reqErr or "HTTP blocked", 22)
-            return
+        local ytId = extractYouTubeId(trk.url)
+        local base = ytId and extractApiBase(getEffectiveStreamApi(lib)) or nil
+        if ytId and base then
+            local prepUrl = base .. "/prepare?id=" .. urlEncode(ytId)
+            local okReq, reqErr = safeHttpRequest(prepUrl, false)
+            if okReq then
+                state.chunk = {
+                    base = base,
+                    id = ytId,
+                    fallbackUrl = playUrl,
+                    phase = "prepare",
+                    prepStartMs = nowMs(),
+                    pendingUrl = prepUrl,
+                    pollTimer = nil,
+                    chunkSize = DL_CHUNK_SIZE,
+                    totalSize = nil,
+                    nextOffset = 0,
+                    data = nil,
+                    dataPos = 1,
+                    dataQueue = {},
+                    eof = false,
+                    retries = 0,
+                    started = false,
+                }
+                state.activeUrl = prepUrl
+                state.status = "loading"
+                state.statusMsg = "Preparing stream..."
+                state.loadTimer = os.startTimer(45)
+                return
+            end
         end
-        state.activeUrl = playUrl
-        state.status = "loading"
-        state.loadTimer = os.startTimer(125)
+        startLegacyStream(playUrl)
     end
 
     local function startTrackAt(idx)
@@ -1770,7 +1891,8 @@ function MusicApp.run(settings, theme)
             if st == "error" and stMsg ~= "" then
                 writeAt(3, 7, trunc(stMsg, innerW - 2), th.err, th.panel)
             elseif st == "loading" then
-                local loadTxt = state.vaultFetch and "Loading from Vault DB..." or "Converting (~35-60s)..."
+                local loadTxt = state.vaultFetch and "Loading from Vault DB..."
+                    or (stMsg ~= "" and stMsg or "Converting (~35-60s)...")
                 writeAt(3, 7, trunc(loadTxt, innerW - 2), colors.cyan, th.panel)
             else
                 local _, savedSong = findSongByUrl(lib, trk.url)
@@ -2641,6 +2763,97 @@ function MusicApp.run(settings, theme)
                     else
                         setToast("Empty API reply", 2.0)
                     end
+                elseif not state.bt and state.chunk and state.chunk.pendingUrl and url == state.chunk.pendingUrl then
+                    local ch = state.chunk
+                    ch.pendingUrl = nil
+                    state.loadTimer = nil
+                    if ch.phase == "prepare" then
+                        local okR, raw = pcall(handle.readAll)
+                        pcall(handle.close)
+                        local okJ, parsed = false, nil
+                        if okR and type(raw) == "string" and textutils and textutils.unserializeJSON then
+                            okJ, parsed = pcall(textutils.unserializeJSON, raw)
+                        end
+                        if okJ and type(parsed) == "table" and parsed.status == "ready" then
+                            ch.totalSize = tonumber(parsed.size) or nil
+                            if ch.totalSize and ch.totalSize > 0 then state.totalBytes = ch.totalSize end
+                            ch.chunkSize = math.max(16384, math.min(262144, tonumber(parsed.chunkSize) or DL_CHUNK_SIZE))
+                            ch.phase = "chunk"
+                            ch.retries = 0
+                            ch.nextOffset = 0
+                            requestNextChunk()
+                        elseif okJ and type(parsed) == "table" and parsed.status == "preparing" then
+                            local dt = math.floor(math.max(0, nowMs() - ch.prepStartMs) / 1000)
+                            if dt < 150 then
+                                ch.retries = 0
+                                state.statusMsg = "Converting... (" .. dt .. "s)"
+                                ch.pollTimer = os.startTimer(3.0)
+                            else
+                                closeStream()
+                                state.status = "error"
+                                state.statusMsg = "Convert timeout (150s)"
+                            end
+                        elseif okJ and type(parsed) == "table" and parsed.status == "error" then
+                            closeStream()
+                            state.status = "error"
+                            state.statusMsg = trunc(tostring(parsed.error or "Server error"), 22)
+                        else
+                            local fb = ch.fallbackUrl
+                            state.chunk = nil
+                            startLegacyStream(fb)
+                        end
+                    elseif ch.phase == "chunk" then
+                        local xDone = getRespHeader(handle, "x-done")
+                        local isDone = (xDone == nil) or (xDone == "1") or (xDone:lower() == "true")
+                        local xTotal = tonumber(getRespHeader(handle, "x-total-size"))
+                        if xTotal and xTotal > 0 then
+                            ch.totalSize = xTotal
+                            state.totalBytes = xTotal
+                        end
+                        local okR, raw = pcall(handle.readAll)
+                        pcall(handle.close)
+                        ch.retries = 0
+                        local reqSize = ch.lastReqSize or ch.chunkSize or DL_CHUNK_SIZE
+                        if okR and raw and #raw > 0 then
+                            ch.dataQueue[#ch.dataQueue + 1] = raw
+                            ch.nextOffset = ch.nextOffset + #raw
+                            if isDone and ((ch.totalSize and ch.nextOffset >= ch.totalSize) or (#raw < reqSize)) then
+                                ch.eof = true
+                            end
+                        elseif isDone then
+                            ch.eof = true
+                        else
+                            -- Live conversion still running; retry this offset shortly
+                            ch.pollTimer = os.startTimer(1.5)
+                        end
+                        if not ch.started then
+                            if #ch.dataQueue > 0 then
+                                ch.started = true
+                                state.bytesRead = 0
+                                state.eof = false
+                                state.pendingBuf = nil
+                                state.resumeQueue = {}
+                                state.inFlight = {}
+                                state.inFlightStartMs = nil
+                                state.samplesPlayed = 0
+                                state.waitingSpeaker = false
+                                state.status = "playing"
+                                state.statusMsg = ""
+                                local r = pumpAudio()
+                                if r == "eof" then playNext(true) end
+                            elseif ch.eof then
+                                closeStream()
+                                state.status = "error"
+                                state.statusMsg = "Empty stream (YT err)"
+                                setToast("Server sent 0 bytes!", 2.8)
+                            else
+                                state.statusMsg = "Buffering live..."
+                            end
+                        elseif state.status == "playing" and not state.waitingSpeaker and #ch.dataQueue > 0 then
+                            local r = pumpAudio()
+                            if r == "eof" then playNext(true) end
+                        end
+                    end
                 elseif not state.bt and state.activeUrl and url == state.activeUrl then
                     state.resp = handle
                     state.loadTimer = nil
@@ -2667,6 +2880,36 @@ function MusicApp.run(settings, theme)
                     state.searchPendingUrl = nil
                     state.searchTimer = nil
                     setToast("Search failed: " .. trunc(errMsg or "err", 12), 2.5)
+                elseif not state.bt and state.chunk and state.chunk.pendingUrl and url == state.chunk.pendingUrl then
+                    local ch = state.chunk
+                    ch.pendingUrl = nil
+                    state.loadTimer = nil
+                    local em = tostring(errMsg or "HTTP failed")
+                    if ch.phase == "prepare" then
+                        local lower = em:lower()
+                        if lower:find("not found", 1, true) or lower:find("404", 1, true) then
+                            local fb = ch.fallbackUrl
+                            state.chunk = nil
+                            startLegacyStream(fb)
+                        elseif ch.retries < 2 then
+                            ch.retries = ch.retries + 1
+                            state.statusMsg = "Waking server..."
+                            ch.pollTimer = os.startTimer(2.5)
+                        else
+                            closeStream()
+                            state.status = "error"
+                            state.statusMsg = trunc(em, 22)
+                            setToast("Stream failed", 2.2)
+                        end
+                    elseif ch.retries < 3 then
+                        ch.retries = ch.retries + 1
+                        ch.pollTimer = os.startTimer(1.0)
+                    else
+                        closeStream()
+                        state.status = "error"
+                        state.statusMsg = trunc("Chunk: " .. em, 22)
+                        setToast("Chunk failed", 2.2)
+                    end
                 elseif not state.bt and state.activeUrl and url == state.activeUrl then
                     closeStream()
                     state.status = "error"
@@ -2688,6 +2931,24 @@ function MusicApp.run(settings, theme)
                         end
                     end
                     animTimer = os.startTimer(0.25)
+                elseif state.chunk and state.chunk.pollTimer and p1 == state.chunk.pollTimer then
+                    local ch = state.chunk
+                    ch.pollTimer = nil
+                    if ch.phase == "prepare" then
+                        local prepUrl = ch.base .. "/prepare?id=" .. urlEncode(ch.id)
+                        local okReq, reqErr = safeHttpRequest(prepUrl, false)
+                        if okReq then
+                            ch.pendingUrl = prepUrl
+                            state.activeUrl = prepUrl
+                            state.loadTimer = os.startTimer(45)
+                        else
+                            closeStream()
+                            state.status = "error"
+                            state.statusMsg = trunc(reqErr or "HTTP blocked", 22)
+                        end
+                    else
+                        requestNextChunk()
+                    end
                 elseif state.btScanTimer and p1 == state.btScanTimer then
                     state.btScanning = false
                     state.btScanTimer = nil

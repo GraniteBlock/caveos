@@ -15,7 +15,7 @@
 --   48000 Hz (factor 1, full):     6,000 B/s (~1.08 MB / 3 min, ~1.44 MB / 4 min)
 
 local VAULT_PROTO = "cave_music_vault"
-local VAULT_VERSION = "2.1.18"
+local VAULT_VERSION = "2.1.20"
 local UPDATE_URL = "https://raw.githubusercontent.com/GraniteBlock/caveos/main/cave/server/music_vault.lua"
 local SONGS_DIR = "/songs"
 local INDEX_PATH = "/songs/index.tbl"
@@ -511,34 +511,99 @@ local function convertAndSave(rawUrl, title, targetRate, onStatus)
     local outPath = SONGS_DIR .. "/" .. id .. ".cdf"
     local tmpPath = outPath .. ".tmp"
 
-    if onStatus then onStatus("Converting (~35-60s)...") end
-    local okReq, retReq, errReq = pcall(http.request, { url = playUrl, binary = true })
-    if not okReq or retReq == false then
+    local function safeHttpReq(url, binary)
+        local okReq, retReq, errReq = pcall(http.request, { url = url, binary = (binary == true) })
+        if okReq and retReq ~= false then return true end
         local firstErr = okReq and errReq or retReq
-        local ok2, ret2, err2 = pcall(http.request, playUrl, nil, nil, true)
-        if not ok2 or ret2 == false then
-            return false, trunc(tostring((ok2 and err2) or ret2 or firstErr or "HTTP blocked"), 26)
+        local ok2, ret2, err2 = pcall(http.request, url, nil, nil, (binary == true))
+        if ok2 and ret2 ~= false then return true end
+        return false, trunc(tostring((ok2 and err2) or ret2 or firstErr or "HTTP blocked"), 26)
+    end
+
+    local function fetchUrlOnce(url, binary, waitSec)
+        local okReq, reqErr = safeHttpReq(url, binary)
+        if not okReq then return nil, reqErr end
+        local t = os.startTimer(waitSec or 45)
+        while true do
+            local ev, a, b = os.pullEvent()
+            if ev == "http_success" and a == url then
+                return b, nil
+            elseif ev == "http_failure" and a == url then
+                return nil, tostring(b or "HTTP failed")
+            elseif ev == "timer" and a == t then
+                return nil, "Server timeout"
+            end
         end
     end
 
-    local timer = os.startTimer(125)
+    local ytId = extractYouTubeId(rawUrl)
+    local apiBase = trim(cfg.streamApi or ""):match("^(https?://[^/]+)")
+    local chunkMode = nil
     local handle = nil
-    while true do
-        local ev, a, b = os.pullEvent()
-        if ev == "http_success" and a == playUrl then
-            handle = b
-            break
-        elseif ev == "http_failure" and a == playUrl then
-            return false, trunc(tostring(b or "HTTP failed"), 26)
-        elseif ev == "timer" and a == timer then
-            return false, "Server timeout (125s)"
+
+    if ytId and apiBase then
+        local prepUrl = apiBase .. "/prepare?id=" .. urlEncode(ytId)
+        local t0 = os.clock()
+        local retries = 0
+        while true do
+            if onStatus then
+                onStatus(string.format("Converting... (%ds)", math.floor(os.clock() - t0)))
+            end
+            local hPrep, pErr = fetchUrlOnce(prepUrl, false, 40)
+            if not hPrep then
+                local low = tostring(pErr or ""):lower()
+                if low:find("not found", 1, true) or low:find("404", 1, true) then
+                    break -- fallback to /stream
+                elseif retries < 2 then
+                    retries = retries + 1
+                    sleep(2.0)
+                else
+                    return false, trunc(tostring(pErr or "HTTP failed"), 26)
+                end
+            else
+                local okR, rawPrep = pcall(hPrep.readAll)
+                pcall(hPrep.close)
+                local okJ, parsed = false, nil
+                if okR and type(rawPrep) == "string" and textutils and textutils.unserializeJSON then
+                    okJ, parsed = pcall(textutils.unserializeJSON, rawPrep)
+                end
+                if not okJ or type(parsed) ~= "table" then
+                    break -- fallback to /stream
+                end
+                if parsed.status == "ready" then
+                    chunkMode = {
+                        base = apiBase,
+                        id = ytId,
+                        size = tonumber(parsed.size) or 0,
+                        chunkSize = math.max(16384, math.min(262144, tonumber(parsed.chunkSize) or (64 * 1024))),
+                    }
+                    break
+                elseif parsed.status == "error" then
+                    return false, trunc(tostring(parsed.error or "Server error"), 26)
+                else
+                    if (os.clock() - t0) > 150 then
+                        return false, "Convert timeout (150s)"
+                    end
+                    retries = 0
+                    sleep(3.0)
+                end
+            end
         end
+    end
+
+    if not chunkMode then
+        if onStatus then onStatus("Converting (~35-60s)...") end
+        local hStream, sErr = fetchUrlOnce(playUrl, true, 125)
+        if not hStream then
+            return false, trunc(tostring(sErr or "HTTP failed"), 26)
+        end
+        handle = hStream
     end
 
     if fs.exists(tmpPath) then fs.delete(tmpPath) end
     local outFh = fs.open(tmpPath, "wb")
     if not outFh then
-        pcall(handle.close)
+        if handle then pcall(handle.close) end
         return false, "Disk full (free " .. freeBytes() .. "B)"
     end
 
@@ -553,74 +618,135 @@ local function convertAndSave(rawUrl, title, targetRate, onStatus)
     local diskErr = nil
     local lastYield = os.clock()
 
-    if onStatus then onStatus("Crunching to " .. (RATE_LABELS[normRate] or "12k") .. "...") end
-
-    while true do
-        local okR, chunk = pcall(handle.read, 8192)
-        if not okR or not chunk or #chunk == 0 then break end
+    local function processChunk(chunk)
         totalIn = totalIn + #chunk
-
         if factor == 1 then
             if freeBytes() < #chunk + 2048 then
                 diskErr = "Disk full"
-                break
+                return false
             end
             local okW = pcall(outFh.write, chunk)
-            if not okW then diskErr = "Disk full"; break end
+            if not okW then diskErr = "Disk full"; return false end
             totalOut = totalOut + #chunk
-        else
-            local okD, pcm = pcall(decoder, chunk)
-            if not okD or type(pcm) ~= "table" then
-                diskErr = "Bad DFPWM stream"
-                break
-            end
-            local n = #pcm
-            for i = 1, n do
-                carryN = carryN + 1
-                carry[carryN] = pcm[i]
-                if carryN == factor then
-                    local sum = 0
-                    for k = 1, factor do sum = sum + carry[k] end
-                    local avg = math.floor(sum / factor + 0.5)
-                    if avg < -128 then avg = -128 elseif avg > 127 then avg = 127 end
-                    downN = downN + 1
-                    downBuf[downN] = avg
-                    carryN = 0
-                end
-            end
-            local flushN = math.floor(downN / 8) * 8
-            if flushN > 0 then
-                local rem = downN - flushN
-                local nextBuf = {}
-                if rem > 0 then
-                    for i = 1, rem do nextBuf[i] = downBuf[flushN + i] end
-                    for i = flushN + 1, downN do downBuf[i] = nil end
-                end
-                local encoded = encoder(downBuf)
-                if encoded and #encoded > 0 then
-                    if freeBytes() < #encoded + 2048 then
-                        diskErr = "Disk full"
-                        break
-                    end
-                    local okW = pcall(outFh.write, encoded)
-                    if not okW then diskErr = "Disk full"; break end
-                    totalOut = totalOut + #encoded
-                end
-                downBuf = nextBuf
-                downN = rem
+            return true
+        end
+        local okD, pcm = pcall(decoder, chunk)
+        if not okD or type(pcm) ~= "table" then
+            diskErr = "Bad DFPWM stream"
+            return false
+        end
+        local n = #pcm
+        for i = 1, n do
+            carryN = carryN + 1
+            carry[carryN] = pcm[i]
+            if carryN == factor then
+                local sum = 0
+                for k = 1, factor do sum = sum + carry[k] end
+                local avg = math.floor(sum / factor + 0.5)
+                if avg < -128 then avg = -128 elseif avg > 127 then avg = 127 end
+                downN = downN + 1
+                downBuf[downN] = avg
+                carryN = 0
             end
         end
-
-        if os.clock() - lastYield > 1.5 then
-            if onStatus then
-                onStatus(string.format("Saved %dKB (free %dKB)", math.floor(totalOut / 1024), math.floor(freeBytes() / 1024)))
+        local flushN = math.floor(downN / 8) * 8
+        if flushN > 0 then
+            local rem = downN - flushN
+            local nextBuf = {}
+            if rem > 0 then
+                for i = 1, rem do nextBuf[i] = downBuf[flushN + i] end
+                for i = flushN + 1, downN do downBuf[i] = nil end
             end
-            yieldOnce()
-            lastYield = os.clock()
+            local encoded = encoder(downBuf)
+            if encoded and #encoded > 0 then
+                if freeBytes() < #encoded + 2048 then
+                    diskErr = "Disk full"
+                    return false
+                end
+                local okW = pcall(outFh.write, encoded)
+                if not okW then diskErr = "Disk full"; return false end
+                totalOut = totalOut + #encoded
+            end
+            downBuf = nextBuf
+            downN = rem
         end
+        return true
     end
 
-    pcall(handle.close)
+    if chunkMode then
+        local off = 0
+        local cSize = chunkMode.chunkSize
+        local totalSize = chunkMode.size
+        local totalChunks = totalSize > 0 and math.max(1, math.ceil(totalSize / cSize)) or nil
+        while true do
+            if totalSize > 0 and off >= totalSize then break end
+            local cIdx = math.floor(off / cSize) + 1
+            if onStatus then
+                if totalChunks then
+                    local pct = math.min(100, math.floor(off * 100 / totalSize))
+                    onStatus(string.format("DL %d/%d (%d%%)", cIdx, totalChunks, pct))
+                else
+                    onStatus(string.format("DL chunk %d (%dKB)", cIdx, math.floor(off / 1024)))
+                end
+            end
+            local url = chunkMode.base .. "/chunk?id=" .. urlEncode(chunkMode.id) .. "&offset=" .. tostring(off) .. "&size=" .. tostring(cSize)
+            local hCh, chErr = nil, nil
+            for attempt = 1, 3 do
+                hCh, chErr = fetchUrlOnce(url, true, 40)
+                if hCh then break end
+                if attempt < 3 then sleep(1.0) end
+            end
+            if not hCh then
+                diskErr = "Chunk err: " .. trunc(tostring(chErr or "fail"), 14)
+                break
+            end
+            local xDone = nil
+            local xTotal = nil
+            if type(hCh.getResponseHeaders) == "function" then
+                local okH, hdrs = pcall(hCh.getResponseHeaders)
+                if okH and type(hdrs) == "table" then
+                    for k, v in pairs(hdrs) do
+                        local lk = tostring(k):lower()
+                        if lk == "x-done" then xDone = tostring(v)
+                        elseif lk == "x-total-size" then xTotal = tonumber(v) end
+                    end
+                end
+            end
+            if xTotal and xTotal > 0 then
+                totalSize = xTotal
+                totalChunks = math.max(1, math.ceil(totalSize / cSize))
+            end
+            local isDone = (xDone == nil) or (xDone == "1") or (xDone:lower() == "true")
+            local okR, data = pcall(hCh.readAll)
+            pcall(hCh.close)
+            if not okR or not data or #data == 0 then
+                if isDone then break end
+                if onStatus then onStatus(string.format("Waiting live (%dKB)...", math.floor(off / 1024))) end
+                sleep(1.5)
+            else
+                off = off + #data
+                if not processChunk(data) then break end
+                if isDone and #data < cSize then break end
+                yieldOnce()
+            end
+        end
+    else
+        if onStatus then onStatus("Crunching to " .. (RATE_LABELS[normRate] or "12k") .. "...") end
+        while true do
+            local okR, chunk = pcall(handle.read, 8192)
+            if not okR or not chunk or #chunk == 0 then break end
+            if not processChunk(chunk) then break end
+            if os.clock() - lastYield > 1.5 then
+                if onStatus then
+                    onStatus(string.format("Saved %dKB (free %dKB)", math.floor(totalOut / 1024), math.floor(freeBytes() / 1024)))
+                end
+                yieldOnce()
+                lastYield = os.clock()
+            end
+        end
+        pcall(handle.close)
+    end
+
     pcall(outFh.close)
 
     if diskErr then
