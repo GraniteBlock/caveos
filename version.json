@@ -1,18 +1,18 @@
 {
-  "version": "2.1.21",
+  "version": "2.1.23",
   "baseUrl": "https://raw.githubusercontent.com/GraniteBlock/caveos/main",
   "files": {
     "install.lua": {
-      "hash": "4b0cb617",
+      "hash": "02dbc1a2",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 23876
+      "bytes": 27850
     },
     "cave/shared/config.lua": {
-      "hash": "7b34407c",
+      "hash": "3f05191f",
       "targets": [
         "full",
         "server",

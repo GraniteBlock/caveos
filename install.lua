@@ -164,75 +164,164 @@ end
 
 local function pickRole()
     local recommended = pocket and 1 or 2
-    term.setBackgroundColor(colors.black)
-    term.clear()
-    term.setCursorPos(1, 1)
-    term.setTextColor(colors.yellow)
-    print("+------------------------------+")
-    term.setTextColor(colors.lime)
-    print("|   CaveOS 2.1.21 Installer    |")
-    term.setTextColor(colors.yellow)
-    print("+------------------------------+")
-    term.setTextColor(colors.white)
-    print("")
+    local inAdmin = false
+    local rowActions = {}
+
     local userRoles = {
-        { n = "1", lbl = "CaveOS (Pocket Player)", rec = (recommended == 1) },
-        { n = "2", lbl = "CaveTable (Monitors)", rec = false },
-        { n = "3", lbl = "CaveDesktop OS (PC/Touch)", rec = false },
-        { n = "4", lbl = "Shop & Logistics (Create/PNC)", rec = false },
-        { n = "5", lbl = "CaveMusic Box (BT Speaker)", rec = false },
-        { n = "6", lbl = "Song Vault (tiny, 24kHz row)", rec = false },
+        { n = "1", role = "pocket", short = "CaveOS Pocket", wide = "CaveOS (Pocket Player)", rec = (recommended == 1) },
+        { n = "2", role = "casino", short = "CaveTable (Screens)", wide = "CaveTable (Monitors)", rec = false },
+        { n = "3", role = "desktop", short = "CaveDesktop OS", wide = "CaveDesktop OS (PC/Touch)", rec = false },
+        { n = "4", role = "shop", short = "Shop & Logistics", wide = "Shop & Logistics (Create/PNC)", rec = false },
+        { n = "5", role = "music_box", short = "CaveMusic Box (BT)", wide = "CaveMusic Box (BT Speaker)", rec = false },
     }
     local corpRoles = {
-        { n = "7", lbl = "Home Server Hub (only 1)", rec = (recommended == 2) },
-        { n = "8", lbl = "Wired Worker Node", rec = false },
-        { n = "9", lbl = "GPS Tower Host (need 4)", rec = false },
-        { n = "0", lbl = "Hub Backup Storage (Wired)", rec = false },
+        { n = "6", role = "music_vault", short = "Song Vault (24kHz)", wide = "Song Vault (tiny, 24kHz row)", rec = false },
+        { n = "7", role = "hub", short = "Home Hub (1)", wide = "Home Server Hub (only 1)", rec = (recommended == 2) },
+        { n = "8", role = "worker", short = "Wired Worker Node", wide = "Wired Worker Node", rec = false },
+        { n = "9", role = "gps", short = "GPS Tower (need 4)", wide = "GPS Tower Host (need 4)", rec = false },
+        { n = "0", role = "storage", short = "Backup Storage", wide = "Hub Backup Storage (Wired)", rec = false },
     }
-    for i = 1, #userRoles do
-        local r = userRoles[i]
-        term.setTextColor(colors.cyan)
-        write("  [" .. r.n .. "] ")
+
+    local function drawMenu()
+        rowActions = {}
+        local w = term.getSize and term.getSize() or 51
+        local narrow = (w < 34)
+        local pad = narrow and " " or "  "
+
+        term.setBackgroundColor(colors.black)
+        term.clear()
+        term.setCursorPos(1, 1)
+        term.setTextColor(colors.yellow)
+        print(narrow and "+-----------------------+" or "+------------------------------+")
+        term.setTextColor(inAdmin and colors.orange or colors.lime)
+        if inAdmin then
+            print(narrow and "| CaveCorp Admin Setup  |" or "|     CaveCorp Admin Setup     |")
+        else
+            print(narrow and "|  CaveOS 2.1.23 Setup  |" or "|   CaveOS 2.1.23 Installer    |")
+        end
+        term.setTextColor(colors.yellow)
+        print(narrow and "+-----------------------+" or "+------------------------------+")
         term.setTextColor(colors.white)
-        write(r.lbl)
-        if r.rec then term.setTextColor(colors.yellow); write(" [REC]") end
         print("")
+
+        if not inAdmin then
+            for i = 1, #userRoles do
+                local r = userRoles[i]
+                local _, ry = term.getCursorPos()
+                rowActions[ry] = { kind = "role", role = r.role }
+                term.setTextColor(colors.cyan)
+                write(pad .. "[" .. r.n .. "] ")
+                term.setTextColor(colors.white)
+                write(narrow and r.short or r.wide)
+                if r.rec then
+                    term.setTextColor(colors.yellow)
+                    write(" [REC]")
+                end
+                print("")
+            end
+            print("")
+            local _, ay = term.getCursorPos()
+            rowActions[ay] = { kind = "admin" }
+            term.setTextColor(colors.orange)
+            print(pad .. (narrow and "[A] Admin / CaveCorp >" or "[A] CaveCorp Admin Setup >"))
+            local _, qy = term.getCursorPos()
+            rowActions[qy] = { kind = "cancel" }
+            term.setTextColor(colors.lightGray)
+            print(pad .. "[Q] Cancel")
+            print("")
+            term.setTextColor(colors.yellow)
+            write("Select [1-5, A, Q]: ")
+        else
+            term.setTextColor(colors.orange)
+            print(narrow and " (Not for regular users)" or "CaveCorp setup (not for regular users)")
+            print("")
+            for i = 1, #corpRoles do
+                local r = corpRoles[i]
+                local _, ry = term.getCursorPos()
+                rowActions[ry] = { kind = "role", role = r.role }
+                term.setTextColor(colors.orange)
+                write(pad .. "[" .. r.n .. "] ")
+                term.setTextColor(colors.lightGray)
+                write(narrow and r.short or r.wide)
+                if r.rec then
+                    term.setTextColor(colors.yellow)
+                    write(" [REC]")
+                end
+                print("")
+            end
+            print("")
+            local _, by = term.getCursorPos()
+            rowActions[by] = { kind = "back" }
+            term.setTextColor(colors.cyan)
+            print(pad .. (narrow and "[B] Back" or "[B] Back to User Roles"))
+            local _, qy = term.getCursorPos()
+            rowActions[qy] = { kind = "cancel" }
+            term.setTextColor(colors.lightGray)
+            print(pad .. "[Q] Cancel")
+            print("")
+            term.setTextColor(colors.yellow)
+            write("Select [6-0, B, Q]: ")
+        end
+        term.setTextColor(colors.white)
     end
-    print("")
-    term.setTextColor(colors.orange)
-    print("CaveCorp setup (not for regular users)")
-    for i = 1, #corpRoles do
-        local r = corpRoles[i]
-        term.setTextColor(colors.orange)
-        write("  [" .. r.n .. "] ")
-        term.setTextColor(colors.lightGray)
-        write(r.lbl)
-        if r.rec then term.setTextColor(colors.yellow); write(" [REC]") end
-        print("")
-    end
-    term.setTextColor(colors.lightGray)
-    print("  [Q] Cancel")
-    print("")
-    term.setTextColor(colors.yellow)
-    write("Select [0-9]: ")
-    term.setTextColor(colors.white)
+
+    drawMenu()
     while true do
-        local ev, k = os.pullEvent()
+        local ev, k, _, py = os.pullEvent()
         if ev == "char" then
             local c = tostring(k):lower()
-            if c == "1" then return "pocket" end
-            if c == "2" then return "casino" end
-            if c == "3" then return "desktop" end
-            if c == "4" then return "shop" end
-            if c == "5" then return "music_box" end
-            if c == "6" then return "music_vault" end
-            if c == "7" then return "hub" end
-            if c == "8" then return "worker" end
-            if c == "9" then return "gps" end
-            if c == "0" then return "storage" end
-            if c == "q" then return nil end
+            if not inAdmin then
+                if c == "1" then return "pocket" end
+                if c == "2" then return "casino" end
+                if c == "3" then return "desktop" end
+                if c == "4" then return "shop" end
+                if c == "5" then return "music_box" end
+                if c == "a" then
+                    inAdmin = true
+                    drawMenu()
+                elseif c == "q" then
+                    return nil
+                end
+            else
+                if c == "6" then return "music_vault" end
+                if c == "7" then return "hub" end
+                if c == "8" then return "worker" end
+                if c == "9" then return "gps" end
+                if c == "0" then return "storage" end
+                if c == "b" then
+                    inAdmin = false
+                    drawMenu()
+                elseif c == "q" then
+                    return nil
+                end
+            end
         elseif ev == "key" then
-            if k == keys.escape then return nil end
+            if k == keys.escape then
+                if inAdmin then
+                    inAdmin = false
+                    drawMenu()
+                else
+                    return nil
+                end
+            elseif k == keys.backspace and inAdmin then
+                inAdmin = false
+                drawMenu()
+            end
+        elseif ev == "mouse_click" or ev == "monitor_touch" then
+            local act = rowActions[py]
+            if act then
+                if act.kind == "role" then
+                    return act.role
+                elseif act.kind == "admin" then
+                    inAdmin = true
+                    drawMenu()
+                elseif act.kind == "back" then
+                    inAdmin = false
+                    drawMenu()
+                elseif act.kind == "cancel" then
+                    return nil
+                end
+            end
         end
     end
 end
@@ -359,7 +448,7 @@ if not role then
 end
 
 local newHubSetupPw = nil
-local isCorpRole = (role == "hub" or role == "worker" or role == "gps" or role == "storage")
+local isCorpRole = (role == "hub" or role == "worker" or role == "gps" or role == "storage" or role == "music_vault")
 if isCorpRole then
     print("")
     print("Checking network for Home Server Hub...")
@@ -609,7 +698,7 @@ elseif role == "music_vault" then
     writeAtomic("/songs/vault.tbl", textutils.serialize({ name = vname:sub(1, 18), rate = 24000, volume = 1.0 }))
     writeAtomic("/startup.lua", "-- CaveVault standalone auto-boot\nif fs.exists(\"/cave/server/music_vault.lua\") then\n    shell.run(\"/cave/server/music_vault.lua\")\nend\n")
 end
-writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1.21" }))
+writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1.23" }))
 
 term.setTextColor(colors.lime)
 print("")
