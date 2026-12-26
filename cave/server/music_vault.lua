@@ -15,7 +15,7 @@
 --   48000 Hz (factor 1, full):     6,000 B/s (~1.08 MB / 3 min, ~1.44 MB / 4 min)
 
 local VAULT_PROTO = "cave_music_vault"
-local VAULT_VERSION = "2.1.21"
+local VAULT_VERSION = "2.1.25"
 local UPDATE_URL = "https://raw.githubusercontent.com/GraniteBlock/caveos/main/cave/server/music_vault.lua"
 local SONGS_DIR = "/songs"
 local INDEX_PATH = "/songs/index.tbl"
@@ -856,7 +856,7 @@ local function pumpLocalOne()
     end
 
     local factor = playState.factor
-    local readBytes = math.floor((4 * 1024) / factor)
+    local readBytes = math.floor((2 * 1024) / factor)
     if readBytes < 512 then readBytes = 512 end
     local chunk = readNextBytes(readBytes)
     if not chunk or #chunk == 0 then
@@ -895,7 +895,7 @@ local function pumpLocalOne()
 end
 
 local function pumpLocal()
-    for _ = 1, 3 do
+    for _ = 1, 10 do
         if not playState.playing or playState.waiting then break end
         local msg = pumpLocalOne()
         if msg then return msg end
@@ -1159,7 +1159,7 @@ wakeAndStageConnected()
 broadcastList()
 scanCluster()
 
-local tickTimer = os.startTimer(0.25)
+local tickTimer = os.startTimer(0.20)
 local syncTimer = os.startTimer(30)
 
 while running do
@@ -1175,11 +1175,12 @@ while running do
 
     elseif ev == "timer" then
         if p1 == tickTimer then
-            if playState.playing and not playState.waiting then
+            if playState.playing then
+                playState.waiting = false
                 local msg = pumpLocal()
                 if msg then status = msg end
             end
-            tickTimer = os.startTimer(0.25)
+            tickTimer = os.startTimer(0.20)
         elseif p1 == syncTimer then
             scanCluster()
             broadcastList()

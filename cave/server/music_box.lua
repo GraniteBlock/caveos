@@ -14,12 +14,13 @@ MusicBox.PROTOCOL = "cave_music_box"
 local CONFIG_PATH = "/cave_data/music_box.tbl"
 local DFPWM_BYTES_PER_SEC = 6000
 local PCM_RATE = 48000
-local CHUNK_SIZE = 4 * 1024
-local BUFFER_GROUP_CHUNKS = 3
-local MAX_PUMP_BURST = 6
+local CHUNK_SIZE = 2 * 1024
+local SPEAKER_BUF_SAMPLES = 131072
+local MAX_PUMP_BURST = 10
 local FIRST_DL_CHUNK_SIZE = 32 * 1024
 local DL_CHUNK_SIZE = 64 * 1024
-local PREFETCH_THRESHOLD = 128 * 1024
+local MIN_BUFFER_BYTES = 128 * 1024
+local MAX_BUFFER_BYTES = 560 * 1024
 local MAX_QUEUE = 200
 local LOOP_MODES = { "off", "queue", "song" }
 
@@ -458,6 +459,15 @@ function MusicBox.run()
             state.inFlightStartMs = nowMs()
         end
         state.inFlight[#state.inFlight + 1] = state.pendingBuf
+        local inSamples = inFlightSampleCount()
+        while inSamples > SPEAKER_BUF_SAMPLES and #state.inFlight > 1 do
+            local old = table.remove(state.inFlight, 1)
+            inSamples = inSamples - #old
+            state.samplesPlayed = (state.samplesPlayed or 0) + #old
+            if state.inFlightStartMs then
+                state.inFlightStartMs = math.min(nowMs(), state.inFlightStartMs + math.floor((#old / PCM_RATE) * 1000))
+            end
+        end
         state.pendingBuf = nil
         state.waitingSpeaker = false
         state.lastPushMs = nowMs()
@@ -523,10 +533,28 @@ function MusicBox.run()
         end
     end
 
+    local function getBufferWindow(ch)
+        if ch and ch.serverDone and ch.totalSize and ch.totalSize > 0 then
+            local half = clamp(math.floor(ch.totalSize / 2), MIN_BUFFER_BYTES, MAX_BUFFER_BYTES)
+            local quarter = math.max(64 * 1024, math.floor(half / 2))
+            return half, quarter
+        end
+        return 384 * 1024, 192 * 1024
+    end
+
     local function maybePrefetchChunk()
         local ch = state.chunk
         if not ch or ch.phase ~= "chunk" or ch.eof or ch.pendingUrl or ch.pollTimer then return end
-        if chunkBufferedBytes(ch) < PREFETCH_THRESHOLD then
+        local buffered = chunkBufferedBytes(ch)
+        local targetBytes, refillBytes = getBufferWindow(ch)
+        if buffered >= targetBytes then
+            ch.filling = false
+            return
+        end
+        if buffered <= refillBytes then
+            ch.filling = true
+        end
+        if ch.filling then
             requestNextChunk()
         end
     end
@@ -624,12 +652,11 @@ function MusicBox.run()
     local function pumpAudio()
         for _ = 1, MAX_PUMP_BURST do
             if state.status ~= "playing" or state.waitingSpeaker then break end
-            if #state.inFlight >= BUFFER_GROUP_CHUNKS then break end
             local r = pumpOneChunk()
             if r == "eof" then return "eof" end
             if r == "error" then return "error" end
             if state.waitingSpeaker then break end
-            if state.chunk and not state.chunk.data and #state.chunk.dataQueue == 0 and not state.chunk.eof then
+            if state.chunk and not state.chunk.data and #state.chunk.dataQueue == 0 and not state.chunk.eof and #state.resumeQueue == 0 then
                 break
             end
             if state.eof and #state.inFlight == 0 and not state.pendingBuf and #state.resumeQueue == 0 then
@@ -719,6 +746,8 @@ function MusicBox.run()
                     dataPos = 1,
                     dataQueue = {},
                     eof = false,
+                    serverDone = false,
+                    filling = true,
                     retries = 0,
                     started = false,
                 }
@@ -785,11 +814,8 @@ function MusicBox.run()
             state.status = "playing"
             state.waitingSpeaker = false
             sendStatus()
-            for _ = 1, 3 do
-                if state.status ~= "playing" or state.waitingSpeaker then break end
-                local r = pumpAudio()
-                if r == "eof" then playNext(true); break end
-            end
+            local r = pumpAudio()
+            if r == "eof" then playNext(true) end
         elseif state.status == "loading" then
             stopPlayback()
         elseif #state.queue > 0 then
@@ -1114,6 +1140,7 @@ function MusicBox.run()
         state.notice = "Config saved"
     end
 
+    local audioTimer = os.startTimer(0.20)
     local hbTimer = os.startTimer(0.5)
 
     local function loop()
@@ -1155,6 +1182,8 @@ function MusicBox.run()
                             ch.totalSize = tonumber(parsed.size) or nil
                             if ch.totalSize and ch.totalSize > 0 then state.totalBytes = ch.totalSize end
                             ch.chunkSize = math.max(16384, math.min(262144, tonumber(parsed.chunkSize) or DL_CHUNK_SIZE))
+                            ch.serverDone = true
+                            ch.filling = true
                             ch.phase = "chunk"
                             ch.retries = 0
                             ch.nextOffset = 0
@@ -1195,6 +1224,7 @@ function MusicBox.run()
                     elseif ch.phase == "chunk" then
                         local xDone = getRespHeader(handle, "x-done")
                         local isDone = (xDone == nil) or (xDone == "1") or (xDone:lower() == "true")
+                        ch.serverDone = isDone
                         local xTotal = tonumber(getRespHeader(handle, "x-total-size"))
                         if xTotal and xTotal > 0 then
                             ch.totalSize = xTotal
@@ -1231,6 +1261,7 @@ function MusicBox.run()
                                 sendStatus()
                                 local r = pumpAudio()
                                 if r == "eof" then playNext(true) end
+                                maybePrefetchChunk()
                             elseif ch.eof then
                                 closeStream()
                                 state.status = "error"
@@ -1240,9 +1271,12 @@ function MusicBox.run()
                                 state.statusMsg = "Buffering live..."
                                 sendStatus()
                             end
-                        elseif state.status == "playing" and not state.waitingSpeaker and #ch.dataQueue > 0 then
-                            local r = pumpAudio()
-                            if r == "eof" then playNext(true) end
+                        else
+                            if state.status == "playing" and not state.waitingSpeaker and #ch.dataQueue > 0 then
+                                local r = pumpAudio()
+                                if r == "eof" then playNext(true) end
+                            end
+                            maybePrefetchChunk()
                         end
                     end
                 elseif state.activeUrl and url == state.activeUrl then
@@ -1317,18 +1351,21 @@ function MusicBox.run()
                 end
 
             elseif ev == "timer" then
-                if p1 == hbTimer then
+                if p1 == audioTimer then
                     if state.status == "playing" then
-                        if state.waitingSpeaker and (nowMs() - (state.lastPushMs or 0)) >= 2800 then
-                            flushInFlightAsPlayed()
+                        if state.waitingSpeaker then
                             state.waitingSpeaker = false
                         end
-                        if not state.waitingSpeaker then
-                            local r = pumpAudio()
-                            if r == "eof" then playNext(true) end
+                        if #state.inFlight > 0 and (nowMs() - (state.lastPushMs or 0)) >= 2800 then
+                            speakers = findSpeakers()
+                            flushInFlightAsPlayed()
                         end
+                        local r = pumpAudio()
+                        if r == "eof" then playNext(true) end
                         maybePrefetchChunk()
                     end
+                    audioTimer = os.startTimer(0.20)
+                elseif p1 == hbTimer then
                     if state.controllerID then
                         sendStatus(state.controllerID)
                     end

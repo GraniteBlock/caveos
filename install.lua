@@ -197,7 +197,7 @@ local function pickRole()
         if inAdmin then
             print(narrow and "| CaveCorp Admin Setup  |" or "|     CaveCorp Admin Setup     |")
         else
-            print(narrow and "|  CaveOS 2.1.23 Setup  |" or "|   CaveOS 2.1.23 Installer    |")
+            print(narrow and "|  CaveOS 2.1.25 Setup  |" or "|   CaveOS 2.1.25 Installer    |")
         end
         term.setTextColor(colors.yellow)
         print(narrow and "+-----------------------+" or "+------------------------------+")
@@ -698,7 +698,7 @@ elseif role == "music_vault" then
     writeAtomic("/songs/vault.tbl", textutils.serialize({ name = vname:sub(1, 18), rate = 24000, volume = 1.0 }))
     writeAtomic("/startup.lua", "-- CaveVault standalone auto-boot\nif fs.exists(\"/cave/server/music_vault.lua\") then\n    shell.run(\"/cave/server/music_vault.lua\")\nend\n")
 end
-writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1.23" }))
+writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1.25" }))
 
 term.setTextColor(colors.lime)
 print("")
