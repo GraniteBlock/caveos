@@ -78,7 +78,7 @@ function Updater.parseManifest(raw, role)
     end
 
     local remoteVer = tostring(manifest.version or config.version)
-    local isServer = (role == "hub" or role == "worker" or role == "gps" or role == "shop" or role == "storage")
+    local isServer = (role == "hub" or role == "worker" or role == "gps" or role == "shop" or role == "storage" or role == "music_box")
     local targetBucket = isServer and "server" or "pocket"
     local baseUrl = (type(manifest.baseUrl) == "string" and manifest.baseUrl ~= "")
         and manifest.baseUrl:gsub("/+$", "")

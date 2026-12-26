@@ -14,7 +14,7 @@ MusicBox.PROTOCOL = "cave_music_box"
 local CONFIG_PATH = "/cave_data/music_box.tbl"
 local DFPWM_BYTES_PER_SEC = 6000
 local PCM_RATE = 48000
-local CHUNK_SIZE = 2 * 1024
+local CHUNK_SIZE = 4 * 1024
 local SPEAKER_BUF_SAMPLES = 131072
 local MAX_PUMP_BURST = 10
 local FIRST_DL_CHUNK_SIZE = 32 * 1024
@@ -252,6 +252,10 @@ local function cleanTrack(t)
 end
 
 function MusicBox.run()
+    local uOk, Updater = pcall(require, "cave.os.updater")
+    if uOk and Updater then
+        pcall(Updater.autoCheckAndUpdate, "music_box", false)
+    end
     local cfg = loadConfig()
     local speakers = findSpeakers()
     local decoder = makeDecoder()
@@ -280,6 +284,8 @@ function MusicBox.run()
         inFlightStartMs = nil,
         samplesPlayed = 0,
         lastPushMs = 0,
+        lastAudioAtMs = 0,
+        lastHbAtMs = 0,
         waitingSpeaker = false,
         eof = false,
         bytesRead = 0,
@@ -292,6 +298,21 @@ function MusicBox.run()
     }
 
     local running = true
+    local audioTimer = nil
+    local hbTimer = nil
+    local handleBgEvent
+
+    local function ensureTimers()
+        local now = nowMs()
+        if not audioTimer or (now - (state.lastAudioAtMs or 0)) >= 450 then
+            state.lastAudioAtMs = now
+            audioTimer = os.startTimer(0.20)
+        end
+        if not hbTimer or (now - (state.lastHbAtMs or 0)) >= 1200 then
+            state.lastHbAtMs = now
+            hbTimer = os.startTimer(0.5)
+        end
+    end
 
     local function currentTrack()
         if state.qIndex >= 1 and state.qIndex <= #state.queue then
@@ -524,6 +545,7 @@ function MusicBox.run()
         end
         ch.lastReqSize = reqSize
         ch.pendingUrl = url
+        ch.pendingAtMs = nowMs()
         state.activeUrl = url
         if not ch.started then
             local idx = math.floor(ch.nextOffset / math.max(1, ch.chunkSize or DL_CHUNK_SIZE)) + 1
@@ -1096,7 +1118,54 @@ function MusicBox.run()
         term.setCursorPos(1, h)
         term.setBackgroundColor(panel)
         term.setTextColor(muted)
-        term.write(padRight(" [Spc]Pause [N]Next [S]Stop [+/-]Vol [C]Cfg [Q]Quit", w))
+        term.write(padRight(" [Spc] [N]xt [S]tp [+/-]Vol [U]Upd [C]fg [Q]uit", w))
+    end
+
+    local function readLineKeepAlive()
+        local sx, sy = term.getCursorPos()
+        local val = ""
+        term.setCursorBlink(true)
+        while true do
+            ensureTimers()
+            term.setCursorPos(sx, sy)
+            local w = term.getSize()
+            term.write(padRight(val, math.max(1, w - sx + 1)))
+            term.setCursorPos(math.min(w, sx + #val), sy)
+            local ev, p1, p2, p3 = os.pullEvent()
+            if ev == "char" then
+                val = val .. tostring(p1)
+            elseif ev == "paste" then
+                val = val .. tostring(p1 or ""):gsub("[\r\n]+", " ")
+            elseif ev == "key" then
+                if p1 == keys.enter then
+                    break
+                elseif p1 == keys.backspace and #val > 0 then
+                    val = val:sub(1, #val - 1)
+                elseif p1 == keys.escape then
+                    val = ""
+                    break
+                end
+            elseif handleBgEvent then
+                handleBgEvent(ev, p1, p2, p3)
+            end
+        end
+        term.setCursorBlink(false)
+        print("")
+        return val
+    end
+
+    local function waitKeepAlive(secs)
+        local doneAt = nowMs() + math.floor((secs or 1.0) * 1000)
+        local wt = os.startTimer(secs or 1.0)
+        while nowMs() < doneAt do
+            ensureTimers()
+            local ev, p1, p2, p3 = os.pullEvent()
+            if ev == "timer" and p1 == wt then
+                break
+            elseif handleBgEvent then
+                handleBgEvent(ev, p1, p2, p3)
+            end
+        end
     end
 
     local function configMenu()
@@ -1108,300 +1177,334 @@ function MusicBox.run()
         term.setTextColor(colors.white)
         print("")
         write("Box Name [" .. cfg.name .. "]: ")
-        local nm = trim(read())
+        local nm = trim(readLineKeepAlive())
         if nm ~= "" then cfg.name = trunc(nm, 22) end
 
         write("Range in blocks [" .. cfg.range .. "]: ")
-        local rg = tonumber(read())
+        local rg = tonumber(readLineKeepAlive())
         if rg then cfg.range = clamp(math.floor(rg), 2, 64) end
 
         write("New 4-digit PIN [" .. cfg.pin .. "]: ")
-        local pn = trim(read())
+        local pn = trim(readLineKeepAlive())
         if pn:match("^%d%d%d%d$") then cfg.pin = pn end
 
         write("Refresh GPS coords? [y/N]: ")
-        local gf = trim(read()):lower()
+        local gf = trim(readLineKeepAlive()):lower()
         if gf == "y" then
             if tryAutoGps(cfg) then
                 print("GPS updated: " .. cfg.x .. ", " .. cfg.y .. ", " .. cfg.z)
             else
                 print("No GPS signal. Enter coords manually or blank to skip:")
-                write("X: "); local mx = tonumber(read())
-                write("Y: "); local my = tonumber(read())
-                write("Z: "); local mz = tonumber(read())
+                write("X: "); local mx = tonumber(readLineKeepAlive())
+                write("Y: "); local my = tonumber(readLineKeepAlive())
+                write("Z: "); local mz = tonumber(readLineKeepAlive())
                 if mx and my and mz then
                     cfg.x, cfg.y, cfg.z = mx, my, mz
                     print("Manual coords saved!")
                 end
             end
-            os.sleep(1.0)
+            waitKeepAlive(1.0)
         end
         saveConfig(cfg)
+        ensureTimers()
         state.notice = "Config saved"
     end
 
-    local audioTimer = os.startTimer(0.20)
-    local hbTimer = os.startTimer(0.5)
+    state.lastAudioAtMs = nowMs()
+    state.lastHbAtMs = nowMs()
+    audioTimer = os.startTimer(0.20)
+    hbTimer = os.startTimer(0.5)
+
+    handleBgEvent = function(ev, p1, p2, p3)
+        if ev == "rednet_message" then
+            local senderID, msg, proto = p1, p2, p3
+            if proto == MusicBox.PROTOCOL then
+                handleMessage(senderID, msg)
+            end
+            return true
+
+        elseif ev == "speaker_audio_empty" then
+            if state.status == "playing" then
+                local primaryName = primarySpeakerName(speakers)
+                if not p1 or not primaryName or p1 == primaryName then
+                    flushInFlightAsPlayed()
+                    state.waitingSpeaker = false
+                    local r = pumpAudio()
+                    if r == "eof" then playNext(true) end
+                end
+            end
+            return true
+
+        elseif ev == "http_success" then
+            local url, handle = p1, p2
+            if state.chunk and state.chunk.pendingUrl and url == state.chunk.pendingUrl then
+                local ch = state.chunk
+                ch.pendingUrl = nil
+                state.loadTimer = nil
+                if ch.phase == "prepare" then
+                    local okR, raw = pcall(handle.readAll)
+                    pcall(handle.close)
+                    local okJ, parsed = false, nil
+                    if okR and type(raw) == "string" and textutils and textutils.unserializeJSON then
+                        okJ, parsed = pcall(textutils.unserializeJSON, raw)
+                    end
+                    if okJ and type(parsed) == "table" and parsed.status == "ready" then
+                        ch.totalSize = tonumber(parsed.size) or nil
+                        if ch.totalSize and ch.totalSize > 0 then state.totalBytes = ch.totalSize end
+                        ch.chunkSize = math.max(16384, math.min(262144, tonumber(parsed.chunkSize) or DL_CHUNK_SIZE))
+                        ch.serverDone = true
+                        ch.filling = true
+                        ch.phase = "chunk"
+                        ch.retries = 0
+                        ch.nextOffset = 0
+                        requestNextChunk()
+                    elseif okJ and type(parsed) == "table" and parsed.status == "preparing" then
+                        local dt = math.floor(math.max(0, nowMs() - ch.prepStartMs) / 1000)
+                        if dt < 150 then
+                            ch.retries = 0
+                            state.statusMsg = "Converting... (" .. dt .. "s)"
+                            ch.pollTimer = os.startTimer(3.0)
+                            sendStatus()
+                        else
+                            closeStream()
+                            state.status = "error"
+                            state.statusMsg = "Convert timeout (150s)"
+                            sendStatus()
+                        end
+                    elseif okJ and type(parsed) == "table" and parsed.status == "error" then
+                        closeStream()
+                        state.status = "error"
+                        state.statusMsg = trunc(tostring(parsed.error or "Server error"), 24)
+                        sendStatus()
+                    else
+                        local fb = ch.fallbackUrl
+                        state.chunk = nil
+                        local okReq, reqErr = safeHttpRequest(fb, true)
+                        if not okReq then
+                            state.status = "error"
+                            state.statusMsg = trunc(reqErr or "HTTP blocked", 24)
+                        else
+                            state.activeUrl = fb
+                            state.status = "loading"
+                            state.statusMsg = "Converting (~35-60s)..."
+                            state.loadTimer = os.startTimer(125)
+                        end
+                        sendStatus()
+                    end
+                elseif ch.phase == "chunk" then
+                    local xDone = getRespHeader(handle, "x-done")
+                    local isDone = (xDone == nil) or (xDone == "1") or (xDone:lower() == "true")
+                    ch.serverDone = isDone
+                    local xTotal = tonumber(getRespHeader(handle, "x-total-size"))
+                    if xTotal and xTotal > 0 then
+                        ch.totalSize = xTotal
+                        state.totalBytes = xTotal
+                    end
+                    local okR, raw = pcall(handle.readAll)
+                    pcall(handle.close)
+                    ch.retries = 0
+                    local reqSize = ch.lastReqSize or ch.chunkSize or DL_CHUNK_SIZE
+                    if okR and raw and #raw > 0 then
+                        ch.dataQueue[#ch.dataQueue + 1] = raw
+                        ch.nextOffset = ch.nextOffset + #raw
+                        if isDone and ((ch.totalSize and ch.nextOffset >= ch.totalSize) or (#raw < reqSize)) then
+                            ch.eof = true
+                        end
+                    elseif isDone then
+                        ch.eof = true
+                    else
+                        ch.pollTimer = os.startTimer(1.5)
+                    end
+                    if not ch.started then
+                        if #ch.dataQueue > 0 then
+                            ch.started = true
+                            state.bytesRead = 0
+                            state.eof = false
+                            state.pendingBuf = nil
+                            state.resumeQueue = {}
+                            state.inFlight = {}
+                            state.inFlightStartMs = nil
+                            state.samplesPlayed = 0
+                            state.lastPushMs = nowMs()
+                            state.waitingSpeaker = false
+                            state.status = "playing"
+                            state.statusMsg = ""
+                            sendStatus()
+                            local r = pumpAudio()
+                            if r == "eof" then playNext(true) end
+                            maybePrefetchChunk()
+                        elseif ch.eof then
+                            closeStream()
+                            state.status = "error"
+                            state.statusMsg = "Empty stream (YT err)"
+                            sendStatus()
+                        else
+                            state.statusMsg = "Buffering live..."
+                            sendStatus()
+                        end
+                    else
+                        if state.status == "playing" and not state.waitingSpeaker and #ch.dataQueue > 0 then
+                            local r = pumpAudio()
+                            if r == "eof" then playNext(true) end
+                        end
+                        maybePrefetchChunk()
+                    end
+                end
+            elseif state.activeUrl and url == state.activeUrl then
+                state.resp = handle
+                state.loadTimer = nil
+                state.bytesRead = 0
+                local len = extractContentLength(handle)
+                if len and len > 0 then state.totalBytes = len end
+                state.eof = false
+                state.pendingBuf = nil
+                state.resumeQueue = {}
+                state.inFlight = {}
+                state.inFlightStartMs = nil
+                state.samplesPlayed = 0
+                state.lastPushMs = nowMs()
+                state.waitingSpeaker = false
+                state.status = "playing"
+                sendStatus()
+                local r = pumpAudio()
+                if r == "eof" then playNext(true) end
+            else
+                pcall(handle.close)
+            end
+            return true
+
+        elseif ev == "http_failure" then
+            local url, errMsg = p1, p2
+            if state.chunk and state.chunk.pendingUrl and url == state.chunk.pendingUrl then
+                local ch = state.chunk
+                ch.pendingUrl = nil
+                state.loadTimer = nil
+                local em = tostring(errMsg or "HTTP failed")
+                if ch.phase == "prepare" then
+                    local lower = em:lower()
+                    if lower:find("not found", 1, true) or lower:find("404", 1, true) then
+                        local fb = ch.fallbackUrl
+                        state.chunk = nil
+                        local okReq, reqErr = safeHttpRequest(fb, true)
+                        if not okReq then
+                            state.status = "error"
+                            state.statusMsg = trunc(reqErr or "HTTP blocked", 24)
+                        else
+                            state.activeUrl = fb
+                            state.status = "loading"
+                            state.statusMsg = "Converting (~35-60s)..."
+                            state.loadTimer = os.startTimer(125)
+                        end
+                        sendStatus()
+                    elseif ch.retries < 2 then
+                        ch.retries = ch.retries + 1
+                        state.statusMsg = "Waking server..."
+                        ch.pollTimer = os.startTimer(2.5)
+                        sendStatus()
+                    else
+                        closeStream()
+                        state.status = "error"
+                        state.statusMsg = trunc(em, 24)
+                        sendStatus()
+                    end
+                elseif ch.retries < 4 then
+                    ch.retries = ch.retries + 1
+                    ch.pollTimer = os.startTimer(1.0)
+                else
+                    closeStream()
+                    state.status = "error"
+                    state.statusMsg = trunc("Chunk: " .. em, 24)
+                    sendStatus()
+                end
+            elseif state.activeUrl and url == state.activeUrl then
+                closeStream()
+                state.status = "error"
+                state.statusMsg = trunc(errMsg or "HTTP failed", 24)
+                sendStatus()
+            end
+            return true
+
+        elseif ev == "timer" then
+            if p1 == audioTimer then
+                state.lastAudioAtMs = nowMs()
+                if state.status == "playing" then
+                    if state.chunk and state.chunk.phase == "chunk" and state.chunk.pendingUrl and (nowMs() - (state.chunk.pendingAtMs or 0)) >= 20000 then
+                        state.chunk.pendingUrl = nil
+                        state.chunk.retries = (state.chunk.retries or 0) + 1
+                        if state.chunk.retries <= 5 then
+                            requestNextChunk()
+                        end
+                    end
+                    if state.waitingSpeaker then
+                        state.waitingSpeaker = false
+                    end
+                    if #state.inFlight > 0 and (nowMs() - (state.lastPushMs or 0)) >= 4500 then
+                        speakers = findSpeakers()
+                        flushInFlightAsPlayed()
+                    end
+                    local r = pumpAudio()
+                    if r == "eof" then playNext(true) end
+                    maybePrefetchChunk()
+                elseif state.status == "loading" and state.chunk and state.chunk.phase == "chunk" and state.chunk.pendingUrl and (nowMs() - (state.chunk.pendingAtMs or 0)) >= 20000 then
+                    state.chunk.pendingUrl = nil
+                    state.chunk.retries = (state.chunk.retries or 0) + 1
+                    if state.chunk.retries <= 5 then
+                        requestNextChunk()
+                    end
+                end
+                audioTimer = os.startTimer(0.20)
+            elseif p1 == hbTimer then
+                state.lastHbAtMs = nowMs()
+                if state.controllerID then
+                    sendStatus(state.controllerID)
+                end
+                hbTimer = os.startTimer(0.5)
+            elseif state.chunk and state.chunk.pollTimer and p1 == state.chunk.pollTimer then
+                local ch = state.chunk
+                ch.pollTimer = nil
+                if ch.phase == "prepare" then
+                    local prepUrl = ch.base .. "/prepare?id=" .. urlEncode(ch.id)
+                    local okReq, reqErr = safeHttpRequest(prepUrl, false)
+                    if okReq then
+                        ch.pendingUrl = prepUrl
+                        ch.pendingAtMs = nowMs()
+                        state.activeUrl = prepUrl
+                        state.loadTimer = os.startTimer(45)
+                    else
+                        closeStream()
+                        state.status = "error"
+                        state.statusMsg = trunc(reqErr or "HTTP blocked", 24)
+                        sendStatus()
+                    end
+                else
+                    requestNextChunk()
+                end
+            elseif state.loadTimer and p1 == state.loadTimer then
+                if state.status == "loading" then
+                    closeStream()
+                    state.status = "error"
+                    state.statusMsg = "Connect timeout"
+                    sendStatus()
+                end
+            end
+            return true
+
+        elseif ev == "peripheral" or ev == "peripheral_detach" then
+            speakers = findSpeakers()
+            modems = openModems()
+            return true
+        end
+        return false
+    end
 
     local function loop()
         while running do
+            ensureTimers()
             draw()
             local ev, p1, p2, p3 = os.pullEvent()
 
-            if ev == "rednet_message" then
-                local senderID, msg, proto = p1, p2, p3
-                if proto == MusicBox.PROTOCOL then
-                    handleMessage(senderID, msg)
-                end
-
-            elseif ev == "speaker_audio_empty" then
-                if state.status == "playing" then
-                    local primaryName = primarySpeakerName(speakers)
-                    if not p1 or not primaryName or p1 == primaryName then
-                        flushInFlightAsPlayed()
-                        state.waitingSpeaker = false
-                        local r = pumpAudio()
-                        if r == "eof" then playNext(true) end
-                    end
-                end
-
-            elseif ev == "http_success" then
-                local url, handle = p1, p2
-                if state.chunk and state.chunk.pendingUrl and url == state.chunk.pendingUrl then
-                    local ch = state.chunk
-                    ch.pendingUrl = nil
-                    state.loadTimer = nil
-                    if ch.phase == "prepare" then
-                        local okR, raw = pcall(handle.readAll)
-                        pcall(handle.close)
-                        local okJ, parsed = false, nil
-                        if okR and type(raw) == "string" and textutils and textutils.unserializeJSON then
-                            okJ, parsed = pcall(textutils.unserializeJSON, raw)
-                        end
-                        if okJ and type(parsed) == "table" and parsed.status == "ready" then
-                            ch.totalSize = tonumber(parsed.size) or nil
-                            if ch.totalSize and ch.totalSize > 0 then state.totalBytes = ch.totalSize end
-                            ch.chunkSize = math.max(16384, math.min(262144, tonumber(parsed.chunkSize) or DL_CHUNK_SIZE))
-                            ch.serverDone = true
-                            ch.filling = true
-                            ch.phase = "chunk"
-                            ch.retries = 0
-                            ch.nextOffset = 0
-                            requestNextChunk()
-                        elseif okJ and type(parsed) == "table" and parsed.status == "preparing" then
-                            local dt = math.floor(math.max(0, nowMs() - ch.prepStartMs) / 1000)
-                            if dt < 150 then
-                                ch.retries = 0
-                                state.statusMsg = "Converting... (" .. dt .. "s)"
-                                ch.pollTimer = os.startTimer(3.0)
-                                sendStatus()
-                            else
-                                closeStream()
-                                state.status = "error"
-                                state.statusMsg = "Convert timeout (150s)"
-                                sendStatus()
-                            end
-                        elseif okJ and type(parsed) == "table" and parsed.status == "error" then
-                            closeStream()
-                            state.status = "error"
-                            state.statusMsg = trunc(tostring(parsed.error or "Server error"), 24)
-                            sendStatus()
-                        else
-                            local fb = ch.fallbackUrl
-                            state.chunk = nil
-                            local okReq, reqErr = safeHttpRequest(fb, true)
-                            if not okReq then
-                                state.status = "error"
-                                state.statusMsg = trunc(reqErr or "HTTP blocked", 24)
-                            else
-                                state.activeUrl = fb
-                                state.status = "loading"
-                                state.statusMsg = "Converting (~35-60s)..."
-                                state.loadTimer = os.startTimer(125)
-                            end
-                            sendStatus()
-                        end
-                    elseif ch.phase == "chunk" then
-                        local xDone = getRespHeader(handle, "x-done")
-                        local isDone = (xDone == nil) or (xDone == "1") or (xDone:lower() == "true")
-                        ch.serverDone = isDone
-                        local xTotal = tonumber(getRespHeader(handle, "x-total-size"))
-                        if xTotal and xTotal > 0 then
-                            ch.totalSize = xTotal
-                            state.totalBytes = xTotal
-                        end
-                        local okR, raw = pcall(handle.readAll)
-                        pcall(handle.close)
-                        ch.retries = 0
-                        local reqSize = ch.lastReqSize or ch.chunkSize or DL_CHUNK_SIZE
-                        if okR and raw and #raw > 0 then
-                            ch.dataQueue[#ch.dataQueue + 1] = raw
-                            ch.nextOffset = ch.nextOffset + #raw
-                            if isDone and ((ch.totalSize and ch.nextOffset >= ch.totalSize) or (#raw < reqSize)) then
-                                ch.eof = true
-                            end
-                        elseif isDone then
-                            ch.eof = true
-                        else
-                            ch.pollTimer = os.startTimer(1.5)
-                        end
-                        if not ch.started then
-                            if #ch.dataQueue > 0 then
-                                ch.started = true
-                                state.bytesRead = 0
-                                state.eof = false
-                                state.pendingBuf = nil
-                                state.resumeQueue = {}
-                                state.inFlight = {}
-                                state.inFlightStartMs = nil
-                                state.samplesPlayed = 0
-                                state.waitingSpeaker = false
-                                state.status = "playing"
-                                state.statusMsg = ""
-                                sendStatus()
-                                local r = pumpAudio()
-                                if r == "eof" then playNext(true) end
-                                maybePrefetchChunk()
-                            elseif ch.eof then
-                                closeStream()
-                                state.status = "error"
-                                state.statusMsg = "Empty stream (YT err)"
-                                sendStatus()
-                            else
-                                state.statusMsg = "Buffering live..."
-                                sendStatus()
-                            end
-                        else
-                            if state.status == "playing" and not state.waitingSpeaker and #ch.dataQueue > 0 then
-                                local r = pumpAudio()
-                                if r == "eof" then playNext(true) end
-                            end
-                            maybePrefetchChunk()
-                        end
-                    end
-                elseif state.activeUrl and url == state.activeUrl then
-                    state.resp = handle
-                    state.loadTimer = nil
-                    state.bytesRead = 0
-                    local len = extractContentLength(handle)
-                    if len and len > 0 then state.totalBytes = len end
-                    state.eof = false
-                    state.pendingBuf = nil
-                    state.resumeQueue = {}
-                    state.inFlight = {}
-                    state.inFlightStartMs = nil
-                    state.samplesPlayed = 0
-                    state.waitingSpeaker = false
-                    state.status = "playing"
-                    sendStatus()
-                    local r = pumpAudio()
-                    if r == "eof" then playNext(true) end
-                else
-                    pcall(handle.close)
-                end
-
-            elseif ev == "http_failure" then
-                local url, errMsg = p1, p2
-                if state.chunk and state.chunk.pendingUrl and url == state.chunk.pendingUrl then
-                    local ch = state.chunk
-                    ch.pendingUrl = nil
-                    state.loadTimer = nil
-                    local em = tostring(errMsg or "HTTP failed")
-                    if ch.phase == "prepare" then
-                        local lower = em:lower()
-                        if lower:find("not found", 1, true) or lower:find("404", 1, true) then
-                            local fb = ch.fallbackUrl
-                            state.chunk = nil
-                            local okReq, reqErr = safeHttpRequest(fb, true)
-                            if not okReq then
-                                state.status = "error"
-                                state.statusMsg = trunc(reqErr or "HTTP blocked", 24)
-                            else
-                                state.activeUrl = fb
-                                state.status = "loading"
-                                state.statusMsg = "Converting (~35-60s)..."
-                                state.loadTimer = os.startTimer(125)
-                            end
-                            sendStatus()
-                        elseif ch.retries < 2 then
-                            ch.retries = ch.retries + 1
-                            state.statusMsg = "Waking server..."
-                            ch.pollTimer = os.startTimer(2.5)
-                            sendStatus()
-                        else
-                            closeStream()
-                            state.status = "error"
-                            state.statusMsg = trunc(em, 24)
-                            sendStatus()
-                        end
-                    elseif ch.retries < 3 then
-                        ch.retries = ch.retries + 1
-                        ch.pollTimer = os.startTimer(1.0)
-                    else
-                        closeStream()
-                        state.status = "error"
-                        state.statusMsg = trunc("Chunk: " .. em, 24)
-                        sendStatus()
-                    end
-                elseif state.activeUrl and url == state.activeUrl then
-                    closeStream()
-                    state.status = "error"
-                    state.statusMsg = trunc(errMsg or "HTTP failed", 24)
-                    sendStatus()
-                end
-
-            elseif ev == "timer" then
-                if p1 == audioTimer then
-                    if state.status == "playing" then
-                        if state.waitingSpeaker then
-                            state.waitingSpeaker = false
-                        end
-                        if #state.inFlight > 0 and (nowMs() - (state.lastPushMs or 0)) >= 2800 then
-                            speakers = findSpeakers()
-                            flushInFlightAsPlayed()
-                        end
-                        local r = pumpAudio()
-                        if r == "eof" then playNext(true) end
-                        maybePrefetchChunk()
-                    end
-                    audioTimer = os.startTimer(0.20)
-                elseif p1 == hbTimer then
-                    if state.controllerID then
-                        sendStatus(state.controllerID)
-                    end
-                    hbTimer = os.startTimer(0.5)
-                elseif state.chunk and state.chunk.pollTimer and p1 == state.chunk.pollTimer then
-                    local ch = state.chunk
-                    ch.pollTimer = nil
-                    if ch.phase == "prepare" then
-                        local prepUrl = ch.base .. "/prepare?id=" .. urlEncode(ch.id)
-                        local okReq, reqErr = safeHttpRequest(prepUrl, false)
-                        if okReq then
-                            ch.pendingUrl = prepUrl
-                            state.activeUrl = prepUrl
-                            state.loadTimer = os.startTimer(45)
-                        else
-                            closeStream()
-                            state.status = "error"
-                            state.statusMsg = trunc(reqErr or "HTTP blocked", 24)
-                            sendStatus()
-                        end
-                    else
-                        requestNextChunk()
-                    end
-                elseif state.loadTimer and p1 == state.loadTimer then
-                    if state.status == "loading" then
-                        closeStream()
-                        state.status = "error"
-                        state.statusMsg = "Connect timeout"
-                        sendStatus()
-                    end
-                end
-
-            elseif ev == "peripheral" or ev == "peripheral_detach" then
-                speakers = findSpeakers()
-                modems = openModems()
-
+            if handleBgEvent(ev, p1, p2, p3) then
+                -- handled in background dispatcher
             elseif ev == "key" then
                 if p1 == keys.space then togglePlayPause() end
             elseif ev == "char" then
@@ -1421,6 +1524,14 @@ function MusicBox.run()
                     for i = 1, #LOOP_MODES do if LOOP_MODES[i] == cfg.loop then cur = i end end
                     cfg.loop = LOOP_MODES[(cur % #LOOP_MODES) + 1]
                     saveConfig(cfg); sendStatus()
+                elseif ch == "u" then
+                    stopPlayback()
+                    local uOk2, Updater2 = pcall(require, "cave.os.updater")
+                    if uOk2 and Updater2 then
+                        Updater2.autoCheckAndUpdate("music_box", true)
+                    else
+                        state.notice = "Updater module missing"
+                    end
                 elseif ch == "c" then
                     configMenu()
                 end
