@@ -787,21 +787,17 @@ local function centerText(s, width)
     return string.rep(" ", left) .. s .. string.rep(" ", width - #s - left)
 end
 
-local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, hasGps)
-    local w, h = term.getSize()
-    term.setBackgroundColor(theme.interface.background)
-    term.clear()
-
+local function drawStatusBar(theme, settings, hasGps)
+    local w = term.getSize()
     local unread = Notify.getUnreadCount()
-
-    -- Top phone status bar (row 1)
+    local clk = formatClock()
+    local hasSig = Transport.hasWireless()
     term.setCursorPos(1, 1)
     term.setBackgroundColor(theme.interface.panel)
     term.setTextColor(theme.interface.text)
-    local clk = formatClock()
     term.write(" " .. clk .. " ")
-    term.setTextColor(Transport.hasWireless() and colors.lime or colors.red)
-    term.write(Transport.hasWireless() and "SIG" or "OFF")
+    term.setTextColor(hasSig and colors.lime or colors.red)
+    term.write(hasSig and "SIG" or "OFF")
     term.setTextColor(theme.interface.muted)
     term.write(" ")
     term.setTextColor(hasGps and colors.lightBlue or colors.lightGray)
@@ -820,9 +816,22 @@ local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, 
     local pad = math.max(1, w - usedLeft - #nameTag)
     term.setTextColor(theme.interface.text)
     term.write(string.rep(" ", pad) .. nameTag .. " ")
+    return clk, hasSig, unread
+end
+
+local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, hasGps)
+    local w, h = term.getSize()
+    local unread = Notify.getUnreadCount()
+
+    -- Top phone status bar (row 1)
+    local clk, hasSig = drawStatusBar(theme, settings, hasGps)
 
     -- Subtle CaveCorp OS line on row 2
     writePad(2, " CaveCorp | CaveOS v" .. tostring(config.version), colors.yellow, theme.interface.background)
+    -- Clear body rows without calling term.clear() (avoids screen flicker)
+    for ry = 3, h - 2 do
+        writePad(ry, "", theme.interface.text, theme.interface.background)
+    end
 
     -- Draw 3x2 visual pixel-art icon grid for current page
     local startIdx = (page - 1) * PER_PAGE + 1
@@ -903,6 +912,7 @@ local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, 
     end
     writePad(20, "  1-6/Tap/Ent      Q=Off", theme.interface.muted, theme.interface.panel)
     Notify.drawBanner(term, theme)
+    return clk, hasSig, unread
 end
 
 local function hitTestGrid(bx, by, page, totalIcons)
@@ -921,6 +931,143 @@ local function hitTestGrid(bx, by, page, totalIcons)
     return nil
 end
 
+local CAVECORP_BOOT_LOGO = {
+    "......YYYYYYYY......",
+    "....YYYYYYYYYYYY....",
+    "..YYYY........YYYY..",
+    "YYYY............YYYY",
+    "YYYY.....EE.....YYYY",
+    "YYYY....EEEE........",
+    "YYYY...EEEEEE.......",
+    "YYYY..EEEEEEEE......",
+    "YYYY...EEEEEE.......",
+    "YYYY....DDDD........",
+    "YYYY.....DD.....YYYY",
+    "YYYY............YYYY",
+    "..YYYY........YYYY..",
+    "....YYYYYYYYYYYY....",
+    "......YYYYYYYY......",
+}
+
+local function bootLogoBlit(ch)
+    if ch == "Y" then return "4" end
+    if ch == "E" then return "5" end
+    if ch == "D" then return "d" end
+    return "f"
+end
+
+local function bootLogoColor(ch)
+    if ch == "Y" then return colors.yellow end
+    if ch == "E" then return colors.lime end
+    if ch == "D" then return colors.green end
+    return colors.black
+end
+
+local function drawCaveCorpBootSplash(progress, statusText)
+    local w, h = term.getSize()
+    term.setBackgroundColor(colors.black)
+    term.clear()
+    local logoW = 10
+    local logoH = 5
+    local startX = math.max(1, math.floor((w - logoW) / 2) + 1)
+    local startY = math.max(2, math.floor((h - 12) / 2))
+
+    for ty = 0, logoH - 1 do
+        local py = ty * 3 + 1
+        local r1 = CAVECORP_BOOT_LOGO[py] or ""
+        local r2 = CAVECORP_BOOT_LOGO[py + 1] or ""
+        local r3 = CAVECORP_BOOT_LOGO[py + 2] or ""
+        local chars, fgs, bgs = {}, {}, {}
+        for tx = 0, logoW - 1 do
+            local px = tx * 2 + 1
+            local p = {
+                r1:sub(px, px), r1:sub(px + 1, px + 1),
+                r2:sub(px, px), r2:sub(px + 1, px + 1),
+                r3:sub(px, px), r3:sub(px + 1, px + 1),
+            }
+            local fgCh = "."
+            for i = 1, 6 do
+                if p[i] ~= "." then fgCh = p[i]; break end
+            end
+            local mask = 0
+            local bits = { 1, 2, 4, 8, 16, 32 }
+            for i = 1, 6 do
+                if p[i] == fgCh then mask = mask + bits[i] end
+            end
+            local cChar, cFg, cBg
+            if mask >= 32 then
+                cChar = string.char(128 + (63 - mask))
+                cFg = "."
+                cBg = fgCh
+            else
+                cChar = string.char(128 + mask)
+                cFg = fgCh
+                cBg = "."
+            end
+            if term.blit then
+                chars[tx + 1] = cChar
+                fgs[tx + 1] = bootLogoBlit(cFg)
+                bgs[tx + 1] = bootLogoBlit(cBg)
+            else
+                term.setCursorPos(startX + tx, startY + ty)
+                term.setTextColor(bootLogoColor(cFg))
+                term.setBackgroundColor(bootLogoColor(cBg))
+                term.write(cChar)
+            end
+        end
+        if term.blit then
+            term.setCursorPos(startX, startY + ty)
+            term.blit(table.concat(chars), table.concat(fgs), table.concat(bgs))
+        end
+    end
+
+    local brandY = startY + logoH + 1
+    local leftTxt = "C A V E "
+    local rightTxt = " C O R P"
+    local brandX = math.max(1, math.floor((w - (#leftTxt + #rightTxt)) / 2) + 1)
+    if brandY <= h then
+        term.setCursorPos(brandX, brandY)
+        term.setBackgroundColor(colors.black)
+        term.setTextColor(colors.white)
+        term.write(leftTxt)
+        term.setTextColor(colors.yellow)
+        term.write(rightTxt)
+    end
+
+    local subY = brandY + 1
+    local subTxt = "CaveOS v" .. tostring(config.version)
+    if subY <= h then
+        term.setCursorPos(math.max(1, math.floor((w - #subTxt) / 2) + 1), subY)
+        term.setBackgroundColor(colors.black)
+        term.setTextColor(colors.lightGray)
+        term.write(subTxt)
+    end
+
+    local barW = math.min(18, math.max(10, w - 8))
+    local barX = math.max(1, math.floor((w - barW) / 2) + 1)
+    local barY = subY + 2
+    if barY < h - 1 then
+        local filled = math.max(0, math.min(barW, math.floor(barW * (progress or 0) + 0.5)))
+        term.setCursorPos(barX, barY)
+        if filled > 0 then
+            term.setBackgroundColor(colors.lime)
+            term.write(string.rep(" ", filled))
+        end
+        if barW - filled > 0 then
+            term.setBackgroundColor(colors.gray)
+            term.write(string.rep(" ", barW - filled))
+        end
+    end
+
+    if statusText and statusText ~= "" and h >= 2 then
+        local st = statusText:sub(1, w - 2)
+        term.setCursorPos(math.max(1, math.floor((w - #st) / 2) + 1), h)
+        term.setBackgroundColor(colors.black)
+        term.setTextColor(colors.lightGray)
+        term.write(st)
+    end
+end
+
 function CaveOS.run()
     local settings = Settings.load()
     local myLower = tostring(settings.username or ""):lower()
@@ -929,6 +1076,7 @@ function CaveOS.run()
     local currentShopkeep = (roleMatchesUser and (settings.cachedShopkeep == true or currentRole == "owner")) and true or false
     local theme = Themes.load(settings.themeName)
     Themes.apply(term, theme, settings.paletteRemapping)
+    drawCaveCorpBootSplash(0.55, "Starting CaveOS...")
 
     -- Zero-config first-run setup: ask for username + password once per device.
     if not settings.firstRunDone or settings.username == "" then
@@ -942,15 +1090,18 @@ function CaveOS.run()
     currentRole = (roleMatchesUser and (settings.cachedRole == "owner" or settings.cachedRole == "admin")) and settings.cachedRole or "player"
     currentShopkeep = (roleMatchesUser and (settings.cachedShopkeep == true or currentRole == "owner")) and true or false
 
+    drawCaveCorpBootSplash(0.72, "Connecting...")
     Transport.openWireless()
     -- Boot GPS & message notification presence immediately on phone startup.
     pcall(GpsClient.pingPresence, settings)
     pcall(GpsClient.pushBackgroundFix, settings, 1.0)
 
     if settings.autoUpdate ~= false then
+        drawCaveCorpBootSplash(0.88, "Checking updates...")
         pcall(Updater.autoCheckAndUpdate, "pocket", false)
         Themes.apply(term, theme, settings.paletteRemapping)
     end
+    drawCaveCorpBootSplash(1.0, "Ready")
 
     local function runModule(title, modName, fn)
         runSandboxed(title, function()
@@ -1204,21 +1355,41 @@ function CaveOS.run()
 
             local chosenApp = nil
             local clockTimer = os.startTimer(10)
+            local needsDraw = true
+            local lastClk, lastSig, lastUnread = nil, nil, nil
             while true do
-                drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, hasGps)
+                if needsDraw then
+                    lastClk, lastSig, lastUnread = drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, hasGps)
+                    needsDraw = false
+                end
                 local ev, a, b, c = os.pullEvent()
                 if ev == "timer" and a == clockTimer then
                     clockTimer = os.startTimer(10)
+                    local curClk = formatClock()
+                    local curSig = Transport.hasWireless()
+                    local curUnread = Notify.getUnreadCount()
+                    if curUnread ~= lastUnread then
+                        needsDraw = true
+                    elseif curClk ~= lastClk or curSig ~= lastSig then
+                        lastClk, lastSig, lastUnread = drawStatusBar(theme, settings, hasGps)
+                        Notify.drawBanner(term, theme)
+                    end
                 elseif ev == "cave_gps_refreshed" then
-                    hasGps = (GpsClient.getLastFix() ~= nil)
+                    local newGps = (GpsClient.getLastFix() ~= nil)
+                    if newGps ~= hasGps then
+                        hasGps = newGps
+                        lastClk, lastSig, lastUnread = drawStatusBar(theme, settings, hasGps)
+                        Notify.drawBanner(term, theme)
+                    end
                 elseif ev == "cave_role_changed" then
                     allIcons = buildIconList(currentRole, currentShopkeep)
                     icons = buildHomeEntries(allIcons)
                     totalPages = math.max(1, math.ceil(#icons / PER_PAGE))
                     if page > totalPages then page = totalPages end
                     if selIdx > #icons then selIdx = #icons end
+                    needsDraw = true
                 elseif ev == "cave_notify" or ev == "cave_notify_expire" then
-                    -- Redraws Home Screen with active/cleared notification banner
+                    needsDraw = true
                 elseif ev == "mouse_scroll" then
                     if totalPages > 1 then
                         if a > 0 then
@@ -1227,6 +1398,7 @@ function CaveOS.run()
                             page = (page > 1) and (page - 1) or totalPages
                         end
                         selIdx = (page - 1) * PER_PAGE + 1
+                        needsDraw = true
                     end
                 elseif ev == "char" then
                     local startIdx = (page - 1) * PER_PAGE + 1
@@ -1246,6 +1418,7 @@ function CaveOS.run()
                         else
                             selIdx = 1; page = 1
                         end
+                        needsDraw = true
                     elseif ch == "a" then
                         if selIdx > 1 then
                             selIdx = selIdx - 1
@@ -1253,15 +1426,18 @@ function CaveOS.run()
                         else
                             selIdx = #icons; page = totalPages
                         end
+                        needsDraw = true
                     elseif ch == "s" then
                         local target = selIdx + 3
                         if target <= math.min(#icons, startIdx + PER_PAGE - 1) then
                             selIdx = target
+                            needsDraw = true
                         end
                     elseif ch == "w" then
                         local target = selIdx - 3
                         if target >= startIdx then
                             selIdx = target
+                            needsDraw = true
                         end
                     elseif ch == "q" then
                         shouldExit = true
@@ -1276,6 +1452,7 @@ function CaveOS.run()
                         else
                             selIdx = 1; page = 1
                         end
+                        needsDraw = true
                     elseif a == keys.left then
                         if selIdx > 1 then
                             selIdx = selIdx - 1
@@ -1283,19 +1460,23 @@ function CaveOS.run()
                         else
                             selIdx = #icons; page = totalPages
                         end
+                        needsDraw = true
                     elseif a == keys.down then
                         local target = selIdx + 3
                         if target <= math.min(#icons, startIdx + PER_PAGE - 1) then
                             selIdx = target
+                            needsDraw = true
                         end
                     elseif a == keys.up then
                         local target = selIdx - 3
                         if target >= startIdx then
                             selIdx = target
+                            needsDraw = true
                         end
                     elseif a == keys.tab then
                         page = (page % totalPages) + 1
                         selIdx = (page - 1) * PER_PAGE + 1
+                        needsDraw = true
                     elseif a == keys.enter then
                         chosenApp = icons[selIdx]
                         break
@@ -1308,7 +1489,7 @@ function CaveOS.run()
                         chosenApp = { id = "messages", label = "Msgs" }
                         break
                     elseif nAct == "dismissed" then
-                        -- Banner dismissed cleanly
+                        needsDraw = true
                     elseif c == 19 then
                         -- Dock bar taps (always find real app even when inside a folder)
                         if b >= 2 and b <= 7 then
@@ -1324,6 +1505,7 @@ function CaveOS.run()
                             if totalPages > 1 then
                                 page = (page % totalPages) + 1
                                 selIdx = (page - 1) * PER_PAGE + 1
+                                needsDraw = true
                             else
                                 chosenApp = findRawIcon("tables") or findRawIcon("store")
                                 break
@@ -1332,6 +1514,7 @@ function CaveOS.run()
                     elseif c == 16 and totalPages > 1 then
                         page = (page % totalPages) + 1
                         selIdx = (page - 1) * PER_PAGE + 1
+                        needsDraw = true
                     elseif c == 20 and b >= 19 then
                         shouldExit = true
                         return
@@ -1387,7 +1570,7 @@ function CaveOS.run()
                     if hasNow then
                         delay = GpsClient.CHECK_INTERVAL or 2
                     end
-                    if hasNow ~= lastHadFix or (okFix and sent) then
+                    if hasNow ~= lastHadFix then
                         lastHadFix = hasNow
                         os.queueEvent("cave_gps_refreshed")
                     end

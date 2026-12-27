@@ -1,9 +1,9 @@
 {
-  "version": "2.1.28",
+  "version": "2.1.29",
   "baseUrl": "https://raw.githubusercontent.com/GraniteBlock/caveos/main",
   "files": {
     "install.lua": {
-      "hash": "6fed2014",
+      "hash": "528a32f8",
       "targets": [
         "full",
         "server",
@@ -12,7 +12,7 @@
       "bytes": 27850
     },
     "cave/shared/config.lua": {
-      "hash": "5cd61e77",
+      "hash": "7ebe8ac8",
       "targets": [
         "full",
         "server",
@@ -278,12 +278,12 @@
       "bytes": 12291
     },
     "cave/os/os.lua": {
-      "hash": "43a32049",
+      "hash": "24892ea9",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 54787
+      "bytes": 61355
     },
     "cave/chess/client_net.lua": {
       "hash": "14fb472d",
@@ -671,13 +671,13 @@
       "bytes": 57149
     },
     "startup.lua": {
-      "hash": "56f4cf26",
+      "hash": "122c69bb",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 3902
+      "bytes": 9505
     },
     "apps.json": {
       "hash": "79b5692d",
