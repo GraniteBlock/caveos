@@ -533,17 +533,30 @@ local function openThread(net, thread, settings, theme, hbRef)
                         if c == mh.y and b >= mh.x1 and b <= mh.x2 then
                             status = "Loading music..."
                             writePad(h - 1, " " .. status, theme.interface.accent, theme.interface.background)
-                            local rid = ClientNet.send(net, "music_share_get", { id = mh.shareId })
-                            local dl = os.clock() + 3.0
+                            local okSend, rid = ClientNet.send(net, "music_share_get", { id = mh.shareId })
                             local fetched = nil
-                            while os.clock() < dl do
-                                local env = ClientNet.receive(net, 0.35)
-                                if env and env.type == "music_share_data" and env.requestID == rid and env.payload then
-                                    fetched = env.payload.item
-                                    break
-                                elseif env and env.type == "error" and env.requestID == rid then
-                                    status = tostring((env.payload and env.payload.message) or "Share missing")
-                                    break
+                            if not okSend then
+                                status = tostring(rid or "Send failed")
+                            else
+                                local dl = os.clock() + 3.5
+                                while os.clock() < dl do
+                                    local sid, env = ClientNet.receive(0.35)
+                                    if sid == net.serverID and type(env) == "table" then
+                                        if env.type == "music_share_data" and env.requestID == rid and env.payload then
+                                            fetched = env.payload.item
+                                            break
+                                        elseif env.type == "error" and env.requestID == rid then
+                                            status = tostring((env.payload and env.payload.message) or "Share missing")
+                                            break
+                                        elseif env.type == "msg_received" and env.payload then
+                                            if env.payload.threadID == thread.id then
+                                                messages[#messages + 1] = env.payload
+                                                if #messages > 60 then table.remove(messages, 1) end
+                                            else
+                                                Notify.pushFromEnvelope(env, net.username)
+                                            end
+                                        end
+                                    end
                                 end
                             end
                             if fetched then
@@ -560,15 +573,26 @@ local function openThread(net, thread, settings, theme, hbRef)
                                     Storage.saveTable(libPath, lib)
                                     status = "Saved playlist to CaveMusic!"
                                 elseif fetched.url then
-                                    lib.songs[#lib.songs + 1] = {
-                                        id = Storage.randomId("trk"),
-                                        title = tostring(fetched.name or "Shared Song"):sub(1, 40),
-                                        artist = tostring(fetched.artist or ""):sub(1, 28),
-                                        url = tostring(fetched.url),
-                                        addedAt = Storage.nowEpoch(),
-                                    }
-                                    Storage.saveTable(libPath, lib)
-                                    status = "Saved song to CaveMusic!"
+                                    local exists = false
+                                    for si = 1, #lib.songs do
+                                        if tostring(lib.songs[si].url or "") == tostring(fetched.url) then
+                                            exists = true
+                                            break
+                                        end
+                                    end
+                                    if exists then
+                                        status = "Already in CaveMusic!"
+                                    else
+                                        lib.songs[#lib.songs + 1] = {
+                                            id = Storage.randomId("trk"),
+                                            title = tostring(fetched.name or "Shared Song"):sub(1, 40),
+                                            artist = tostring(fetched.artist or ""):sub(1, 28),
+                                            url = tostring(fetched.url),
+                                            addedAt = Storage.nowEpoch(),
+                                        }
+                                        Storage.saveTable(libPath, lib)
+                                        status = "Saved song to CaveMusic!"
+                                    end
                                 end
                             elseif status == "Loading music..." then
                                 status = "Hub timeout"

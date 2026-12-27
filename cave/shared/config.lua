@@ -6,7 +6,7 @@ local config = {}
 
 config.osName = "CaveOS"
 config.appName = "Cave Chess"
-config.version = "2.1.27"
+config.version = "2.1.28"
 config.protocolVersion = 1
 
 config.network = {
@@ -31,7 +31,7 @@ config.network = {
     challengeTimeout = 30,
     reconnectTimeout = 60,
     requestCacheSize = 64,
-    maxMessageBytes = 16384,
+    maxMessageBytes = 65536,
 }
 
 config.server = {

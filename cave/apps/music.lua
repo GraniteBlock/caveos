@@ -15,6 +15,7 @@ local MusicApp = {}
 
 local LIB_PATH = "/cave_data/music_library.tbl"
 local INBOX_PATH = "/cave_data/music_inbox.tbl"
+local DISMISSED_PATH = "/cave_data/music_inbox_dismissed.tbl"
 local BOX_PROTOCOL = "cave_music_box"
 local SHARE_PROTOCOL = "cave_music_share"
 local VAULT_PROTOCOL = "cave_music_vault"
@@ -249,6 +250,16 @@ end
 local function saveInbox(items)
     while #items > MAX_INBOX do table.remove(items, 1) end
     return Storage.saveTable(INBOX_PATH, items)
+end
+
+local function loadDismissedIds()
+    local d = Storage.loadTable(DISMISSED_PATH, nil)
+    if type(d) ~= "table" then return {} end
+    return d
+end
+
+local function saveDismissedIds(tbl)
+    return Storage.saveTable(DISMISSED_PATH, tbl)
 end
 
 local function findSongByUrl(lib, url)
@@ -1494,28 +1505,45 @@ function MusicApp.run(settings, theme)
         return r1, r2
     end
 
+    local function waitHubReply(net, reqId, expectedType, timeoutSec)
+        local timer = os.startTimer(timeoutSec or 3.5)
+        while true do
+            local ev, p1, p2, p3 = os.pullEvent()
+            if ev == "rednet_message" and p1 == net.serverID and type(p2) == "table"
+                and (not reqId or not p2.requestID or p2.requestID == reqId)
+                and (p2.type == expectedType or p2.type == "error") then
+                return p2
+            elseif ev == "timer" and p1 == timer then
+                return nil
+            elseif handleBgEvent then
+                handleBgEvent(ev, p1, p2, p3)
+            end
+        end
+    end
+
     local function fetchInboxFromHub()
         setToast("Checking inbox...", 1.5)
         local ok, res = withHub(function(net)
-            local reqId = ClientNet.send(net, "music_inbox_request", {})
-            local deadline = os.clock() + 3.0
-            while os.clock() < deadline do
-                local env = ClientNet.receive(net, 0.4)
-                if env and env.type == "music_inbox" and env.requestID == reqId then
-                    return true, (env.payload and env.payload.items) or {}
-                elseif env and env.type == "error" and env.requestID == reqId then
-                    return false, (env.payload and env.payload.message) or "Error"
-                end
+            local okSend, reqId = ClientNet.send(net, "music_inbox_request", {})
+            if not okSend then
+                return false, tostring(reqId or "Send failed")
+            end
+            local env = waitHubReply(net, reqId, "music_inbox", 3.5)
+            if env and env.type == "music_inbox" then
+                return true, (env.payload and env.payload.items) or {}
+            elseif env and env.type == "error" then
+                return false, (env.payload and env.payload.message) or "Error"
             end
             return false, "Hub timeout"
         end)
         if ok and type(res) == "table" then
-            -- Merge Hub items into local inbox (dedupe by id)
+            -- Merge Hub items into local inbox (dedupe by id, skip locally dismissed shares)
+            local dismissed = loadDismissedIds()
             local seen = {}
             local merged = {}
             for i = 1, #res do
                 local it = res[i]
-                if type(it) == "table" and it.id then
+                if type(it) == "table" and it.id and not dismissed[it.id] then
                     seen[it.id] = true
                     merged[#merged + 1] = it
                 end
@@ -1544,9 +1572,32 @@ function MusicApp.run(settings, theme)
 
         local target = "all"
         if mode == "player" or mode == "p2p" then
-            local p = promptInput("Recipient", "Player username:", "", "Exact name")
+            local p = promptInput("Recipient", "Player username:", "", mode == "p2p" and "Name or 'all'" or "Exact name")
             if not p or p == "" then return end
             target = p
+            if target:lower() == "everyone" then target = "all" end
+        end
+
+        local cleanTracks = nil
+        if kind == "playlist" and type(itemData.tracks) == "table" then
+            cleanTracks = {}
+            for i = 1, math.min(#itemData.tracks, 40) do
+                local t = itemData.tracks[i]
+                if type(t) == "table" and isValidHttpUrl(t.url) then
+                    cleanTracks[#cleanTracks + 1] = {
+                        title = trunc(trim(t.title or "Track"), 40),
+                        artist = trunc(trim(t.artist or ""), 28),
+                        url = trim(t.url),
+                    }
+                end
+            end
+            if #cleanTracks == 0 then
+                setToast("No valid tracks", 1.8)
+                return
+            end
+        elseif kind ~= "playlist" and not isValidHttpUrl(itemData.url) then
+            setToast("Invalid song URL", 1.8)
+            return
         end
 
         local pkg = {
@@ -1557,7 +1608,7 @@ function MusicApp.run(settings, theme)
             name = kind == "playlist" and itemData.name or itemData.title,
             artist = kind == "song" and (itemData.artist or "") or "",
             url = kind == "song" and itemData.url or "",
-            tracks = kind == "playlist" and itemData.tracks or nil,
+            tracks = cleanTracks,
             at = Storage.nowEpoch(),
         }
 
@@ -1572,7 +1623,7 @@ function MusicApp.run(settings, theme)
         end
 
         local ok, msg = withHub(function(net)
-            local reqId = ClientNet.send(net, "music_share_send", {
+            local okSend, reqId = ClientNet.send(net, "music_share_send", {
                 target = target,
                 kind = kind,
                 name = pkg.name,
@@ -1580,14 +1631,14 @@ function MusicApp.run(settings, theme)
                 url = pkg.url,
                 tracks = pkg.tracks,
             })
-            local deadline = os.clock() + 3.5
-            while os.clock() < deadline do
-                local env = ClientNet.receive(net, 0.4)
-                if env and env.type == "music_share_result" and env.requestID == reqId then
-                    return true, (env.payload and env.payload.message) or "Shared!"
-                elseif env and env.type == "error" and env.requestID == reqId then
-                    return false, (env.payload and env.payload.message) or "Failed"
-                end
+            if not okSend then
+                return false, tostring(reqId or "Send failed")
+            end
+            local env = waitHubReply(net, reqId, "music_share_result", 3.5)
+            if env and env.type == "music_share_result" then
+                return true, (env.payload and env.payload.message) or "Shared!"
+            elseif env and env.type == "error" then
+                return false, (env.payload and env.payload.message) or "Failed"
             end
             return false, "Hub timeout"
         end)
@@ -1604,6 +1655,14 @@ function MusicApp.run(settings, theme)
         end
         saveInbox(inbox)
         if item.id and not item.localOnly then
+            local dismissed = loadDismissedIds()
+            dismissed[item.id] = true
+            local keysList = {}
+            for k in pairs(dismissed) do keysList[#keysList + 1] = k end
+            if #keysList > 100 then
+                for i = 1, #keysList - 100 do dismissed[keysList[i]] = nil end
+            end
+            saveDismissedIds(dismissed)
             withHub(function(net)
                 ClientNet.send(net, "music_inbox_delete", { id = item.id })
                 return true
@@ -2015,7 +2074,7 @@ function MusicApp.run(settings, theme)
             else
                 local _, savedSong = findSongByUrl(lib, trk.url)
                 local tag = (savedSong and savedSong.vaultSongId) and "* Saved in Vault DB"
-                    or (savedSong and "* Saved in Library" or "  Tap SAV or [Sh] share")
+                    or (savedSong and "* Saved in Library" or "  Tap SAV or [Shr] share")
                 writeAt(3, 7, trunc(tag, innerW - 2), (savedSong and savedSong.vaultSongId) and colors.cyan or (savedSong and th.accent or th.muted), th.panel)
             end
         else

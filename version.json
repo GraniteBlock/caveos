@@ -1,9 +1,9 @@
 {
-  "version": "2.1.27",
+  "version": "2.1.28",
   "baseUrl": "https://raw.githubusercontent.com/GraniteBlock/caveos/main",
   "files": {
     "install.lua": {
-      "hash": "0d500d31",
+      "hash": "6fed2014",
       "targets": [
         "full",
         "server",
@@ -12,7 +12,7 @@
       "bytes": 27850
     },
     "cave/shared/config.lua": {
-      "hash": "46a6ca64",
+      "hash": "5cd61e77",
       "targets": [
         "full",
         "server",
@@ -182,12 +182,12 @@
       "bytes": 12631
     },
     "cave/server/hub.lua": {
-      "hash": "6334b90f",
+      "hash": "7f213f1e",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 197674
+      "bytes": 198722
     },
     "cave/server/worker.lua": {
       "hash": "72750c69",
@@ -238,12 +238,12 @@
       "bytes": 5341
     },
     "cave/os/notify.lua": {
-      "hash": "694b9e59",
+      "hash": "059429e4",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 5596
+      "bytes": 5834
     },
     "cave/os/theme_editor.lua": {
       "hash": "57544e34",
@@ -351,12 +351,12 @@
       "bytes": 20827
     },
     "cave/apps/messages.lua": {
-      "hash": "2f481989",
+      "hash": "268f75a4",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 44728
+      "bytes": 46320
     },
     "cave/apps/gps.lua": {
       "hash": "4ffaf507",
@@ -647,12 +647,12 @@
       "bytes": 10482
     },
     "cave/apps/music.lua": {
-      "hash": "5d01bd90",
+      "hash": "5bd7a634",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 127947
+      "bytes": 130236
     },
     "cave/server/music_box.lua": {
       "hash": "129f9c1a",

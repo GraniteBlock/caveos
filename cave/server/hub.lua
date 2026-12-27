@@ -3243,11 +3243,13 @@ function Hub.run()
             local msgThreadID = "global"
             local msgThreadKind = "global"
             local msgThreadName = "Everyone"
+            local postedToChat = false
             if targetLower == "all" then
                 chatEntry.threadID = "global"
                 chatHistory[#chatHistory + 1] = chatEntry
                 if #chatHistory > 60 then table.remove(chatHistory, 1) end
                 Storage.saveTable(config.paths.serverChat, chatHistory)
+                postedToChat = true
             else
                 local lowerSender = session.username:lower()
                 if targetLower ~= lowerSender then
@@ -3262,34 +3264,50 @@ function Hub.run()
                     dms[key].messages[#dms[key].messages + 1] = chatEntry
                     if #dms[key].messages > 60 then table.remove(dms[key].messages, 1) end
                     Storage.saveTable(config.paths.serverDms, dms)
+                    postedToChat = true
                 end
             end
 
             -- Notify online recipient(s) via CaveOS notification banner + live thread update
-            local toastEnv = Protocol.makeEnvelope("msg_received", {
-                id = chatEntry.id,
-                threadID = msgThreadID,
-                sender = session.username,
-                text = chatText,
-                at = item.at,
-                threadKind = msgThreadKind,
-                threadName = msgThreadName,
-            }, { success = true })
-            if targetLower == "all" then
-                for _, s in pairs(sessions) do
-                    if s.computerID then
-                        pcall(rednet.send, s.computerID, toastEnv, config.network.hubProtocol)
+            if postedToChat then
+                local now = Storage.nowEpoch()
+                local sentComputers = {}
+                local toastEnv = Protocol.makeEnvelope("msg_received", {
+                    id = chatEntry.id,
+                    threadID = msgThreadID,
+                    sender = session.username,
+                    text = chatText,
+                    at = item.at,
+                    threadKind = msgThreadKind,
+                    threadName = msgThreadName,
+                }, { success = true })
+                if targetLower == "all" then
+                    for _, s in pairs(sessions.byId) do
+                        if s.connected and s.computerID then
+                            ops.sendToSession(s, toastEnv)
+                            sentComputers[s.computerID] = true
+                        end
                     end
-                end
-            else
-                local targets = Sessions.findByUsername(sessions, targetLower)
-                for _, s in ipairs(targets) do
-                    if s.computerID then
-                        pcall(rednet.send, s.computerID, toastEnv, config.network.hubProtocol)
+                    for _, pp in pairs(phonePresence) do
+                        if pp.computerID and (now - (pp.lastSeen or 0)) <= 90000 and not sentComputers[pp.computerID] then
+                            ops.sendNet(pp.computerID, toastEnv)
+                            sentComputers[pp.computerID] = true
+                        end
                     end
-                end
-                if senderID then
-                    pcall(rednet.send, senderID, toastEnv, config.network.hubProtocol)
+                else
+                    local ts = Sessions.findByUsername(sessions, targetLower)
+                    if ts and ts.connected and ts.computerID then
+                        ops.sendToSession(ts, toastEnv)
+                        sentComputers[ts.computerID] = true
+                    end
+                    local tpp = phonePresence[targetLower]
+                    if tpp and tpp.computerID and (now - (tpp.lastSeen or 0)) <= 90000 and not sentComputers[tpp.computerID] then
+                        ops.sendNet(tpp.computerID, toastEnv)
+                        sentComputers[tpp.computerID] = true
+                    end
+                    if senderID and not sentComputers[senderID] then
+                        ops.sendNet(senderID, toastEnv)
+                    end
                 end
             end
 

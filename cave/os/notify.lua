@@ -108,7 +108,14 @@ function Notify.pushFromEnvelope(msg, myUsername)
     local now = Storage.nowEpoch()
     unreadCount = unreadCount + 1
     local rawBody = tostring(p.text or "")
-    if rawBody:sub(1, 7) == "DOODLE:" then rawBody = "[Doodle]" end
+    if rawBody:sub(1, 7) == "DOODLE:" then
+        rawBody = "[Doodle]"
+    elseif rawBody:sub(1, 6) == "MUSIC:" then
+        local rest = rawBody:sub(7)
+        local sep = rest:find("|", 1, true)
+        local lbl = sep and rest:sub(sep + 1) or "Shared Music"
+        rawBody = "[Music] " .. lbl
+    end
     current = {
         id = p.id,
         sender = sender,
