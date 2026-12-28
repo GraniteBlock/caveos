@@ -237,22 +237,25 @@ function CaveDesktop.run()
         hits[#hits + 1] = { x1 = x1, y1 = y1, x2 = x1 + bw - 1, y2 = y1 + bh - 1, act = act, data = data }
     end
 
+    local deskBuf = {}
     local function drawDesktop(activeFolder, startOpen, hasGps)
-        hits = {}
         local d = activeDisp()
-        local w, h = d.getSize()
-        local deskBg = colors.cyan
-        local barBg = colors.black
-        local panelBg = colors.gray
-        d.setBackgroundColor(deskBg)
-        d.clear()
+        Storage.drawBuffered(d, deskBuf, function()
+            hits = {}
+            local w, h = d.getSize()
+            local deskBg = colors.cyan
+            local barBg = colors.black
+            local panelBg = colors.gray
+            d.setBackgroundColor(deskBg)
+            d.clear()
 
-        -- Top Bar (row 1)
-        fillRect(d, 1, 1, w, 1, barBg)
-        writeAt(d, 2, 1, "CaveDesktop v" .. config.version, colors.lime, barBg)
-        local clk = formatClock()
-        local rightX = w - #clk - 1
-        writeAt(d, rightX, 1, clk, colors.yellow, barBg)
+            -- Top Bar (row 1)
+            fillRect(d, 1, 1, w, 1, barBg)
+            writeAt(d, 2, 1, "CaveDesktop", colors.lime, barBg)
+            writeAt(d, 14, 1, "v" .. tostring(config.version), colors.lightGray, barBg)
+            local clk = formatClock()
+            local rightX = w - #clk - 1
+            writeAt(d, rightX, 1, clk, colors.yellow, barBg)
         if monObj and w >= 36 then
             local mLbl = useMonitor and "[PC]" or "[MON]"
             rightX = rightX - #mLbl - 1
@@ -409,8 +412,10 @@ function CaveDesktop.run()
         centerAt(d, 1, h, 8, "START", colors.black, startOpen and colors.yellow or colors.lime)
         addHit(1, h, 8, 1, "toggle_start", nil)
 
+        local unread = Notify.getUnreadCount()
+        local msgsTxt = unread > 0 and ("Msgs[" .. (unread > 9 and "9+" or tostring(unread)) .. "]") or "Msgs"
         local pinned = {
-            { l = "Msgs", bg = colors.gray, fg = colors.lime, app = { id = "messages", label = "Messages", mod = "cave.apps.messages" } },
+            { l = msgsTxt, bg = unread > 0 and colors.red or colors.gray, fg = unread > 0 and colors.white or colors.lime, app = { id = "messages", label = "Messages", mod = "cave.apps.messages" } },
             { l = "Table", bg = colors.gray, fg = colors.yellow, app = { id = "casino", label = "CaveTable", mod = "cave.apps.casino" } },
             { l = "Files", bg = colors.gray, fg = colors.white, app = { id = "files", label = "Files", kind = "files" } },
         }
@@ -427,6 +432,8 @@ function CaveDesktop.run()
         end
         writeAt(d, w - 5, h, "EXIT", colors.red, barBg)
         addHit(w - 5, h, 4, 1, "exit", nil)
+        Notify.drawBanner(term, theme)
+        end)
     end
 
     local function findHit(x, y)
@@ -447,26 +454,52 @@ function CaveDesktop.run()
 
     parallel.waitForAny(
         function()
+            local needsDraw = true
+            local lastClk = formatClock()
+            local lastSig = Transport.hasWireless()
+            local lastUnread = Notify.getUnreadCount()
             while not shouldExit do
                 local d = activeDisp()
                 local dw = d.getSize()
-                drawDesktop(activeFolder, startOpen, hasGps)
-                Notify.drawBanner(d, theme)
+                if needsDraw then
+                    drawDesktop(activeFolder, startOpen, hasGps)
+                    lastClk = formatClock()
+                    lastSig = Transport.hasWireless()
+                    lastUnread = Notify.getUnreadCount()
+                    needsDraw = false
+                end
                 local ev, a, b, c = os.pullEvent()
                 local act, data = nil, nil
 
                 if ev == "timer" and a == timer then
-                    hasGps = (GpsClient.getLastFix() ~= nil)
+                    local newGps = (GpsClient.getLastFix() ~= nil)
+                    local newClk = formatClock()
+                    local newSig = Transport.hasWireless()
+                    local newUnread = Notify.getUnreadCount()
+                    if newGps ~= hasGps or newClk ~= lastClk or newSig ~= lastSig or newUnread ~= lastUnread then
+                        hasGps = newGps
+                        needsDraw = true
+                    end
                     timer = os.startTimer(10)
-                elseif ev == "cave_gps_refreshed" or ev == "cave_role_changed" or ev == "cave_notify_expire" or ev == "monitor_resize" then
+                elseif ev == "cave_gps_refreshed" then
+                    local newGps = (GpsClient.getLastFix() ~= nil)
+                    if newGps ~= hasGps then
+                        hasGps = newGps
+                        needsDraw = true
+                    end
+                elseif ev == "cave_role_changed" or ev == "cave_notify" or ev == "cave_notify_expire" or ev == "monitor_resize" then
                     hasGps = (GpsClient.getLastFix() ~= nil)
+                    deskBuf = {}
+                    needsDraw = true
                 elseif ev == "key" then
                     if a == keys.escape or a == keys.backspace then
-                        if activeFolder then activeFolder = nil
-                        elseif startOpen then startOpen = false end
+                        if activeFolder then activeFolder = nil; needsDraw = true
+                        elseif startOpen then startOpen = false; needsDraw = true end
                     elseif a == keys.m and monObj then
                         useMonitor = not useMonitor
                         if useMonitor then pcall(monObj.setTextScale, monScale) end
+                        deskBuf = {}
+                        needsDraw = true
                     elseif a == keys.q then
                         shouldExit = true
                         break
@@ -477,7 +510,9 @@ function CaveDesktop.run()
                         Notify.setPendingOpenThread(nInfo)
                         act = "launch"
                         data = { id = "messages", label = "Messages", mod = "cave.apps.messages" }
-                    elseif nRes ~= "dismissed" then
+                    elseif nRes == "dismissed" then
+                        needsDraw = true
+                    else
                         act, data = findHit(b, c)
                     end
                 elseif ev == "monitor_touch" and useMonitor and a == monSide then
@@ -486,42 +521,54 @@ function CaveDesktop.run()
                         Notify.setPendingOpenThread(nInfo)
                         act = "launch"
                         data = { id = "messages", label = "Messages", mod = "cave.apps.messages" }
-                    elseif nRes ~= "dismissed" then
+                    elseif nRes == "dismissed" then
+                        needsDraw = true
+                    else
                         act, data = findHit(b, c)
                     end
                 elseif ev == "monitor_touch" and not useMonitor and a == monSide then
                     useMonitor = true
                     pcall(monObj.setTextScale, monScale)
+                    deskBuf = {}
+                    needsDraw = true
                 elseif ev == "terminate" then
                     shouldExit = true
                     break
                 end
 
                 if act == "open_folder" then
-                    activeFolder = data; startOpen = false
+                    activeFolder = data; startOpen = false; needsDraw = true
                 elseif act == "close_folder" then
-                    activeFolder = nil
+                    activeFolder = nil; needsDraw = true
                 elseif act == "toggle_start" then
-                    startOpen = not startOpen; activeFolder = nil
+                    startOpen = not startOpen; activeFolder = nil; needsDraw = true
                 elseif act == "toggle_mon" and monObj then
                     useMonitor = not useMonitor
                     if useMonitor then pcall(monObj.setTextScale, monScale) end
+                    deskBuf = {}
+                    needsDraw = true
                 elseif act == "cycle_scale" and monObj then
                     local order = { 0.5, 1.0, 1.5, 2.0 }
                     local ni = 1
                     for i = 1, #order do if order[i] == monScale then ni = (i % #order) + 1; break end end
                     monScale = order[ni]
                     pcall(monObj.setTextScale, monScale)
+                    deskBuf = {}
+                    needsDraw = true
                 elseif act == "update" then
                     startOpen = false
                     local prev = term.redirect(activeDisp())
                     pcall(Updater.autoCheckAndUpdate, "pocket", true)
                     term.redirect(prev)
                     Themes.apply(activeDisp(), theme, settings.paletteRemapping)
+                    deskBuf = {}
+                    needsDraw = true
                 elseif act == "launch" then
                     activeFolder = nil; startOpen = false
                     if runApp(data) then shouldExit = true; break end
                     hasGps = (GpsClient.getLastFix() ~= nil)
+                    deskBuf = {}
+                    needsDraw = true
                 elseif act == "reboot" then
                     os.reboot()
                 elseif act == "exit" then
@@ -544,12 +591,12 @@ function CaveDesktop.run()
                         pcall(GpsClient.pingPresence, settings)
                         lastPresenceAt = now
                     end
-                    local okFix, fix, sent = pcall(GpsClient.pushBackgroundFix, settings, 1.0)
+                    local okFix, fix = pcall(GpsClient.pushBackgroundFix, settings, 1.0)
                     local hasNow = okFix and (fix ~= nil)
                     if hasNow then
                         delay = GpsClient.CHECK_INTERVAL or 2
                     end
-                    if hasNow ~= lastHadFix or (okFix and sent) then
+                    if hasNow ~= lastHadFix then
                         lastHadFix = hasNow
                         os.queueEvent("cave_gps_refreshed")
                     end

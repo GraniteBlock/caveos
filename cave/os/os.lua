@@ -787,6 +787,8 @@ local function centerText(s, width)
     return string.rep(" ", left) .. s .. string.rep(" ", width - #s - left)
 end
 
+local homeBuf = {}
+
 local function drawStatusBar(theme, settings, hasGps)
     local w = term.getSize()
     local unread = Notify.getUnreadCount()
@@ -820,99 +822,110 @@ local function drawStatusBar(theme, settings, hasGps)
 end
 
 local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, hasGps)
-    local w, h = term.getSize()
-    local unread = Notify.getUnreadCount()
+    return Storage.drawBuffered(term, homeBuf, function()
+        local w, h = term.getSize()
+        local unread = Notify.getUnreadCount()
 
-    -- Top phone status bar (row 1)
-    local clk, hasSig = drawStatusBar(theme, settings, hasGps)
+        -- Top phone status bar (row 1)
+        local clk, hasSig = drawStatusBar(theme, settings, hasGps)
 
-    -- Subtle CaveCorp OS line on row 2
-    writePad(2, " CaveCorp | CaveOS v" .. tostring(config.version), colors.yellow, theme.interface.background)
-    -- Clear body rows without calling term.clear() (avoids screen flicker)
-    for ry = 3, h - 2 do
-        writePad(ry, "", theme.interface.text, theme.interface.background)
-    end
+        -- Clean split CaveCorp brand + version line on row 2
+        local brandLeft = " CaveCorp"
+        local verRight = "v" .. tostring(config.version) .. " "
+        local midPad = math.max(1, w - #brandLeft - #verRight)
+        term.setCursorPos(1, 2)
+        term.setBackgroundColor(theme.interface.background)
+        term.setTextColor(colors.yellow)
+        term.write(brandLeft)
+        term.setTextColor(theme.interface.muted)
+        term.write(string.rep(" ", midPad) .. verRight)
 
-    -- Draw 3x2 visual pixel-art icon grid for current page
-    local startIdx = (page - 1) * PER_PAGE + 1
-    for slot = 0, PER_PAGE - 1 do
-        local idx = startIdx + slot
-        local app = icons[idx]
-        if not app then break end
-        local col = slot % 3
-        local row = math.floor(slot / 3)
-        local x = TILE_XS[col + 1]
-        local y = TILE_YS[row + 1]
-        local isSel = (idx == selIdx)
-
-        drawPixelTile(x, y, app.fg, app.bg, app.art)
-
-        -- Subtle top-left / top-right corner notch when selected, plus clean label bar underneath
-        if isSel then
-            term.setBackgroundColor(theme.interface.background)
-            term.setTextColor(theme.interface.accent)
-            term.setCursorPos(x - 1, y + 1)
-            term.write(">")
-            term.setCursorPos(x + TILE_W, y + 1)
-            term.write("<")
+        -- Clear body rows cleanly inside offscreen buffer
+        for ry = 3, h - 2 do
+            writePad(ry, "", theme.interface.text, theme.interface.background)
         end
 
-        -- Red notification badge on top-right corner of Messages app tile
-        if app.id == "messages" and unread > 0 then
-            local bStr = unread > 9 and "9+" or tostring(unread)
-            term.setCursorPos(x + TILE_W - #bStr, y)
-            term.setBackgroundColor(colors.red)
-            term.setTextColor(colors.white)
-            term.write(bStr)
+        -- Draw 3x2 visual pixel-art icon grid for current page
+        local startIdx = (page - 1) * PER_PAGE + 1
+        for slot = 0, PER_PAGE - 1 do
+            local idx = startIdx + slot
+            local app = icons[idx]
+            if not app then break end
+            local col = slot % 3
+            local row = math.floor(slot / 3)
+            local x = TILE_XS[col + 1]
+            local y = TILE_YS[row + 1]
+            local isSel = (idx == selIdx)
+
+            drawPixelTile(x, y, app.fg, app.bg, app.art)
+
+            -- Crisp accent brackets when selected
+            if isSel then
+                term.setBackgroundColor(theme.interface.background)
+                term.setTextColor(theme.interface.accent)
+                term.setCursorPos(x - 1, y + 1)
+                term.write(">")
+                term.setCursorPos(x + TILE_W, y + 1)
+                term.write("<")
+            end
+
+            -- Red notification badge on top-right corner of Messages app tile
+            if app.id == "messages" and unread > 0 then
+                local bStr = unread > 9 and "9+" or tostring(unread)
+                term.setCursorPos(x + TILE_W - #bStr, y)
+                term.setBackgroundColor(colors.red)
+                term.setTextColor(colors.white)
+                term.write(bStr)
+            end
+
+            -- App label pill right under icon tile
+            term.setCursorPos(x - 1, y + TILE_H)
+            term.setBackgroundColor(isSel and theme.interface.accent or theme.interface.background)
+            term.setTextColor(isSel and colors.black or theme.interface.text)
+            term.write(centerText(app.label, TILE_W + 2))
         end
 
-        -- App label right under icon tile
-        term.setCursorPos(x - 1, y + TILE_H)
-        term.setBackgroundColor(isSel and theme.interface.accent or theme.interface.background)
-        term.setTextColor(isSel and colors.black or theme.interface.text)
-        term.write(centerText(app.label, TILE_W + 2))
-    end
+        -- Page indicator dots (row 16)
+        local dots = ""
+        for p = 1, totalPages do
+            dots = dots .. (p == page and "*" or "o") .. (p < totalPages and " " or "")
+        end
+        writePad(16, centerText(dots, w), theme.interface.accent, theme.interface.background)
 
-    -- Page indicator dots (row 16)
-    local dots = ""
-    for p = 1, totalPages do
-        dots = dots .. (p == page and "*" or "o") .. (p < totalPages and " " or "")
-    end
-    writePad(16, centerText(dots, w), theme.interface.accent, theme.interface.background)
+        -- Selected app subtitle (row 18)
+        local sel = icons[selIdx]
+        if sel then
+            writePad(18, centerText(sel.hint, w), theme.interface.muted, theme.interface.background)
+        end
 
-    -- Selected app subtitle (row 18)
-    local sel = icons[selIdx]
-    if sel then
-        writePad(18, centerText(sel.hint, w), theme.interface.muted, theme.interface.background)
-    end
-
-    -- Persistent Smartphone Dock Bar (rows 19-20)
-    term.setBackgroundColor(theme.interface.panel)
-    term.setCursorPos(1, 19)
-    term.write(string.rep(" ", w))
-    local msgsLabel = " MSGS "
-    local msgsFg = colors.lime
-    local msgsBg = theme.interface.panel
-    if unread > 0 then
-        msgsLabel = unread > 9 and "MSG[+]" or ("MSG[" .. unread .. "]")
-        msgsFg = colors.white
-        msgsBg = colors.red
-    end
-    local dock = {
-        { label = msgsLabel, fg = msgsFg, bg = msgsBg },
-        { label = " GPS  ", fg = colors.lightBlue },
-        { label = " SET  ", fg = colors.white },
-        { label = (totalPages > 1) and " <PG> " or " TBL  ", fg = (totalPages > 1) and theme.interface.accent or colors.yellow },
-    }
-    term.setCursorPos(2, 19)
-    for i = 1, #dock do
-        term.setBackgroundColor(dock[i].bg or theme.interface.panel)
-        term.setTextColor(dock[i].fg)
-        term.write(dock[i].label)
-    end
-    writePad(20, "  1-6/Tap/Ent      Q=Off", theme.interface.muted, theme.interface.panel)
-    Notify.drawBanner(term, theme)
-    return clk, hasSig, unread
+        -- Persistent Smartphone Dock Bar (rows 19-20)
+        term.setBackgroundColor(theme.interface.panel)
+        term.setCursorPos(1, 19)
+        term.write(string.rep(" ", w))
+        local msgsLabel = " MSGS "
+        local msgsFg = colors.lime
+        local msgsBg = theme.interface.panel
+        if unread > 0 then
+            msgsLabel = unread > 9 and "MSG[+]" or ("MSG[" .. unread .. "]")
+            msgsFg = colors.white
+            msgsBg = colors.red
+        end
+        local dock = {
+            { label = msgsLabel, fg = msgsFg, bg = msgsBg },
+            { label = " GPS  ", fg = colors.lightBlue },
+            { label = " SET  ", fg = colors.white },
+            { label = (totalPages > 1) and " <PG> " or " TBL  ", fg = (totalPages > 1) and theme.interface.accent or colors.yellow },
+        }
+        term.setCursorPos(2, 19)
+        for i = 1, #dock do
+            term.setBackgroundColor(dock[i].bg or theme.interface.panel)
+            term.setTextColor(dock[i].fg)
+            term.write(dock[i].label)
+        end
+        writePad(20, "  1-6/Tap/Ent      Q=Off", theme.interface.muted, theme.interface.panel)
+        Notify.drawBanner(term, theme)
+        return clk, hasSig, unread
+    end)
 end
 
 local function hitTestGrid(bx, by, page, totalIcons)
@@ -963,84 +976,87 @@ local function bootLogoColor(ch)
     return colors.black
 end
 
-local function drawCaveCorpBootSplash(progress, statusText)
+local function drawCaveCorpBootSplash(progress, statusText, fullDraw)
     local w, h = term.getSize()
-    term.setBackgroundColor(colors.black)
-    term.clear()
     local logoW = 10
     local logoH = 5
     local startX = math.max(1, math.floor((w - logoW) / 2) + 1)
     local startY = math.max(2, math.floor((h - 12) / 2))
+    local brandY = startY + logoH + 1
+    local subY = brandY + 1
 
-    for ty = 0, logoH - 1 do
-        local py = ty * 3 + 1
-        local r1 = CAVECORP_BOOT_LOGO[py] or ""
-        local r2 = CAVECORP_BOOT_LOGO[py + 1] or ""
-        local r3 = CAVECORP_BOOT_LOGO[py + 2] or ""
-        local chars, fgs, bgs = {}, {}, {}
-        for tx = 0, logoW - 1 do
-            local px = tx * 2 + 1
-            local p = {
-                r1:sub(px, px), r1:sub(px + 1, px + 1),
-                r2:sub(px, px), r2:sub(px + 1, px + 1),
-                r3:sub(px, px), r3:sub(px + 1, px + 1),
-            }
-            local fgCh = "."
-            for i = 1, 6 do
-                if p[i] ~= "." then fgCh = p[i]; break end
-            end
-            local mask = 0
-            local bits = { 1, 2, 4, 8, 16, 32 }
-            for i = 1, 6 do
-                if p[i] == fgCh then mask = mask + bits[i] end
-            end
-            local cChar, cFg, cBg
-            if mask >= 32 then
-                cChar = string.char(128 + (63 - mask))
-                cFg = "."
-                cBg = fgCh
-            else
-                cChar = string.char(128 + mask)
-                cFg = fgCh
-                cBg = "."
+    if fullDraw ~= false then
+        term.setBackgroundColor(colors.black)
+        term.clear()
+
+        for ty = 0, logoH - 1 do
+            local py = ty * 3 + 1
+            local r1 = CAVECORP_BOOT_LOGO[py] or ""
+            local r2 = CAVECORP_BOOT_LOGO[py + 1] or ""
+            local r3 = CAVECORP_BOOT_LOGO[py + 2] or ""
+            local chars, fgs, bgs = {}, {}, {}
+            for tx = 0, logoW - 1 do
+                local px = tx * 2 + 1
+                local p = {
+                    r1:sub(px, px), r1:sub(px + 1, px + 1),
+                    r2:sub(px, px), r2:sub(px + 1, px + 1),
+                    r3:sub(px, px), r3:sub(px + 1, px + 1),
+                }
+                local fgCh = "."
+                for i = 1, 6 do
+                    if p[i] ~= "." then fgCh = p[i]; break end
+                end
+                local mask = 0
+                local bits = { 1, 2, 4, 8, 16, 32 }
+                for i = 1, 6 do
+                    if p[i] == fgCh then mask = mask + bits[i] end
+                end
+                local cChar, cFg, cBg
+                if mask >= 32 then
+                    cChar = string.char(128 + (63 - mask))
+                    cFg = "."
+                    cBg = fgCh
+                else
+                    cChar = string.char(128 + mask)
+                    cFg = fgCh
+                    cBg = "."
+                end
+                if term.blit then
+                    chars[tx + 1] = cChar
+                    fgs[tx + 1] = bootLogoBlit(cFg)
+                    bgs[tx + 1] = bootLogoBlit(cBg)
+                else
+                    term.setCursorPos(startX + tx, startY + ty)
+                    term.setTextColor(bootLogoColor(cFg))
+                    term.setBackgroundColor(bootLogoColor(cBg))
+                    term.write(cChar)
+                end
             end
             if term.blit then
-                chars[tx + 1] = cChar
-                fgs[tx + 1] = bootLogoBlit(cFg)
-                bgs[tx + 1] = bootLogoBlit(cBg)
-            else
-                term.setCursorPos(startX + tx, startY + ty)
-                term.setTextColor(bootLogoColor(cFg))
-                term.setBackgroundColor(bootLogoColor(cBg))
-                term.write(cChar)
+                term.setCursorPos(startX, startY + ty)
+                term.blit(table.concat(chars), table.concat(fgs), table.concat(bgs))
             end
         end
-        if term.blit then
-            term.setCursorPos(startX, startY + ty)
-            term.blit(table.concat(chars), table.concat(fgs), table.concat(bgs))
+
+        local leftTxt = "C A V E "
+        local rightTxt = " C O R P"
+        local brandX = math.max(1, math.floor((w - (#leftTxt + #rightTxt)) / 2) + 1)
+        if brandY <= h then
+            term.setCursorPos(brandX, brandY)
+            term.setBackgroundColor(colors.black)
+            term.setTextColor(colors.white)
+            term.write(leftTxt)
+            term.setTextColor(colors.yellow)
+            term.write(rightTxt)
         end
-    end
 
-    local brandY = startY + logoH + 1
-    local leftTxt = "C A V E "
-    local rightTxt = " C O R P"
-    local brandX = math.max(1, math.floor((w - (#leftTxt + #rightTxt)) / 2) + 1)
-    if brandY <= h then
-        term.setCursorPos(brandX, brandY)
-        term.setBackgroundColor(colors.black)
-        term.setTextColor(colors.white)
-        term.write(leftTxt)
-        term.setTextColor(colors.yellow)
-        term.write(rightTxt)
-    end
-
-    local subY = brandY + 1
-    local subTxt = "CaveOS v" .. tostring(config.version)
-    if subY <= h then
-        term.setCursorPos(math.max(1, math.floor((w - #subTxt) / 2) + 1), subY)
-        term.setBackgroundColor(colors.black)
-        term.setTextColor(colors.lightGray)
-        term.write(subTxt)
+        local subTxt = "CaveOS v" .. tostring(config.version)
+        if subY <= h then
+            term.setCursorPos(math.max(1, math.floor((w - #subTxt) / 2) + 1), subY)
+            term.setBackgroundColor(colors.black)
+            term.setTextColor(colors.lightGray)
+            term.write(subTxt)
+        end
     end
 
     local barW = math.min(18, math.max(10, w - 8))
@@ -1059,12 +1075,16 @@ local function drawCaveCorpBootSplash(progress, statusText)
         end
     end
 
-    if statusText and statusText ~= "" and h >= 2 then
-        local st = statusText:sub(1, w - 2)
-        term.setCursorPos(math.max(1, math.floor((w - #st) / 2) + 1), h)
+    if h >= 2 then
+        term.setCursorPos(1, h)
         term.setBackgroundColor(colors.black)
-        term.setTextColor(colors.lightGray)
-        term.write(st)
+        term.write(string.rep(" ", w))
+        if statusText and statusText ~= "" then
+            local st = statusText:sub(1, w - 2)
+            term.setCursorPos(math.max(1, math.floor((w - #st) / 2) + 1), h)
+            term.setTextColor(colors.lightGray)
+            term.write(st)
+        end
     end
 end
 
@@ -1076,13 +1096,16 @@ function CaveOS.run()
     local currentShopkeep = (roleMatchesUser and (settings.cachedShopkeep == true or currentRole == "owner")) and true or false
     local theme = Themes.load(settings.themeName)
     Themes.apply(term, theme, settings.paletteRemapping)
-    drawCaveCorpBootSplash(0.55, "Starting CaveOS...")
+    drawCaveCorpBootSplash(0.55, "Starting CaveOS...", true)
+    local splashActive = true
 
     -- Zero-config first-run setup: ask for username + password once per device.
     if not settings.firstRunDone or settings.username == "" then
+        splashActive = false
         SettingsUI.promptUsername(settings, theme, "Welcome to CaveOS")
     end
     if not settings.authToken or settings.authToken == "" then
+        splashActive = false
         SettingsUI.promptPassword(settings, theme, "Set Password", "Protects " .. settings.username)
     end
     myLower = tostring(settings.username or ""):lower()
@@ -1090,18 +1113,19 @@ function CaveOS.run()
     currentRole = (roleMatchesUser and (settings.cachedRole == "owner" or settings.cachedRole == "admin")) and settings.cachedRole or "player"
     currentShopkeep = (roleMatchesUser and (settings.cachedShopkeep == true or currentRole == "owner")) and true or false
 
-    drawCaveCorpBootSplash(0.72, "Connecting...")
+    drawCaveCorpBootSplash(0.72, "Connecting...", not splashActive)
+    splashActive = true
     Transport.openWireless()
     -- Boot GPS & message notification presence immediately on phone startup.
     pcall(GpsClient.pingPresence, settings)
     pcall(GpsClient.pushBackgroundFix, settings, 1.0)
 
     if settings.autoUpdate ~= false then
-        drawCaveCorpBootSplash(0.88, "Checking updates...")
+        drawCaveCorpBootSplash(0.88, "Checking updates...", false)
         pcall(Updater.autoCheckAndUpdate, "pocket", false)
         Themes.apply(term, theme, settings.paletteRemapping)
     end
-    drawCaveCorpBootSplash(1.0, "Ready")
+    drawCaveCorpBootSplash(1.0, "Ready", false)
 
     local function runModule(title, modName, fn)
         runSandboxed(title, function()
@@ -1185,54 +1209,63 @@ function CaveOS.run()
     end
 
     local function drawFolderScreen(folder, fApps, fPage, fSelIdx, fTotalPages)
-        local w, h = term.getSize()
-        term.setBackgroundColor(theme.interface.background)
-        term.clear()
-        term.setCursorPos(1, 1)
-        term.setBackgroundColor(folder.bg or theme.interface.panel)
-        term.setTextColor(folder.fg or colors.white)
-        local hdr = " " .. tostring(folder.label or "Folder") .. " "
-        term.write(hdr .. string.rep(" ", math.max(0, w - #hdr - 5)))
-        term.setBackgroundColor(colors.red)
-        term.setTextColor(colors.white)
-        term.write(" X  ")
-        writePad(2, " " .. tostring(#fApps) .. " apps  (Esc/Back)", theme.interface.muted, theme.interface.background)
+        Storage.drawBuffered(term, homeBuf, function()
+            local w, h = term.getSize()
+            term.setBackgroundColor(theme.interface.background)
+            term.clear()
+            term.setCursorPos(1, 1)
+            term.setBackgroundColor(folder.bg or theme.interface.panel)
+            term.setTextColor(folder.fg or colors.white)
+            local hdr = " " .. tostring(folder.label or "Folder") .. " "
+            term.write(hdr .. string.rep(" ", math.max(0, w - #hdr - 4)))
+            term.setBackgroundColor(colors.red)
+            term.setTextColor(colors.white)
+            term.write("  X ")
 
-        local startIdx = (fPage - 1) * PER_PAGE + 1
-        for slot = 0, PER_PAGE - 1 do
-            local idx = startIdx + slot
-            local app = fApps[idx]
-            if not app then break end
-            local col = slot % 3
-            local row = math.floor(slot / 3)
-            local x = TILE_XS[col + 1]
-            local y = TILE_YS[row + 1]
-            local isSel = (idx == fSelIdx)
-            drawPixelTile(x, y, app.fg, app.bg, app.art)
-            if isSel then
-                term.setBackgroundColor(theme.interface.background)
-                term.setTextColor(theme.interface.accent)
-                term.setCursorPos(x - 1, y + 1); term.write(">")
-                term.setCursorPos(x + TILE_W, y + 1); term.write("<")
+            local countLeft = " " .. tostring(#fApps) .. " apps"
+            local escRight = "Esc/Back "
+            local subPad = math.max(1, w - #countLeft - #escRight)
+            writePad(2, countLeft .. string.rep(" ", subPad) .. escRight, theme.interface.muted, theme.interface.background)
+
+            local startIdx = (fPage - 1) * PER_PAGE + 1
+            for slot = 0, PER_PAGE - 1 do
+                local idx = startIdx + slot
+                local app = fApps[idx]
+                if not app then break end
+                local col = slot % 3
+                local row = math.floor(slot / 3)
+                local x = TILE_XS[col + 1]
+                local y = TILE_YS[row + 1]
+                local isSel = (idx == fSelIdx)
+                drawPixelTile(x, y, app.fg, app.bg, app.art)
+                if isSel then
+                    term.setBackgroundColor(theme.interface.background)
+                    term.setTextColor(theme.interface.accent)
+                    term.setCursorPos(x - 1, y + 1); term.write(">")
+                    term.setCursorPos(x + TILE_W, y + 1); term.write("<")
+                end
+                term.setCursorPos(x - 1, y + TILE_H)
+                term.setBackgroundColor(isSel and theme.interface.accent or theme.interface.background)
+                term.setTextColor(isSel and colors.black or theme.interface.text)
+                term.write(centerText(app.label, TILE_W + 2))
             end
-            term.setCursorPos(x - 1, y + TILE_H)
-            term.setBackgroundColor(isSel and theme.interface.accent or theme.interface.background)
-            term.setTextColor(isSel and colors.black or theme.interface.text)
-            term.write(centerText(app.label, TILE_W + 2))
-        end
 
-        local dots = ""
-        for p = 1, fTotalPages do
-            dots = dots .. (p == fPage and "*" or "o") .. (p < fTotalPages and " " or "")
-        end
-        writePad(16, centerText(dots, w), theme.interface.accent, theme.interface.background)
-        local sel = fApps[fSelIdx]
-        if sel then
-            writePad(18, centerText(sel.hint, w), theme.interface.muted, theme.interface.background)
-        end
-        writePad(19, " <BACK>            " .. (fTotalPages > 1 and "<PG>" or "    "), theme.interface.accent, theme.interface.panel)
-        writePad(20, "  1-6/Tap/Ent     B=Back", theme.interface.muted, theme.interface.panel)
-        Notify.drawBanner(term, theme)
+            local dots = ""
+            for p = 1, fTotalPages do
+                dots = dots .. (p == fPage and "*" or "o") .. (p < fTotalPages and " " or "")
+            end
+            writePad(16, centerText(dots, w), theme.interface.accent, theme.interface.background)
+            local sel = fApps[fSelIdx]
+            if sel then
+                writePad(18, centerText(sel.hint, w), theme.interface.muted, theme.interface.background)
+            end
+            local pgTag = (fTotalPages > 1) and ("<PG " .. fPage .. "/" .. fTotalPages .. ">") or "    "
+            local backLeft = " [< BACK]"
+            local dockPad = math.max(1, w - #backLeft - #pgTag - 1)
+            writePad(19, backLeft .. string.rep(" ", dockPad) .. pgTag .. " ", theme.interface.accent, theme.interface.panel)
+            writePad(20, "  1-6/Tap/Ent     B=Back", theme.interface.muted, theme.interface.panel)
+            Notify.drawBanner(term, theme)
+        end)
     end
 
     local shouldExit = false
@@ -1242,11 +1275,15 @@ function CaveOS.run()
         if #fApps == 0 then return nil end
         local fPage, fSelIdx = 1, 1
         local fTotalPages = math.max(1, math.ceil(#fApps / PER_PAGE))
+        local needsDraw = true
         while not shouldExit do
-            drawFolderScreen(folder, fApps, fPage, fSelIdx, fTotalPages)
+            if needsDraw then
+                drawFolderScreen(folder, fApps, fPage, fSelIdx, fTotalPages)
+                needsDraw = false
+            end
             local ev, a, b, c = os.pullEvent()
             if ev == "cave_notify" or ev == "cave_notify_expire" then
-                -- redraw
+                needsDraw = true
             elseif ev == "cave_role_changed" then
                 return nil
             elseif ev == "mouse_scroll" then
@@ -1257,6 +1294,7 @@ function CaveOS.run()
                         fPage = (fPage > 1) and (fPage - 1) or fTotalPages
                     end
                     fSelIdx = (fPage - 1) * PER_PAGE + 1
+                    needsDraw = true
                 end
             elseif ev == "char" then
                 local ch = tostring(a):lower()
@@ -1268,15 +1306,23 @@ function CaveOS.run()
                 elseif ch == "d" then
                     fSelIdx = (fSelIdx < #fApps) and (fSelIdx + 1) or 1
                     fPage = math.ceil(fSelIdx / PER_PAGE)
+                    needsDraw = true
                 elseif ch == "a" then
                     fSelIdx = (fSelIdx > 1) and (fSelIdx - 1) or #fApps
                     fPage = math.ceil(fSelIdx / PER_PAGE)
+                    needsDraw = true
                 elseif ch == "s" then
                     local t = fSelIdx + 3
-                    if t <= math.min(#fApps, startIdx + PER_PAGE - 1) then fSelIdx = t end
+                    if t <= math.min(#fApps, startIdx + PER_PAGE - 1) then
+                        fSelIdx = t
+                        needsDraw = true
+                    end
                 elseif ch == "w" then
                     local t = fSelIdx - 3
-                    if t >= startIdx then fSelIdx = t end
+                    if t >= startIdx then
+                        fSelIdx = t
+                        needsDraw = true
+                    end
                 elseif ch == "b" or ch == "q" then
                     return nil
                 end
@@ -1285,18 +1331,29 @@ function CaveOS.run()
                 if a == keys.right then
                     fSelIdx = (fSelIdx < #fApps) and (fSelIdx + 1) or 1
                     fPage = math.ceil(fSelIdx / PER_PAGE)
+                    needsDraw = true
                 elseif a == keys.left then
                     fSelIdx = (fSelIdx > 1) and (fSelIdx - 1) or #fApps
                     fPage = math.ceil(fSelIdx / PER_PAGE)
+                    needsDraw = true
                 elseif a == keys.down then
                     local t = fSelIdx + 3
-                    if t <= math.min(#fApps, startIdx + PER_PAGE - 1) then fSelIdx = t end
+                    if t <= math.min(#fApps, startIdx + PER_PAGE - 1) then
+                        fSelIdx = t
+                        needsDraw = true
+                    end
                 elseif a == keys.up then
                     local t = fSelIdx - 3
-                    if t >= startIdx then fSelIdx = t end
+                    if t >= startIdx then
+                        fSelIdx = t
+                        needsDraw = true
+                    end
                 elseif a == keys.tab then
-                    fPage = (fPage % fTotalPages) + 1
-                    fSelIdx = (fPage - 1) * PER_PAGE + 1
+                    if fTotalPages > 1 then
+                        fPage = (fPage % fTotalPages) + 1
+                        fSelIdx = (fPage - 1) * PER_PAGE + 1
+                        needsDraw = true
+                    end
                 elseif a == keys.enter then
                     return fApps[fSelIdx]
                 elseif a == keys.backspace or a == keys.escape then
@@ -1309,7 +1366,7 @@ function CaveOS.run()
                     Notify.setPendingOpenThread(nInfo)
                     return { id = "messages", label = "Msgs" }
                 elseif nAct == "dismissed" then
-                    -- redrawn
+                    needsDraw = true
                 elseif c == 1 and b >= sw - 4 then
                     return nil
                 elseif (c == 19 or c == 20) and b <= 10 then
@@ -1317,6 +1374,7 @@ function CaveOS.run()
                 elseif (c == 19 and b >= 18 and fTotalPages > 1) or (c == 16 and fTotalPages > 1) then
                     fPage = (fPage % fTotalPages) + 1
                     fSelIdx = (fPage - 1) * PER_PAGE + 1
+                    needsDraw = true
                 else
                     local hit = hitTestGrid(b, c, fPage, #fApps)
                     if hit then
@@ -1371,15 +1429,19 @@ function CaveOS.run()
                     if curUnread ~= lastUnread then
                         needsDraw = true
                     elseif curClk ~= lastClk or curSig ~= lastSig then
-                        lastClk, lastSig, lastUnread = drawStatusBar(theme, settings, hasGps)
-                        Notify.drawBanner(term, theme)
+                        if not Notify.getActive() then
+                            lastClk, lastSig, lastUnread = drawStatusBar(theme, settings, hasGps)
+                        else
+                            lastClk, lastSig, lastUnread = curClk, curSig, curUnread
+                        end
                     end
                 elseif ev == "cave_gps_refreshed" then
                     local newGps = (GpsClient.getLastFix() ~= nil)
                     if newGps ~= hasGps then
                         hasGps = newGps
-                        lastClk, lastSig, lastUnread = drawStatusBar(theme, settings, hasGps)
-                        Notify.drawBanner(term, theme)
+                        if not Notify.getActive() then
+                            lastClk, lastSig, lastUnread = drawStatusBar(theme, settings, hasGps)
+                        end
                     end
                 elseif ev == "cave_role_changed" then
                     allIcons = buildIconList(currentRole, currentShopkeep)

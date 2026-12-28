@@ -95,87 +95,90 @@ local function logoColor(ch)
     return colors.black
 end
 
-local function drawCaveCorpSplash(progress, note)
+local function drawCaveCorpSplash(progress, note, fullDraw)
     local w, h = term.getSize()
-    term.setBackgroundColor(colors.black)
-    term.clear()
     local logoW = 10
     local logoH = 5
     local startX = math.max(1, math.floor((w - logoW) / 2) + 1)
     local startY = math.max(2, math.floor((h - 12) / 2))
+    local brandY = startY + logoH + 1
+    local subY = brandY + 1
 
-    for ty = 0, logoH - 1 do
-        local py = ty * 3 + 1
-        local r1 = CAVECORP_LOGO[py] or ""
-        local r2 = CAVECORP_LOGO[py + 1] or ""
-        local r3 = CAVECORP_LOGO[py + 2] or ""
-        local chars = {}
-        local fgs = {}
-        local bgs = {}
-        for tx = 0, logoW - 1 do
-            local px = tx * 2 + 1
-            local p = {
-                r1:sub(px, px), r1:sub(px + 1, px + 1),
-                r2:sub(px, px), r2:sub(px + 1, px + 1),
-                r3:sub(px, px), r3:sub(px + 1, px + 1),
-            }
-            local fgCh = "."
-            for i = 1, 6 do
-                if p[i] ~= "." then fgCh = p[i]; break end
-            end
-            local mask = 0
-            local bits = { 1, 2, 4, 8, 16, 32 }
-            for i = 1, 6 do
-                if p[i] == fgCh then mask = mask + bits[i] end
-            end
-            local cChar, cFg, cBg
-            if mask >= 32 then
-                cChar = string.char(128 + (63 - mask))
-                cFg = "."
-                cBg = fgCh
-            else
-                cChar = string.char(128 + mask)
-                cFg = fgCh
-                cBg = "."
+    if fullDraw ~= false then
+        term.setBackgroundColor(colors.black)
+        term.clear()
+
+        for ty = 0, logoH - 1 do
+            local py = ty * 3 + 1
+            local r1 = CAVECORP_LOGO[py] or ""
+            local r2 = CAVECORP_LOGO[py + 1] or ""
+            local r3 = CAVECORP_LOGO[py + 2] or ""
+            local chars = {}
+            local fgs = {}
+            local bgs = {}
+            for tx = 0, logoW - 1 do
+                local px = tx * 2 + 1
+                local p = {
+                    r1:sub(px, px), r1:sub(px + 1, px + 1),
+                    r2:sub(px, px), r2:sub(px + 1, px + 1),
+                    r3:sub(px, px), r3:sub(px + 1, px + 1),
+                }
+                local fgCh = "."
+                for i = 1, 6 do
+                    if p[i] ~= "." then fgCh = p[i]; break end
+                end
+                local mask = 0
+                local bits = { 1, 2, 4, 8, 16, 32 }
+                for i = 1, 6 do
+                    if p[i] == fgCh then mask = mask + bits[i] end
+                end
+                local cChar, cFg, cBg
+                if mask >= 32 then
+                    cChar = string.char(128 + (63 - mask))
+                    cFg = "."
+                    cBg = fgCh
+                else
+                    cChar = string.char(128 + mask)
+                    cFg = fgCh
+                    cBg = "."
+                end
+                if term.blit then
+                    chars[tx + 1] = cChar
+                    fgs[tx + 1] = logoBlitChar(cFg)
+                    bgs[tx + 1] = logoBlitChar(cBg)
+                else
+                    term.setCursorPos(startX + tx, startY + ty)
+                    term.setTextColor(logoColor(cFg))
+                    term.setBackgroundColor(logoColor(cBg))
+                    term.write(cChar)
+                end
             end
             if term.blit then
-                chars[tx + 1] = cChar
-                fgs[tx + 1] = logoBlitChar(cFg)
-                bgs[tx + 1] = logoBlitChar(cBg)
-            else
-                term.setCursorPos(startX + tx, startY + ty)
-                term.setTextColor(logoColor(cFg))
-                term.setBackgroundColor(logoColor(cBg))
-                term.write(cChar)
+                term.setCursorPos(startX, startY + ty)
+                term.blit(table.concat(chars), table.concat(fgs), table.concat(bgs))
             end
         end
-        if term.blit then
-            term.setCursorPos(startX, startY + ty)
-            term.blit(table.concat(chars), table.concat(fgs), table.concat(bgs))
+
+        local leftTxt = "C A V E "
+        local rightTxt = " C O R P"
+        local totalBrand = #leftTxt + #rightTxt
+        local brandX = math.max(1, math.floor((w - totalBrand) / 2) + 1)
+        if brandY <= h then
+            term.setCursorPos(brandX, brandY)
+            term.setBackgroundColor(colors.black)
+            term.setTextColor(colors.white)
+            term.write(leftTxt)
+            term.setTextColor(colors.yellow)
+            term.write(rightTxt)
         end
-    end
 
-    local brandY = startY + logoH + 1
-    local leftTxt = "C A V E "
-    local rightTxt = " C O R P"
-    local totalBrand = #leftTxt + #rightTxt
-    local brandX = math.max(1, math.floor((w - totalBrand) / 2) + 1)
-    if brandY <= h then
-        term.setCursorPos(brandX, brandY)
-        term.setBackgroundColor(colors.black)
-        term.setTextColor(colors.white)
-        term.write(leftTxt)
-        term.setTextColor(colors.yellow)
-        term.write(rightTxt)
-    end
-
-    local subY = brandY + 1
-    local subTxt = "CaveOS"
-    if subY <= h then
-        term.setCursorPos(math.max(1, math.floor((w - #subTxt) / 2) + 1), subY)
-        term.setBackgroundColor(colors.black)
-        term.setTextColor(colors.lightGray)
-        term.write(subTxt)
+        local subTxt = "CaveOS"
+        if subY <= h then
+            term.setCursorPos(math.max(1, math.floor((w - #subTxt) / 2) + 1), subY)
+            term.setBackgroundColor(colors.black)
+            term.setTextColor(colors.lightGray)
+            term.write(subTxt)
+        end
     end
 
     local barW = math.min(18, math.max(10, w - 8))
@@ -194,12 +197,16 @@ local function drawCaveCorpSplash(progress, note)
         end
     end
 
-    if note and note ~= "" and h >= 2 then
-        local nt = note:sub(1, w - 2)
-        term.setCursorPos(math.max(1, math.floor((w - #nt) / 2) + 1), h)
+    if h >= 2 then
+        term.setCursorPos(1, h)
         term.setBackgroundColor(colors.black)
-        term.setTextColor(colors.gray)
-        term.write(nt)
+        term.write(string.rep(" ", w))
+        if note and note ~= "" then
+            local nt = note:sub(1, w - 2)
+            term.setCursorPos(math.max(1, math.floor((w - #nt) / 2) + 1), h)
+            term.setTextColor(colors.gray)
+            term.write(nt)
+        end
     end
 end
 
@@ -208,7 +215,7 @@ if isPhone and isColor then
     local step = 0
     local steps = 6
     local stepSec = (totalMs / steps) / 1000
-    drawCaveCorpSplash(0.08, "Esc: CraftOS shell")
+    drawCaveCorpSplash(0.08, "Esc: CraftOS shell", true)
     local stepTimer = os.startTimer(stepSec)
     while true do
         local ev, a = os.pullEvent()
@@ -222,10 +229,10 @@ if isPhone and isColor then
         elseif ev == "timer" and a == stepTimer then
             step = step + 1
             if step >= steps then
-                drawCaveCorpSplash(0.50, "Starting CaveOS...")
+                drawCaveCorpSplash(0.50, "Starting CaveOS...", false)
                 break
             end
-            drawCaveCorpSplash(0.08 + (0.42 * (step / steps)), "Esc: CraftOS shell")
+            drawCaveCorpSplash(0.08 + (0.42 * (step / steps)), "Esc: CraftOS shell", false)
             stepTimer = os.startTimer(stepSec)
         end
     end

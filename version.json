@@ -1,9 +1,9 @@
 {
-  "version": "2.1.29",
+  "version": "2.1.30",
   "baseUrl": "https://raw.githubusercontent.com/GraniteBlock/caveos/main",
   "files": {
     "install.lua": {
-      "hash": "528a32f8",
+      "hash": "1143f853",
       "targets": [
         "full",
         "server",
@@ -12,7 +12,7 @@
       "bytes": 27850
     },
     "cave/shared/config.lua": {
-      "hash": "7ebe8ac8",
+      "hash": "2c88b267",
       "targets": [
         "full",
         "server",
@@ -21,13 +21,13 @@
       "bytes": 5362
     },
     "cave/shared/storage.lua": {
-      "hash": "281b7778",
+      "hash": "79883f9f",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 11407
+      "bytes": 13172
     },
     "cave/shared/auth.lua": {
       "hash": "3c8fb766",
@@ -278,12 +278,12 @@
       "bytes": 12291
     },
     "cave/os/os.lua": {
-      "hash": "24892ea9",
+      "hash": "172f3dde",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 61355
+      "bytes": 64241
     },
     "cave/chess/client_net.lua": {
       "hash": "14fb472d",
@@ -351,12 +351,12 @@
       "bytes": 20827
     },
     "cave/apps/messages.lua": {
-      "hash": "268f75a4",
+      "hash": "19780d28",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 46320
+      "bytes": 49383
     },
     "cave/apps/gps.lua": {
       "hash": "4ffaf507",
@@ -591,12 +591,12 @@
       "bytes": 39671
     },
     "cave/desktop/os.lua": {
-      "hash": "76656b9f",
+      "hash": "3b9228eb",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 30798
+      "bytes": 33009
     },
     "cave/apps/uno.lua": {
       "hash": "7acdfbea",
@@ -647,12 +647,12 @@
       "bytes": 10482
     },
     "cave/apps/music.lua": {
-      "hash": "5bd7a634",
+      "hash": "31664d45",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 130236
+      "bytes": 134574
     },
     "cave/server/music_box.lua": {
       "hash": "129f9c1a",
@@ -671,13 +671,13 @@
       "bytes": 57149
     },
     "startup.lua": {
-      "hash": "122c69bb",
+      "hash": "48dc92b6",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 9505
+      "bytes": 9969
     },
     "apps.json": {
       "hash": "79b5692d",

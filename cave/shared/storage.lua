@@ -349,4 +349,50 @@ function Storage.waitAnyKey()
     end
 end
 
+-- Off-screen double-buffered renderer using CC:Tweaked window.create() so full-screen redraws flush atomically with zero flicker.
+function Storage.drawBuffered(parentTerm, cache, drawFn)
+    local target = parentTerm
+    if not target or target == term then
+        target = (term and term.current) and term.current() or term
+    end
+    if not window or not window.create or not term or not term.redirect or not term.current or not target or not target.getSize then
+        return drawFn()
+    end
+    local w, h = target.getSize()
+    local buf = (type(cache) == "table") and cache.buf or nil
+    if not buf or cache.target ~= target or cache.w ~= w or cache.h ~= h then
+        local okBuf, created = pcall(window.create, target, 1, 1, w, h, false)
+        if not okBuf or not created then
+            return drawFn()
+        end
+        buf = created
+        if type(cache) == "table" then
+            cache.buf = buf
+            cache.target = target
+            cache.w = w
+            cache.h = h
+        end
+    end
+    pcall(buf.setVisible, false)
+    if target.getPaletteColor and buf.getPaletteColor and buf.setPaletteColor then
+        for i = 0, 15 do
+            local col = 2 ^ i
+            local ok1, tr, tg, tb = pcall(target.getPaletteColor, col)
+            local ok2, br, bg, bb = pcall(buf.getPaletteColor, col)
+            if ok1 and ok2 and tr ~= nil and (tr ~= br or tg ~= bg or tb ~= bb) then
+                pcall(buf.setPaletteColor, col, tr, tg, tb)
+            end
+        end
+    end
+    local prev = term.redirect(buf)
+    local ok, r1, r2, r3, r4 = pcall(drawFn)
+    term.redirect(prev)
+    pcall(buf.setVisible, true)
+    pcall(buf.setVisible, false)
+    if not ok then
+        error(r1, 0)
+    end
+    return r1, r2, r3, r4
+end
+
 return Storage

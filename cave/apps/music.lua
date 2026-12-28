@@ -484,6 +484,7 @@ function MusicApp.run(settings, theme)
     }
 
     local hits = {}
+    local uiBuf = {}
     local running = true
     local animTimer = nil
     local handleBgEvent
@@ -1285,41 +1286,48 @@ function MusicApp.run(settings, theme)
         local w, h = term.getSize()
         local val = tostring(defaultVal or "")
         local cursor = #val
-        local blinkOn = true
-        local blinkTimer = os.startTimer(0.4)
+        local needsRedraw = true
         Notify.setInputBusy(true)
-        local function redraw()
-            term.setCursorBlink(false)
-            term.setBackgroundColor(th.bg)
-            term.clear()
-            fillLine(1, th.panel, th.accent, " " .. trunc(title, w - 2))
-            writeAt(2, 3, trunc(label, w - 2), th.text, th.bg)
-            if hint and hint ~= "" then
-                writeAt(2, 4, trunc(hint, w - 2), th.muted, th.bg)
-            end
-            local boxW = math.max(4, w - 2)
+        local function renderModal()
+            w, h = term.getSize()
+            local boxW = math.max(4, w - 4)
             local scrollX = math.max(0, cursor - boxW + 1)
-            local vis = val:sub(scrollX + 1, scrollX + boxW)
-            writeAt(2, 6, padRight(vis, boxW), th.text, th.panel)
-            fillLine(h, th.panel, th.muted, " Enter=OK  Esc/Tap=Cancel")
-            Notify.drawBanner(term, theme)
-            term.setCursorPos(2 + math.min(boxW - 1, cursor - scrollX), 6)
+            Storage.drawBuffered(term, uiBuf, function()
+                term.setBackgroundColor(th.bg)
+                term.clear()
+                fillLine(1, th.panel, th.accent, " " .. trunc(title, w - 2))
+                writeAt(2, 3, trunc(label, w - 2), th.text, th.bg)
+                if hint and hint ~= "" then
+                    writeAt(2, 4, trunc(hint, w - 2), th.muted, th.bg)
+                end
+                local vis = val:sub(scrollX + 1, scrollX + boxW)
+                writeAt(2, 6, ">", th.accent, th.panel)
+                writeAt(3, 6, padRight(vis, boxW), th.text, th.panel)
+                fillLine(h, th.panel, th.muted, " Enter=OK  Esc/Tap=Cancel")
+                Notify.drawBanner(term, theme)
+            end)
+            term.setCursorPos(3 + math.min(boxW - 1, cursor - scrollX), 6)
             term.setTextColor(th.text)
             term.setBackgroundColor(th.panel)
-            term.setCursorBlink(blinkOn)
+            term.setCursorBlink(true)
         end
         local res = nil
         while true do
             ensureAnimTimer()
-            redraw()
+            if needsRedraw then
+                renderModal()
+                needsRedraw = false
+            end
             local ev, p1, p2, p3 = os.pullEvent()
             if ev == "char" then
                 val = val:sub(1, cursor) .. tostring(p1) .. val:sub(cursor + 1)
                 cursor = cursor + #tostring(p1)
+                needsRedraw = true
             elseif ev == "paste" then
                 local pasted = tostring(p1 or ""):gsub("[\r\n]+", " ")
                 val = val:sub(1, cursor) .. pasted .. val:sub(cursor + 1)
                 cursor = cursor + #pasted
+                needsRedraw = true
             elseif ev == "key" then
                 if p1 == keys.enter then
                     res = trim(val)
@@ -1331,29 +1339,32 @@ function MusicApp.run(settings, theme)
                     if cursor > 0 then
                         val = val:sub(1, cursor - 1) .. val:sub(cursor + 1)
                         cursor = cursor - 1
+                        needsRedraw = true
                     end
                 elseif p1 == keys.delete then
                     if cursor < #val then
                         val = val:sub(1, cursor) .. val:sub(cursor + 2)
+                        needsRedraw = true
                     end
                 elseif p1 == keys.left then
-                    cursor = math.max(0, cursor - 1)
+                    if cursor > 0 then cursor = cursor - 1; needsRedraw = true end
                 elseif p1 == keys.right then
-                    cursor = math.min(#val, cursor + 1)
+                    if cursor < #val then cursor = cursor + 1; needsRedraw = true end
                 elseif p1 == keys.home then
-                    cursor = 0
+                    if cursor ~= 0 then cursor = 0; needsRedraw = true end
                 elseif p1 == keys["end"] then
-                    cursor = #val
+                    if cursor ~= #val then cursor = #val; needsRedraw = true end
                 end
             elseif ev == "mouse_click" then
                 local nAct = Notify.handleClick(p1, p2, p3)
-                if not nAct and p3 == h then
+                if nAct == "dismissed" then
+                    needsRedraw = true
+                elseif not nAct and p3 == h then
                     res = nil
                     break
                 end
-            elseif ev == "timer" and p1 == blinkTimer then
-                blinkOn = not blinkOn
-                blinkTimer = os.startTimer(0.4)
+            elseif ev == "cave_notify" or ev == "cave_notify_expire" then
+                needsRedraw = true
             elseif handleBgEvent then
                 handleBgEvent(ev, p1, p2, p3)
             end
@@ -1366,31 +1377,44 @@ function MusicApp.run(settings, theme)
 
     local function chooseAction(title, subtitle, options)
         local w, h = term.getSize()
+        local needsRedraw = true
+        local rowHits = {}
+        local function renderMenu()
+            w, h = term.getSize()
+            rowHits = {}
+            Storage.drawBuffered(term, uiBuf, function()
+                term.setBackgroundColor(th.bg)
+                term.clear()
+                fillLine(1, th.panel, th.accent, " " .. trunc(title, w - 2))
+                if subtitle and subtitle ~= "" then
+                    writeAt(2, 3, trunc(subtitle, w - 2), th.muted, th.bg)
+                end
+                local startY = (subtitle and subtitle ~= "") and 5 or 3
+                for i = 1, #options do
+                    local y = startY + (i - 1) * 2
+                    if y >= h - 1 then break end
+                    local opt = options[i]
+                    local bg = opt.bg or th.panel
+                    local fg = opt.fg or th.text
+                    writeAt(2, y, padRight(" [" .. tostring(i) .. "] " .. opt.label, w - 2), fg, bg)
+                    rowHits[#rowHits + 1] = { y = y, val = opt.value }
+                end
+                fillLine(h, th.panel, th.muted, " [C/X] Cancel")
+                Notify.drawBanner(term, theme)
+            end)
+        end
         while true do
             ensureAnimTimer()
-            term.setBackgroundColor(th.bg)
-            term.clear()
-            fillLine(1, th.panel, th.accent, " " .. trunc(title, w - 2))
-            if subtitle and subtitle ~= "" then
-                writeAt(2, 3, trunc(subtitle, w - 2), th.muted, th.bg)
+            if needsRedraw then
+                renderMenu()
+                needsRedraw = false
             end
-            local rowHits = {}
-            local startY = (subtitle and subtitle ~= "") and 5 or 3
-            for i = 1, #options do
-                local y = startY + (i - 1) * 2
-                if y >= h - 1 then break end
-                local opt = options[i]
-                local bg = opt.bg or th.panel
-                local fg = opt.fg or th.text
-                writeAt(2, y, padRight(" [" .. tostring(i) .. "] " .. opt.label, w - 2), fg, bg)
-                rowHits[#rowHits + 1] = { y = y, val = opt.value }
-            end
-            fillLine(h, th.panel, th.muted, " [C/X] Cancel")
-            Notify.drawBanner(term, theme)
             local ev, p1, p2, p3 = os.pullEvent()
             if ev == "mouse_click" then
                 local nAct = Notify.handleClick(p1, p2, p3)
-                if not nAct then
+                if nAct == "dismissed" then
+                    needsRedraw = true
+                elseif not nAct then
                     if p3 == h then ensureAnimTimer(); return nil end
                     for i = 1, #rowHits do
                         if p3 == rowHits[i].y and p2 >= 2 and p2 <= w - 1 then
@@ -1406,6 +1430,8 @@ function MusicApp.run(settings, theme)
                 if num and options[num] then ensureAnimTimer(); return options[num].value end
             elseif ev == "key" then
                 if p1 == keys.backspace or p1 == keys.escape then ensureAnimTimer(); return nil end
+            elseif ev == "cave_notify" or ev == "cave_notify_expire" then
+                needsRedraw = true
             elseif handleBgEvent then
                 handleBgEvent(ev, p1, p2, p3)
             end
@@ -1995,17 +2021,19 @@ function MusicApp.run(settings, theme)
             { id = "songs", lbl = "Song" },
             { id = "playlists", lbl = "List" },
         }
-        local slot = math.max(5, math.floor((w - 2) / 4))
+        local avail = math.max(12, w - 2)
         local x = 2
         for i = 1, #tabs do
             local t = tabs[i]
             local active = (state.tab == t.id) or (state.tab == "playlist_view" and t.id == "playlists")
             local bg = active and th.accent or th.panel
             local fg = active and colors.black or th.text
-            local txt = padRight(" " .. t.lbl, slot - 1)
+            local nextX = 2 + math.floor((avail * i) / #tabs)
+            local cellW = math.max(4, nextX - x - (i < #tabs and 1 or 0))
+            local txt = padRight(" " .. t.lbl, cellW)
             writeAt(x, 2, txt, fg, bg)
             addHit(x, 2, #txt, 1, "tab", t.id)
-            x = x + slot
+            x = x + cellW + 1
         end
     end
 
@@ -2119,7 +2147,10 @@ function MusicApp.run(settings, theme)
             ratio = (elapsed % 30) / 30
         end
         local filled = math.floor(barW * ratio + 0.5)
-        writeAt(3, 12, string.rep("=", filled), state.bt and colors.cyan or th.accent, th.bg)
+        if filled > 0 then
+            local barDone = (st == "playing" or st == "paused") and (string.rep("=", math.max(0, filled - 1)) .. ">") or string.rep("=", filled)
+            writeAt(3, 12, barDone, state.bt and colors.cyan or th.accent, th.bg)
+        end
         writeAt(3 + filled, 12, string.rep("-", math.max(0, barW - filled)), th.panel, th.bg)
         writeAt(3, 13, fmtTime(elapsed), th.muted, th.bg)
         writeAt(w - #timeRight - 1, 13, timeRight, th.muted, th.bg)
@@ -2187,6 +2218,9 @@ function MusicApp.run(settings, theme)
         local listTop = 4
         local listBot = h - 3
         local visible = math.max(1, listBot - listTop + 1)
+        local maxScroll = math.max(0, #items - visible)
+        local hasScrollBar = (maxScroll > 0)
+        local rowW = hasScrollBar and (w - 3) or (w - 2)
 
         if #items == 0 then
             writeAt(2, listTop + 1, trunc(emptyHint, w - 2), th.muted, th.bg)
@@ -2194,16 +2228,34 @@ function MusicApp.run(settings, theme)
             state.selected = clamp(state.selected, 1, #items)
             if state.selected <= state.scroll then state.scroll = state.selected - 1 end
             if state.selected > state.scroll + visible then state.scroll = state.selected - visible end
-            state.scroll = clamp(state.scroll, 0, math.max(0, #items - visible))
+            state.scroll = clamp(state.scroll, 0, maxScroll)
 
             for i = 1, visible do
                 local idx = state.scroll + i
                 local y = listTop + i - 1
                 if idx <= #items then
                     local isSel = (idx == state.selected)
-                    local txt, fg, bg = renderRow(idx, items[idx], isSel, w - 2)
-                    writeAt(2, y, padRight(txt, w - 2), fg, bg)
-                    addHit(2, y, w - 2, 1, rowAction, idx)
+                    local txt, fg, bg = renderRow(idx, items[idx], isSel, rowW)
+                    writeAt(2, y, padRight(txt, rowW), fg, bg)
+                    addHit(2, y, rowW, 1, rowAction, idx)
+                end
+            end
+
+            if hasScrollBar then
+                local trackH = math.max(1, visible - 2)
+                local thumbPos = (trackH > 1) and math.floor((state.scroll / maxScroll) * (trackH - 1) + 0.5) or 0
+                for sy = listTop, listBot do
+                    if sy == listTop then
+                        writeAt(w, sy, "^", colors.black, state.scroll > 0 and th.accent or colors.gray)
+                        addHit(w, sy, 1, 1, "scroll_up")
+                    elseif sy == listBot then
+                        writeAt(w, sy, "v", colors.black, state.scroll < maxScroll and th.accent or colors.gray)
+                        addHit(w, sy, 1, 1, "scroll_dn")
+                    else
+                        local ti = sy - (listTop + 1)
+                        local isThumb = (ti == thumbPos)
+                        writeAt(w, sy, isThumb and "#" or "|", isThumb and colors.black or th.muted, isThumb and th.warn or colors.gray)
+                    end
                 end
             end
         end
@@ -2222,15 +2274,19 @@ function MusicApp.run(settings, theme)
     end
 
     local function draw()
-        local w, h = term.getSize()
-        hits = {}
-        term.setBackgroundColor(th.bg)
-        term.clear()
-        drawHeader(w)
-        drawTabs(w)
+        if state.tab == "playlist_view" and not getOpenPlaylist() then
+            state.tab = "playlists"
+        end
+        Storage.drawBuffered(term, uiBuf, function()
+            local w, h = term.getSize()
+            hits = {}
+            term.setBackgroundColor(th.bg)
+            term.clear()
+            drawHeader(w)
+            drawTabs(w)
 
-        if state.tab == "player" then
-            drawPlayer(w, h)
+            if state.tab == "player" then
+                drawPlayer(w, h)
         elseif state.tab == "queue" then
             local q = activeQueue()
             local qi = activeQIndex()
@@ -2400,8 +2456,9 @@ function MusicApp.run(settings, theme)
             )
         end
 
-        drawFooter(w, h)
-        Notify.drawBanner(term, theme)
+            drawFooter(w, h)
+            Notify.drawBanner(term, theme)
+        end)
     end
 
     -- ============================================================
@@ -3196,20 +3253,50 @@ function MusicApp.run(settings, theme)
     end
 
     local function runLoop()
+        local dirty = true
         while running do
             ensureAnimTimer()
-            draw()
+            if dirty then
+                draw()
+                dirty = false
+            end
             local ev, p1, p2, p3 = os.pullEvent()
+            local wasToast = (state.toast ~= "" and os.clock() < state.toastUntil)
 
             if handleBgEvent(ev, p1, p2, p3) then
-                -- handled in background event dispatcher
+                if ev == "timer" and p1 == animTimer then
+                    local st = activeStatus()
+                    if st == "playing" or st == "loading" then
+                        dirty = true
+                    elseif state.toast ~= "" and os.clock() >= state.toastUntil then
+                        state.toast = ""
+                        dirty = true
+                    end
+                elseif ev == "rednet_message" then
+                    if type(p2) == "table" and (p3 == BOX_PROTOCOL or p3 == SHARE_PROTOCOL or p3 == VAULT_PROTOCOL or p3 == config.network.hubProtocol) then
+                        dirty = true
+                    end
+                else
+                    dirty = true
+                end
+            elseif ev == "cave_notify" or ev == "cave_notify_expire" then
+                dirty = true
             elseif ev == "mouse_click" then
                 local nAct = Notify.handleClick(p1, p2, p3)
-                if not nAct then
+                if nAct == "dismissed" then
+                    dirty = true
+                elseif not nAct then
                     for i = #hits, 1, -1 do
                         local hb = hits[i]
                         if p2 >= hb.x and p2 < hb.x + hb.w and p3 >= hb.y and p3 < hb.y + hb.h then
-                            handleAction(hb.action, hb.data)
+                            if hb.action == "scroll_up" then
+                                state.selected = math.max(1, state.selected - 1)
+                            elseif hb.action == "scroll_dn" then
+                                state.selected = state.selected + 1
+                            else
+                                handleAction(hb.action, hb.data)
+                            end
+                            dirty = true
                             break
                         end
                     end
@@ -3221,8 +3308,10 @@ function MusicApp.run(settings, theme)
                 else
                     state.selected = math.max(1, state.selected + (p1 > 0 and 1 or -1))
                 end
+                dirty = true
 
             elseif ev == "key" then
+                dirty = true
                 if p1 == keys.space then
                     togglePlayPause()
                 elseif p1 == keys.up then
