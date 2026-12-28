@@ -6,6 +6,7 @@ local config = require("cave.shared.config")
 local Storage = require("cave.shared.storage")
 local Wordle = require("cave.shared.wordle")
 local ClientNet = require("cave.chess.client_net")
+local Crypto = require("cave.shared.crypto")
 
 local WordleUI = {}
 
@@ -156,10 +157,16 @@ function WordleUI.run(settings, theme)
         if state.status == "playing" or sharedFlag then return end
         local streakVal = (tab == "daily") and (state.stats and state.stats.dailyStreak) or (state.stats and state.stats.infStreak)
         local text = Wordle.formatShareText(tab, state.dateLabel, state.roundNumber, state.guesses or {}, state.status, streakVal)
-        ClientNet.send(net, "msg_send", { threadID = "global", text = text })
-        sharedFlag = true
-        feedbackIsErr = false
-        feedback = " Shared to Everyone!"
+        local ct = Crypto.encrypt(Crypto.globalRoomKeyHex(), text, "global")
+        if ct then
+            ClientNet.send(net, "msg_send", { threadID = "global", text = ct })
+            sharedFlag = true
+            feedbackIsErr = false
+            feedback = " Shared to Everyone!"
+        else
+            feedbackIsErr = true
+            feedback = " Encrypt error"
+        end
     end
 
     local function drawHeader(w)

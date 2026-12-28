@@ -6,6 +6,7 @@
 local ClientNet = require("cave.chess.client_net")
 local Storage = require("cave.shared.storage")
 local Notify = require("cave.os.notify")
+local Crypto = require("cave.shared.crypto")
 
 local SketchApp = {}
 
@@ -120,19 +121,54 @@ local function sendDoodleToChat(settings, theme, encoded)
     if not ClientNet.ensureModem() then return "No Ender Modem" end
     local ok, err = ClientNet.connectAndJoin(net, settings.username, 4, settings.authToken)
     if not ok then return tostring(err or "Hub offline") end
-    local payload = { text = encoded }
+    local ks = Crypto.loadOrCreateKeys()
+    ks.owner = net.username
+    ClientNet.send(net, "chat_pubkey_set", { pubKey = ks.pubHex })
+
+    local payload = {}
+    local encKey = nil
+    local tid = "global"
     if target:lower() == "all" or target:lower() == "everyone" then
+        tid = "global"
         payload.threadID = "global"
+        encKey = Crypto.globalRoomKeyHex()
     else
         payload.peer = target
         local a = settings.username:lower()
         local b = target:lower()
-        payload.threadID = (a <= b) and ("dm:" .. a .. ":" .. b) or ("dm:" .. b .. ":" .. a)
+        tid = (a <= b) and ("dm:" .. a .. ":" .. b) or ("dm:" .. b .. ":" .. a)
+        payload.threadID = tid
+        local okReq, reqId = ClientNet.send(net, "chat_pubkey_request", { username = target })
+        local peerPub = Crypto.getPeerKey(ks, target)
+        if okReq then
+            local dl = os.clock() + 2.5
+            while os.clock() < dl do
+                local sid, env = ClientNet.receive(0.3)
+                if sid == net.serverID and type(env) == "table" and env.type == "chat_pubkey_response" and env.requestID == reqId then
+                    if env.payload and env.payload.pubKey then
+                        Crypto.pinPeerKey(ks, target, env.payload.pubKey)
+                        peerPub = env.payload.pubKey
+                    end
+                    break
+                end
+            end
+        end
+        if not peerPub then
+            ClientNet.disconnect(net)
+            return target .. " needs CaveOS 2.1.31+"
+        end
+        encKey = Crypto.getSharedKeyForPub(ks, peerPub, tid)
     end
+    local ct, eErr = Crypto.encrypt(encKey, encoded, tid)
+    if not ct then
+        ClientNet.disconnect(net)
+        return tostring(eErr or "Encrypt failed")
+    end
+    payload.text = ct
     ClientNet.send(net, "msg_send", payload)
     os.sleep(0.35)
     ClientNet.disconnect(net)
-    return "Sent to " .. target .. "!"
+    return "Sent encrypted to " .. target .. "!"
 end
 
 local function openGallery(theme)

@@ -16,6 +16,7 @@ local POCKET_FILES = {
     "cave/shared/protocol.lua",
     "cave/shared/transport.lua",
     "cave/shared/wordle.lua",
+    "cave/shared/crypto.lua",
     "cave/core/board.lua",
     "cave/core/chess.lua",
     "cave/core/notation.lua",
@@ -76,6 +77,7 @@ local SERVER_FILES = {
     "cave/shared/protocol.lua",
     "cave/shared/transport.lua",
     "cave/shared/wordle.lua",
+    "cave/shared/crypto.lua",
     "cave/core/board.lua",
     "cave/core/chess.lua",
     "cave/core/notation.lua",
@@ -197,7 +199,7 @@ local function pickRole()
         if inAdmin then
             print(narrow and "| CaveCorp Admin Setup  |" or "|     CaveCorp Admin Setup     |")
         else
-            print(narrow and "|  CaveOS 2.1.30 Setup  |" or "|   CaveOS 2.1.30 Installer    |")
+            print(narrow and "|  CaveOS 2.1.35 Setup  |" or "|   CaveOS 2.1.35 Installer    |")
         end
         term.setTextColor(colors.yellow)
         print(narrow and "+-----------------------+" or "+------------------------------+")
@@ -698,7 +700,7 @@ elseif role == "music_vault" then
     writeAtomic("/songs/vault.tbl", textutils.serialize({ name = vname:sub(1, 18), rate = 24000, volume = 1.0 }))
     writeAtomic("/startup.lua", "-- CaveVault standalone auto-boot\nif fs.exists(\"/cave/server/music_vault.lua\") then\n    shell.run(\"/cave/server/music_vault.lua\")\nend\n")
 end
-writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1.30" }))
+writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1.35" }))
 
 term.setTextColor(colors.lime)
 print("")

@@ -9,6 +9,7 @@ local Storage = require("cave.shared.storage")
 local Notify = require("cave.os.notify")
 local ClientNet = require("cave.chess.client_net")
 local Protocol = require("cave.shared.protocol")
+local Crypto = require("cave.shared.crypto")
 local config = require("cave.shared.config")
 
 local MusicApp = {}
@@ -1662,7 +1663,31 @@ function MusicApp.run(settings, theme)
             end
             local env = waitHubReply(net, reqId, "music_share_result", 3.5)
             if env and env.type == "music_share_result" then
-                return true, (env.payload and env.payload.message) or "Shared!"
+                local p = env.payload or {}
+                if p.chatText and p.threadID then
+                    local ks = Crypto.loadOrCreateKeys()
+                    ks.owner = net.username
+                    local encKey = nil
+                    if p.threadKind == "global" or p.threadID == "global" then
+                        encKey = Crypto.globalRoomKeyHex()
+                    else
+                        local peerPub = p.peerPub or (p.target and Crypto.getPeerKey(ks, p.target))
+                        if peerPub and Crypto.isValidHex(peerPub, 64) then
+                            if p.target then Crypto.pinPeerKey(ks, p.target, peerPub) end
+                            encKey = Crypto.getSharedKeyForPub(ks, peerPub, p.threadID)
+                        end
+                    end
+                    if encKey then
+                        local ct = Crypto.encrypt(encKey, p.chatText, p.threadID)
+                        if ct then
+                            local msgPayload = { threadID = p.threadID, text = ct }
+                            if p.threadKind == "dm" and p.target then msgPayload.peer = p.target end
+                            ClientNet.send(net, "msg_send", msgPayload)
+                            os.sleep(0.15)
+                        end
+                    end
+                end
+                return true, p.message or "Shared!"
             elseif env and env.type == "error" then
                 return false, (env.payload and env.payload.message) or "Failed"
             end

@@ -115,7 +115,7 @@ function Console.draw(target, state)
     elseif view == "chats" then
         local activeChat = state.activeChat
         if activeChat then
-            local hdr = " CHAT: " .. tostring(activeChat.name or activeChat.id):sub(1, w - 18) .. "   [ESC] Back"
+            local hdr = " " .. tostring(activeChat.name or activeChat.id):sub(1, w - 13) .. "  [ESC] Back"
             writeLine(target, y, hdr, okCol, bg)
             y = y + 1
             writeLine(target, y, divLine, dim, bg)
@@ -126,7 +126,7 @@ function Console.draw(target, state)
             local endIdx = math.max(0, #msgs - scroll)
             local startIdx = math.max(1, endIdx - avail + 1)
             if #msgs == 0 then
-                writeLine(target, y, "  (No messages in this thread)", dim, bg)
+                writeLine(target, y, "  (No messages yet)", dim, bg)
             else
                 for i = startIdx, endIdx do
                     local m = msgs[i]
@@ -140,7 +140,7 @@ function Console.draw(target, state)
         else
             local threads = state.chatThreads or {}
             local sel = state.chatCursor or 1
-            writeLine(target, y, string.format(" CHAT INSPECTOR (%d)  |  Enter to read", #threads), okCol, bg)
+            writeLine(target, y, string.format(" CHATS (%d) | %d keys | Ent=View", #threads, state.chatKeyCount or 0), okCol, bg)
             y = y + 1
             writeLine(target, y, divLine, dim, bg)
             y = y + 1
@@ -156,18 +156,18 @@ function Console.draw(target, state)
                     local t = threads[i]
                     local isSel = (i == sel)
                     local kindTag = t.kind == "global" and "ALL" or (t.kind == "group" and "GRP" or "DM ")
-                    local line = string.format("%s[%s] %-14s (%d) %s",
+                    local line = string.format("%s[%s] %-12s (%d) %s",
                         isSel and "> " or "  ",
                         kindTag,
-                        tostring(t.name or t.id):sub(1, 14),
+                        tostring(t.name or t.id):sub(1, 12),
                         t.msgCount or 0,
-                        tostring(t.lastText or ""):sub(1, math.max(1, w - 29))
+                        tostring(t.lastText or ""):sub(1, math.max(1, w - 27))
                     )
                     writeLine(target, y, line, isSel and goldCol or fg, isSel and barBg or bg)
                     y = y + 1
                 end
             end
-            writeLine(target, h, " [W/S]Sel [Enter]Read [S]Broadcast [1-5]Tab [Q]Quit", fg, barBg)
+            writeLine(target, h, " [W/S]Sel [Ent]View [S]Bcast [1-5]Tab [Q]Quit", fg, barBg)
             return
         end
     elseif view == "gps" then

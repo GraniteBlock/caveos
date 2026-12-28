@@ -6,7 +6,7 @@ local config = {}
 
 config.osName = "CaveOS"
 config.appName = "Cave Chess"
-config.version = "2.1.30"
+config.version = "2.1.35"
 config.protocolVersion = 1
 
 config.network = {
@@ -165,7 +165,9 @@ config.paths = {
     musicLibrary = "/cave_data/music_library.tbl",
     musicInbox = "/cave_data/music_inbox.tbl",
     musicBox = "/cave_data/music_box.tbl",
+    chatKeys = "/cave_data/chat_keys.tbl",
     serverMusicShares = "/cave_data/server/music_shares.tbl",
+    serverChatKeys = "/cave_data/server/chat_keys.tbl",
     serverMatchesDir = "/cave_data/server/matches",
     serverPluginsDir = "/cave/server/games",
 }

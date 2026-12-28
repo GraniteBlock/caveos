@@ -8,8 +8,67 @@ local ClientNet = require("cave.chess.client_net")
 local GpsClient = require("cave.os.gps_client")
 local Storage = require("cave.shared.storage")
 local Notify = require("cave.os.notify")
+local Crypto = require("cave.shared.crypto")
 
 local MessagesApp = {}
+
+local function dmPeerFromId(tid, myUser)
+    local a, b = tostring(tid or ""):match("^dm:([a-z0-9_]+):([a-z0-9_]+)$")
+    if not a or not b then return nil end
+    local ml = tostring(myUser or ""):lower()
+    return (ml == a) and b or a
+end
+
+local function fetchPubKeySync(net, ks, username, timeoutSec)
+    if not username or username == "" then return nil end
+    local okSend, reqId = ClientNet.send(net, "chat_pubkey_request", { username = username })
+    if not okSend then return Crypto.getPeerKey(ks, username) end
+    local dl = os.clock() + (timeoutSec or 2.0)
+    while os.clock() < dl do
+        local sid, env = ClientNet.receive(0.25)
+        if sid == net.serverID and type(env) == "table" and env.type == "chat_pubkey_response" and env.requestID == reqId then
+            if env.payload and env.payload.pubKey and Crypto.isValidHex(env.payload.pubKey, 64) then
+                Crypto.pinPeerKey(ks, username, env.payload.pubKey)
+                return env.payload.pubKey:lower()
+            end
+            return nil
+        end
+    end
+    return Crypto.getPeerKey(ks, username)
+end
+
+local function decodeMessageCopy(ks, tid, myUser, m)
+    if type(m) ~= "table" then return m end
+    local copy = {
+        id = m.id,
+        threadID = m.threadID or tid,
+        sender = m.sender,
+        at = m.at,
+        text = m.text,
+    }
+    local raw = tostring(m.text or "")
+    if Crypto.isEncrypted(raw) then
+        local pt = Crypto.decryptThreadMessage(ks, tid, myUser, m.sender, raw)
+        copy.text = pt
+        copy.rawCipher = raw
+    end
+    return copy
+end
+
+local function formatPreview(ks, myUser, t)
+    local raw = tostring(t.lastText or "")
+    if Crypto.isEncrypted(raw) then
+        local pt, okDec = Crypto.decryptThreadMessage(ks, t.id, myUser, t.lastSender or t.peer, raw)
+        if not okDec then return "[Encrypted]" end
+        raw = pt
+    end
+    if raw:sub(1, 7) == "DOODLE:" then return "[Doodle]" end
+    if raw:sub(1, 6) == "MUSIC:" then return "[Music]" end
+    if t.kind ~= "dm" and t.lastSender and t.lastSender ~= "" and raw ~= "" then
+        return tostring(t.lastSender) .. ": " .. raw
+    end
+    return raw
+end
 
 local function writePad(y, text, fg, bg)
     local w = term.getSize()
@@ -79,7 +138,7 @@ local function dmThreadId(userA, userB)
     return "dm:" .. a .. ":" .. b
 end
 
-local function showGroupInfo(net, thread, theme, hbRef)
+local function showGroupInfo(net, ks, thread, theme, hbRef)
     local status = ""
     while true do
         local _, h = term.getSize()
@@ -125,7 +184,24 @@ local function showGroupInfo(net, thread, theme, hbRef)
                     local ok, err = Storage.isValidUsername(u)
                     if ok then
                         ClientNet.send(net, "msg_group_add", { threadID = thread.id, username = u })
-                        status = "Adding " .. u .. "..."
+                        local gKey = ks and ks.groupKeys and ks.groupKeys[thread.id]
+                        if gKey then
+                            local pub = fetchPubKeySync(net, ks, u, 2.0)
+                            if pub then
+                                local wk = Crypto.wrapGroupKey(ks, thread.id, u, pub, gKey)
+                                if wk then
+                                    os.sleep(0.15)
+                                    ClientNet.send(net, "msg_group_key_set", { threadID = thread.id, username = u, wrappedKey = wk })
+                                    status = "Added + key shared!"
+                                else
+                                    status = "Added (key wrap err)"
+                                end
+                            else
+                                status = "Added (needs 2.1.31+)"
+                            end
+                        else
+                            status = "Adding " .. u .. "..."
+                        end
                     else
                         status = tostring(err)
                     end
@@ -164,8 +240,9 @@ end
 
 local THREAD_CACHE_PATH = "/cave_data/msg_threads_cache.tbl"
 
-local function openThread(net, thread, settings, theme, hbRef)
+local function openThread(net, ks, thread, settings, theme, hbRef)
     local messages = {}
+    local rawMessages = {}
     local status = ""
     local scrollOffset = 0
     local historyLoaded = (thread.isNewDm == true)
@@ -173,11 +250,67 @@ local function openThread(net, thread, settings, theme, hbRef)
     local retryCount = 0
     Notify.setActiveThread(thread.id)
     Notify.clearUnread()
+
+    if thread.kind == "dm" then
+        local peerName = thread.peer or dmPeerFromId(thread.id, net.username)
+        if thread.peerPub and Crypto.isValidHex(thread.peerPub, 64) and peerName then
+            local _, pinStatus = Crypto.pinPeerKey(ks, peerName, thread.peerPub)
+            if pinStatus == "changed" then
+                status = "Peer key updated!"
+            end
+        elseif peerName and not Crypto.getPeerKey(ks, peerName) then
+            ClientNet.send(net, "chat_pubkey_request", { username = peerName })
+        end
+    elseif thread.kind == "group" then
+        if not (ks.groupKeys and ks.groupKeys[thread.id]) then
+            ClientNet.send(net, "msg_group_key_get", { threadID = thread.id })
+        end
+    end
+
+    local function getActiveKey()
+        if thread.kind == "global" or thread.id == "global" then
+            return Crypto.globalRoomKeyHex(), true
+        elseif thread.kind == "dm" then
+            local peerName = thread.peer or dmPeerFromId(thread.id, net.username)
+            if not peerName then return nil, false end
+            local k = Crypto.getDmKey(ks, peerName, thread.id)
+            return k, (k ~= nil)
+        else
+            local k = ks.groupKeys and ks.groupKeys[thread.id]
+            return k, (k ~= nil)
+        end
+    end
+
+    local function redecryptAll()
+        messages = {}
+        for i = 1, #rawMessages do
+            messages[i] = decodeMessageCopy(ks, thread.id, net.username, rawMessages[i])
+        end
+    end
+
     if not thread.isNewDm then
         ClientNet.send(net, "msg_history_request", { threadID = thread.id })
     end
 
     local function composeAndSend()
+        local activeKey, hasKey = getActiveKey()
+        if not hasKey then
+            if thread.kind == "dm" then
+                local peerName = thread.peer or dmPeerFromId(thread.id, net.username)
+                if peerName then
+                    status = "Fetching key..."
+                    writePad(select(2, term.getSize()) - 1, " " .. status, theme.interface.accent, theme.interface.background)
+                    local pub = fetchPubKeySync(net, ks, peerName, 2.0)
+                    if pub then
+                        activeKey, hasKey = getActiveKey()
+                    end
+                end
+            end
+            if not hasKey then
+                status = (thread.kind == "dm") and "Peer needs CaveOS 2.1.31+" or "Waiting for group key"
+                return
+            end
+        end
         local w, h = term.getSize()
         writePad(h, "> ", theme.interface.text, theme.interface.panel)
         term.setCursorPos(3, h)
@@ -189,7 +322,13 @@ local function openThread(net, thread, settings, theme, hbRef)
         if not raw then return end
         local text = raw:gsub("^%s+", ""):gsub("%s+$", "")
         if text == "" then return end
-        local payload = { threadID = thread.id, text = text:sub(1, 160) }
+        local plain = text:sub(1, 160)
+        local ct, eErr = Crypto.encrypt(activeKey, plain, thread.id)
+        if not ct then
+            status = tostring(eErr or "Encrypt error")
+            return
+        end
+        local payload = { threadID = thread.id, text = ct }
         if thread.peer then
             payload.peer = thread.peer
         end
@@ -207,16 +346,16 @@ local function openThread(net, thread, settings, theme, hbRef)
             term.setBackgroundColor(theme.interface.background)
             term.clear()
 
-            -- Thread header bar
-            local titleRight = (thread.kind == "group") and "[I]" or ""
-            local maxTitle = w - 2 - #titleRight
-            local title = " " .. tostring(thread.name or "Chat"):sub(1, maxTitle)
+            -- Clean thread header bar (full width for chat title; no privacy badge)
+            local grpBtn = (thread.kind == "group") and "[I]" or ""
+            local maxTitle = w - 2 - #grpBtn
+            local title = " " .. tostring(thread.name or "Chat"):sub(1, math.max(1, maxTitle))
             writePad(1, title, theme.interface.text, theme.interface.panel)
-            if titleRight ~= "" then
-                term.setCursorPos(w - #titleRight, 1)
+            if grpBtn ~= "" then
+                term.setCursorPos(w - #grpBtn + 1, 1)
                 term.setBackgroundColor(theme.interface.panel)
                 term.setTextColor(theme.interface.accent)
-                term.write(titleRight)
+                term.write(grpBtn)
             end
 
             -- Build WhatsApp-style bubble rows (left = others, right = you)
@@ -430,29 +569,52 @@ local function openThread(net, thread, settings, theme, hbRef)
                             thread.kind = b.payload.thread.kind or thread.kind
                             thread.members = b.payload.thread.members or thread.members
                             thread.memberCount = b.payload.thread.memberCount or thread.memberCount
+                            if b.payload.thread.peerPub and Crypto.isValidHex(b.payload.thread.peerPub, 64) then
+                                local peerName = b.payload.thread.peer or thread.peer or dmPeerFromId(thread.id, net.username)
+                                if peerName then Crypto.pinPeerKey(ks, peerName, b.payload.thread.peerPub) end
+                            end
                             thread.isNewDm = false
                             historyLoaded = true
                             retryTimer = nil
                             retryCount = 0
                             status = ""
                             Notify.setActiveThread(thread.id)
-                            messages = b.payload.messages or {}
+                            rawMessages = b.payload.messages or {}
+                            redecryptAll()
                             scrollOffset = 0
                             needsDraw = true
+                        end
+                    elseif b.type == "chat_pubkey_response" and b.payload then
+                        if b.payload.username and b.payload.pubKey and Crypto.isValidHex(b.payload.pubKey, 64) then
+                            local _, pinSt = Crypto.pinPeerKey(ks, b.payload.username, b.payload.pubKey)
+                            if pinSt == "changed" then status = "Peer key updated!" end
+                            redecryptAll()
+                            needsDraw = true
+                        end
+                    elseif b.type == "msg_group_key_data" and b.payload and b.payload.threadID == thread.id then
+                        if b.payload.wrappedKey then
+                            local gk = Crypto.unwrapGroupKey(ks, thread.id, net.username, b.payload.wrappedKey)
+                            if gk then
+                                redecryptAll()
+                                status = ""
+                                needsDraw = true
+                            end
                         end
                     elseif b.type == "msg_received" and b.payload then
                         if b.payload.threadID == thread.id then
                             local dup = false
                             if b.payload.id then
-                                for mi = #messages, math.max(1, #messages - 10), -1 do
-                                    if messages[mi].id == b.payload.id then
+                                for mi = #rawMessages, math.max(1, #rawMessages - 10), -1 do
+                                    if rawMessages[mi].id == b.payload.id then
                                         dup = true
                                         break
                                     end
                                 end
                             end
                             if not dup then
-                                messages[#messages + 1] = b.payload
+                                rawMessages[#rawMessages + 1] = b.payload
+                                messages[#messages + 1] = decodeMessageCopy(ks, thread.id, net.username, b.payload)
+                                if #rawMessages > 60 then table.remove(rawMessages, 1) end
                                 if #messages > 60 then table.remove(messages, 1) end
                             end
                             historyLoaded = true
@@ -479,6 +641,7 @@ local function openThread(net, thread, settings, theme, hbRef)
                             local rOk = ClientNet.connectAndJoin(net, settings.username, 3, settings.authToken)
                             if rOk then
                                 status = ""
+                                ClientNet.send(net, "chat_pubkey_set", { pubKey = ks.pubHex })
                                 if not thread.isNewDm then
                                     ClientNet.send(net, "msg_history_request", { threadID = thread.id })
                                 end
@@ -500,7 +663,7 @@ local function openThread(net, thread, settings, theme, hbRef)
                     composeAndSend()
                     needsDraw = true
                 elseif ch == "i" and thread.kind == "group" then
-                    local res = showGroupInfo(net, thread, theme, hbRef)
+                    local res = showGroupInfo(net, ks, thread, theme, hbRef)
                     if res == "left" then return end
                     needsDraw = true
                 elseif ch == "q" then
@@ -543,8 +706,8 @@ local function openThread(net, thread, settings, theme, hbRef)
                     return nInfo
                 elseif nAct then
                     needsDraw = true
-                elseif c == 1 and thread.kind == "group" and b >= w - 4 then
-                    local res = showGroupInfo(net, thread, theme, hbRef)
+                elseif c == 1 and thread.kind == "group" and b >= w - 9 then
+                    local res = showGroupInfo(net, ks, thread, theme, hbRef)
                     if res == "left" then return end
                     needsDraw = true
                 elseif hasScrollBar and b == w and c >= bodyTop and c <= bodyBottom then
@@ -588,7 +751,9 @@ local function openThread(net, thread, settings, theme, hbRef)
                                             break
                                         elseif env.type == "msg_received" and env.payload then
                                             if env.payload.threadID == thread.id then
-                                                messages[#messages + 1] = env.payload
+                                                rawMessages[#rawMessages + 1] = env.payload
+                                                messages[#messages + 1] = decodeMessageCopy(ks, thread.id, net.username, env.payload)
+                                                if #rawMessages > 60 then table.remove(rawMessages, 1) end
                                                 if #messages > 60 then table.remove(messages, 1) end
                                             else
                                                 Notify.pushFromEnvelope(env, net.username)
@@ -647,7 +812,7 @@ local function openThread(net, thread, settings, theme, hbRef)
     local switchTo = runThreadLoop()
     Notify.setActiveThread(nil)
     if switchTo and switchTo.threadID then
-        openThread(net, {
+        openThread(net, ks, {
             id = switchTo.threadID,
             kind = switchTo.threadKind or "global",
             name = switchTo.threadName or switchTo.sender or "Chat",
@@ -682,6 +847,14 @@ function MessagesApp.run(settings, theme)
 
     pcall(GpsClient.sendToNet, net, settings, ClientNet, false)
 
+    -- Load local E2EE keypair and publish ONLY the public key to the Hub
+    local ks = Crypto.loadOrCreateKeys()
+    ks.owner = net.username
+    ClientNet.send(net, "chat_pubkey_set", { pubKey = ks.pubHex })
+
+    local pendingGroupKeyHex = nil
+    local pendingGroupMembers = nil
+
     local cachedThreads = Storage.loadTable(THREAD_CACHE_PATH, nil)
     local threads = (type(cachedThreads) == "table" and #cachedThreads > 0) and cachedThreads or {
         { id = "global", kind = "global", name = "Everyone", memberCount = 1, lastText = "Syncing..." },
@@ -696,7 +869,7 @@ function MessagesApp.run(settings, theme)
     local hbRef = { id = os.startTimer(config.network.heartbeatInterval) }
     local jump = Notify.consumePendingOpenThread()
     if jump and jump.threadID then
-        openThread(net, {
+        openThread(net, ks, {
             id = jump.threadID,
             kind = jump.threadKind or "global",
             name = jump.threadName or jump.sender or "Chat",
@@ -713,7 +886,7 @@ function MessagesApp.run(settings, theme)
         if not okU then status = tostring(uErr); return end
         if peer:lower() == net.username:lower() then status = "Pick another player"; return end
         local tid = dmThreadId(net.username, peer)
-        openThread(net, { id = tid, kind = "dm", name = peer, peer = peer, isNewDm = true }, settings, theme, hbRef)
+        openThread(net, ks, { id = tid, kind = "dm", name = peer, peer = peer, isNewDm = true }, settings, theme, hbRef)
         ClientNet.send(net, "msg_threads_request", {})
     end
 
@@ -728,8 +901,10 @@ function MessagesApp.run(settings, theme)
                 if clean ~= "" then members[#members + 1] = clean end
             end
         end
+        pendingGroupKeyHex = Crypto.randomHex(32)
+        pendingGroupMembers = members
         ClientNet.send(net, "msg_create_group", { name = gname:sub(1, 18), members = members })
-        status = "Creating group..."
+        status = "Creating encrypted grp..."
     end
 
     local inboxBuf = {}
@@ -798,7 +973,7 @@ function MessagesApp.run(settings, theme)
 
                 term.setCursorPos(6, y + 1)
                 term.setTextColor(theme.interface.muted)
-                term.write(tostring(t.lastText or ""):sub(1, w - 7 - rightPad))
+                term.write(formatPreview(ks, net.username, t):sub(1, w - 7 - rightPad))
             end
 
             -- Right-edge scrollbar with tappable ^ / v controls when list overflows
@@ -870,6 +1045,12 @@ function MessagesApp.run(settings, theme)
                 if b.type == "msg_threads" and b.payload and type(b.payload.threads) == "table" then
                     if #b.payload.threads > 0 then
                         threads = b.payload.threads
+                        for ti = 1, #threads do
+                            local tt = threads[ti]
+                            if tt.kind == "dm" and tt.peer and tt.peerPub and Crypto.isValidHex(tt.peerPub, 64) then
+                                Crypto.pinPeerKey(ks, tt.peer, tt.peerPub)
+                            end
+                        end
                         Storage.saveTable(THREAD_CACHE_PATH, threads)
                     end
                     threadsLoaded = true
@@ -881,6 +1062,28 @@ function MessagesApp.run(settings, theme)
                     needsDraw = true
                 elseif b.type == "msg_group_result" and b.payload then
                     status = tostring(b.payload.message or "")
+                    if b.success and b.payload.threadID and pendingGroupKeyHex then
+                        local gid = b.payload.threadID
+                        ks.groupKeys[gid] = pendingGroupKeyHex
+                        Crypto.saveKeys(ks)
+                        local selfWk = Crypto.wrapGroupKey(ks, gid, net.username, ks.pubHex, pendingGroupKeyHex)
+                        if selfWk then
+                            ClientNet.send(net, "msg_group_key_set", { threadID = gid, username = net.username, wrappedKey = selfWk })
+                        end
+                        if pendingGroupMembers then
+                            for _, mu in ipairs(pendingGroupMembers) do
+                                local pub = fetchPubKeySync(net, ks, mu, 1.5)
+                                if pub then
+                                    local wk = Crypto.wrapGroupKey(ks, gid, mu, pub, pendingGroupKeyHex)
+                                    if wk then
+                                        ClientNet.send(net, "msg_group_key_set", { threadID = gid, username = mu, wrappedKey = wk })
+                                    end
+                                end
+                            end
+                        end
+                        pendingGroupKeyHex = nil
+                        pendingGroupMembers = nil
+                    end
                     if type(b.payload.threads) == "table" and #b.payload.threads > 0 then
                         threads = b.payload.threads
                         Storage.saveTable(THREAD_CACHE_PATH, threads)
@@ -891,7 +1094,7 @@ function MessagesApp.run(settings, theme)
                     if b.success and b.payload.threadID then
                         for _, t in ipairs(threads) do
                             if t.id == b.payload.threadID then
-                                openThread(net, t, settings, theme, hbRef)
+                                openThread(net, ks, t, settings, theme, hbRef)
                                 ClientNet.send(net, "msg_threads_request", {})
                                 break
                             end
@@ -973,7 +1176,7 @@ function MessagesApp.run(settings, theme)
                 needsDraw = true
             elseif a == keys.enter and threads[cursor] then
                 status = ""
-                openThread(net, threads[cursor], settings, theme, hbRef)
+                openThread(net, ks, threads[cursor], settings, theme, hbRef)
                 ClientNet.send(net, "msg_threads_request", {})
                 needsDraw = true
             elseif a == keys.escape then

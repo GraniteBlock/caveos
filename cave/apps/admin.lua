@@ -72,12 +72,12 @@ local function inspectChatThread(net, thread, theme, hbRef)
         local w, h = term.getSize()
         term.setBackgroundColor(theme.interface.background)
         term.clear()
-        writePad(1, " " .. tostring(thread.name or thread.id):sub(1, w - 2), colors.black, colors.yellow)
+        writePad(1, " " .. tostring(thread.name or thread.id):sub(1, w - 2), colors.black, colors.cyan)
 
         local lines = {}
         local maxLen = math.max(10, w - 2)
         for _, m in ipairs(messages) do
-            local head = tostring(m.sender or "?") .. ":"
+            local head = tostring(m.sender or "[ENC]") .. ":"
             local full = head .. " " .. tostring(m.text or "")
             local pos = 1
             while pos <= #full do
@@ -95,7 +95,7 @@ local function inspectChatThread(net, thread, theme, hbRef)
             for i = startIdx, endIdx do
                 if ry >= h then break end
                 local ln = lines[i]
-                writePad(ry, " " .. ln.text, ln.isHead and theme.interface.text or theme.interface.muted, theme.interface.background)
+                writePad(ry, " " .. ln.text, ln.isHead and theme.interface.accent or theme.interface.muted, theme.interface.background)
                 ry = ry + 1
             end
         end
@@ -565,11 +565,11 @@ function AdminApp.run(settings, theme)
                 if not t then break end
                 local sel = (idx == cursor)
                 local kt = t.kind == "global" and "E" or (t.kind == "group" and "G" or "D")
-                local line = string.format("%s[%s] %-14s (%d)", sel and ">" or " ", kt, tostring(t.name or t.id):sub(1, 14), t.msgCount or 0)
+                local line = string.format("%s[%s] %-13s (%d)", sel and ">" or " ", kt, tostring(t.name or t.id):sub(1, 13), t.msgCount or 0)
                 writePad(2 + i, line, sel and colors.black or theme.interface.text, sel and theme.interface.accent or theme.interface.background)
             end
             if #threads == 0 then writePad(4, " No chats found.", theme.interface.muted, theme.interface.background) end
-            writePad(h, " Ent=Read [1-4]Tab [Q]Back", theme.interface.text, theme.interface.panel)
+            writePad(h, " Ent=Read [1-4]Tab [Q]Bk", theme.interface.text, theme.interface.panel)
         elseif tab == "exp" then
             writePad(4, " +" .. string.rep("-", w - 4) .. "+", colors.yellow, theme.interface.background)
             writePad(5, " | EXPERIMENTAL: COINS  |", colors.yellow, theme.interface.background)

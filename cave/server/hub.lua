@@ -125,6 +125,12 @@ function Hub.run()
     local mailboxes = Storage.loadTable(config.paths.serverMail, {})
     local groups = Storage.loadTable(config.paths.serverGroups, {})
     local dms = Storage.loadTable(config.paths.serverDms, {})
+    local chatPubKeys = Storage.loadTable(config.paths.serverChatKeys, {})
+    if type(chatPubKeys) ~= "table" then chatPubKeys = {} end
+    -- Remove any legacy Hub moderation key left over from CaveOS 2.1.33/2.1.34
+    if fs and fs.exists and fs.exists("/cave_data/server/hub_mod_key.tbl") then
+        pcall(fs.delete, "/cave_data/server/hub_mod_key.tbl")
+    end
     local locations = Storage.loadTable(config.paths.serverLocations, {})
     local wordleData = Storage.loadTable(config.paths.serverWordle, { players = {}, dailyBoards = {} })
     if type(wordleData.players) ~= "table" then wordleData.players = {} end
@@ -384,6 +390,7 @@ function Hub.run()
         local lastGlobal = chatHistory[#chatHistory]
         local function previewText(txt)
             local s = tostring(txt or "")
+            if s:sub(1, 5) == "ENC1:" then return s end
             if s:sub(1, 7) == "DOODLE:" then return "[Doodle]" end
             if s:sub(1, 6) == "MUSIC:" then return "[Music]" end
             return s
@@ -393,7 +400,8 @@ function Hub.run()
             kind = "global",
             name = "Everyone",
             memberCount = Sessions.countOnline(sessions),
-            lastText = lastGlobal and (tostring(lastGlobal.sender) .. ": " .. previewText(lastGlobal.text)) or "Shared group chat",
+            lastSender = lastGlobal and tostring(lastGlobal.sender or "") or nil,
+            lastText = lastGlobal and previewText(lastGlobal.text) or "Shared encrypted chat",
             lastAt = lastGlobal and (lastGlobal.at or 0) or 0,
         }
         -- Custom group chats where this user is a member
@@ -414,7 +422,9 @@ function Hub.run()
                     name = g.name or "Group",
                     memberCount = mCount,
                     members = mNames,
-                    lastText = lastM and (tostring(lastM.sender) .. ": " .. previewText(lastM.text)) or "No messages yet",
+                    hasWrappedKey = (type(g.wrappedKeys) == "table" and g.wrappedKeys[lower] ~= nil) or false,
+                    lastSender = lastM and tostring(lastM.sender or "") or nil,
+                    lastText = lastM and previewText(lastM.text) or "No messages yet",
                     lastAt = lastM and (lastM.at or 0) or (g.createdAt or 0),
                 }
             end
@@ -429,13 +439,16 @@ function Hub.run()
                 local peerName = (conv.users and conv.users[peerKey]) or peerKey
                 local msgs = conv.messages or {}
                 local lastM = msgs[#msgs]
+                local pk = chatPubKeys[peerKey]
                 out[#out + 1] = {
                     id = "dm:" .. key,
                     kind = "dm",
                     name = peerName,
                     peer = peerName,
+                    peerPub = (type(pk) == "table" and pk.pub) or nil,
                     memberCount = 2,
-                    lastText = lastM and previewText(lastM.text) or "Start chatting",
+                    lastSender = lastM and tostring(lastM.sender or "") or nil,
+                    lastText = lastM and previewText(lastM.text) or "Start encrypted chat",
                     lastAt = lastM and (lastM.at or 0) or 0,
                 }
             end
@@ -505,11 +518,13 @@ function Hub.run()
             local peerName = candidatePeers[pLower] or pLower
             seenDmPeers[pLower] = true
             local tid = dmThreadId(lower, pLower)
+            local pk = chatPubKeys[pLower]
             out[#out + 1] = {
                 id = tid,
                 kind = "dm",
                 name = peerName,
                 peer = peerName,
+                peerPub = (type(pk) == "table" and pk.pub) or nil,
                 memberCount = 2,
                 lastText = "Tap to chat",
                 lastAt = 0,
@@ -547,6 +562,7 @@ function Hub.run()
         Storage.saveTable(config.paths.serverChat, chatHistory)
         Storage.saveTable(config.paths.serverGroups, groups)
         Storage.saveTable(config.paths.serverDms, dms)
+        Storage.saveTable(config.paths.serverChatKeys, chatPubKeys)
         Storage.saveTable(config.paths.serverMail, mailboxes)
         Storage.saveTable(config.paths.serverAccounts, accounts)
         Storage.saveTable(config.paths.serverLocations, locations)
@@ -754,6 +770,36 @@ function Hub.run()
         return false
     end
 
+    local function maskEncryptedText(txt)
+        local s = tostring(txt or "")
+        if s:sub(1, 5) == "ENC1:" then
+            local ct = s:match("^ENC1:[^:]+:[^:]+:(.*)$") or s:sub(6)
+            if #ct > 14 then
+                return "[ENC] " .. ct:sub(1, 6) .. ".." .. ct:sub(-6)
+            end
+            return "[ENC] " .. ct
+        end
+        return "[Legacy hidden]"
+    end
+
+    local function getEncryptedThreadMessages(threadID)
+        local raw = getThreadMessages(threadID)
+        local out = {}
+        for i = 1, #raw do
+            local m = raw[i]
+            if type(m) == "table" then
+                out[#out + 1] = {
+                    id = m.id,
+                    threadID = m.threadID or threadID,
+                    sender = tostring(m.sender or "?"),
+                    text = maskEncryptedText(m.text),
+                    at = m.at,
+                }
+            end
+        end
+        return out
+    end
+
     local function buildAllThreadsForAdmin()
         local out = {}
         local lastGlobal = chatHistory[#chatHistory]
@@ -762,7 +808,7 @@ function Hub.run()
             kind = "global",
             name = "Everyone",
             msgCount = #chatHistory,
-            lastText = lastGlobal and (tostring(lastGlobal.sender) .. ": " .. tostring(lastGlobal.text)) or "No messages yet",
+            lastText = lastGlobal and (tostring(lastGlobal.sender or "?") .. ": " .. maskEncryptedText(lastGlobal.text)) or "No messages yet",
             lastAt = lastGlobal and (lastGlobal.at or 0) or 0,
         }
         for gid, g in pairs(groups) do
@@ -774,7 +820,7 @@ function Hub.run()
                     kind = "group",
                     name = g.name or gid,
                     msgCount = #msgs,
-                    lastText = lastM and (tostring(lastM.sender) .. ": " .. tostring(lastM.text)) or "No messages yet",
+                    lastText = lastM and (tostring(lastM.sender or "?") .. ": " .. maskEncryptedText(lastM.text)) or "No messages yet",
                     lastAt = lastM and (lastM.at or 0) or (g.createdAt or 0),
                 }
             end
@@ -791,7 +837,7 @@ function Hub.run()
                     kind = "dm",
                     name = nameA .. " <-> " .. nameB,
                     msgCount = #msgs,
-                    lastText = lastM and (tostring(lastM.sender) .. ": " .. tostring(lastM.text)) or "No messages yet",
+                    lastText = lastM and (tostring(lastM.sender or "?") .. ": " .. maskEncryptedText(lastM.text)) or "No messages yet",
                     lastAt = lastM and (lastM.at or 0) or 0,
                 }
             end
@@ -803,6 +849,31 @@ function Hub.run()
             return tostring(x.name):lower() < tostring(y.name):lower()
         end)
         return out
+    end
+
+    local function countRelayedMessages()
+        local total = #chatHistory
+        for _, g in pairs(groups) do
+            if type(g) == "table" and type(g.messages) == "table" then
+                total = total + #g.messages
+            end
+        end
+        for _, conv in pairs(dms) do
+            if type(conv) == "table" and type(conv.messages) == "table" then
+                total = total + #conv.messages
+            end
+        end
+        return total
+    end
+
+    local function countChatKeys()
+        local n = 0
+        for _, v in pairs(chatPubKeys) do
+            if type(v) == "table" and type(v.pub) == "string" and #v.pub == 64 then
+                n = n + 1
+            end
+        end
+        return n
     end
 
     local function buildAdminPlayers()
@@ -1201,14 +1272,18 @@ function Hub.run()
     local function renderConsole()
         local activeChatObj = nil
         local chatThreads = nil
+        local relayedMsgCount = 0
+        local chatKeyCount = 0
         if consoleView == "chats" then
             chatThreads = buildAllThreadsForAdmin()
+            relayedMsgCount = countRelayedMessages()
+            chatKeyCount = countChatKeys()
             if activeAdminChatID then
                 local tName = activeAdminChatID
                 for i = 1, #chatThreads do
                     if chatThreads[i].id == activeAdminChatID then tName = chatThreads[i].name; break end
                 end
-                activeChatObj = { id = activeAdminChatID, name = tName, messages = getThreadMessages(activeAdminChatID) }
+                activeChatObj = { id = activeAdminChatID, name = tName, messages = getEncryptedThreadMessages(activeAdminChatID) }
             end
         end
         local state = {
@@ -1234,6 +1309,8 @@ function Hub.run()
             chatCursor = chatCursor,
             chatMsgScroll = chatMsgScroll,
             activeChat = activeChatObj,
+            relayedMsgCount = relayedMsgCount,
+            chatKeyCount = chatKeyCount,
             gpsList = buildGpsList(),
             view = consoleView,
             statusBanner = statusBanner,
@@ -1334,6 +1411,9 @@ function Hub.run()
         verifyExpPasswordToken = verifyExpPasswordToken,
         canAccessCoins = canAccessCoins,
         buildAllThreadsForAdmin = buildAllThreadsForAdmin,
+        getEncryptedThreadMessages = getEncryptedThreadMessages,
+        countRelayedMessages = countRelayedMessages,
+        countChatKeys = countChatKeys,
         buildAdminPlayers = buildAdminPlayers,
         buildAdminStatus = buildAdminStatus,
         buildCoinsState = buildCoinsState,
@@ -1845,6 +1925,14 @@ function Hub.run()
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "empty_message", "Message is empty"))
                 return
             end
+            if text:sub(1, 5) ~= "ENC1:" then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "encryption_required", "Update CaveOS to send encrypted messages"))
+                return
+            end
+            if #text > 900 then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "too_long", "Message too long"))
+                return
+            end
             local now = Storage.nowEpoch()
             if lastChatAt[session.sessionID] and (now - lastChatAt[session.sessionID]) < 500 then
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "rate_limit", "Slow down a moment"))
@@ -1853,14 +1941,20 @@ function Hub.run()
             lastChatAt[session.sessionID] = now
             local entry = {
                 id = Storage.randomId("msg"),
+                threadID = "global",
                 sender = session.username,
-                text = text:sub(1, 120),
+                text = text,
                 at = now,
             }
             chatHistory[#chatHistory + 1] = entry
             if #chatHistory > 40 then table.remove(chatHistory, 1) end
             Storage.saveTable(config.paths.serverChat, chatHistory)
-            local broadcastEnv = Protocol.makeEnvelope("chat_message", entry, { success = true })
+            local broadcastEnv = Protocol.makeEnvelope("chat_message", {
+                id = entry.id,
+                sender = entry.sender,
+                text = entry.text,
+                at = entry.at,
+            }, { success = true })
             for _, s in pairs(sessions.byId) do
                 if s.connected then ops.sendToSession(s, broadcastEnv) end
             end
@@ -1941,6 +2035,83 @@ function Hub.run()
             return
         end
 
+        if mtype == "chat_pubkey_set" then
+            local pub = type(payload.pubKey) == "string" and payload.pubKey:lower() or ""
+            if #pub ~= 64 or not pub:match("^[0-9a-f]+$") then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "bad_key", "Invalid public key"))
+                return
+            end
+            local lower = session.username:lower()
+            chatPubKeys[lower] = {
+                pub = pub,
+                updatedAt = Storage.nowEpoch(),
+            }
+            Storage.saveTable(config.paths.serverChatKeys, chatPubKeys)
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("action_result", {
+                message = "Key registered",
+            }, { requestID = msg.requestID, success = true }))
+            return
+        end
+
+        if mtype == "chat_pubkey_request" then
+            local target = type(payload.username) == "string" and payload.username:gsub("^%s+", ""):gsub("%s+$", "") or ""
+            local tLower = target:lower()
+            local rec = chatPubKeys[tLower]
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("chat_pubkey_response", {
+                username = target,
+                pubKey = (type(rec) == "table" and type(rec.pub) == "string" and #rec.pub == 64) and rec.pub or nil,
+            }, { requestID = msg.requestID, success = true }))
+            return
+        end
+
+        if mtype == "msg_group_key_get" then
+            local gid = type(payload.threadID) == "string" and payload.threadID or ""
+            local g = groups[gid]
+            local lower = session.username:lower()
+            if not g or not g.members or g.members[lower] == nil then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "forbidden", "Not a group member"))
+                return
+            end
+            local wk = (type(g.wrappedKeys) == "table") and g.wrappedKeys[lower] or nil
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_key_data", {
+                threadID = gid,
+                wrappedKey = wk,
+            }, { requestID = msg.requestID, success = (wk ~= nil) }))
+            return
+        end
+
+        if mtype == "msg_group_key_set" then
+            local gid = type(payload.threadID) == "string" and payload.threadID or ""
+            local target = type(payload.username) == "string" and payload.username:gsub("^%s+", ""):gsub("%s+$", "") or ""
+            local tLower = target:lower()
+            local wk = payload.wrappedKey
+            local g = groups[gid]
+            local lower = session.username:lower()
+            if not g or not g.members or g.members[lower] == nil or g.members[tLower] == nil then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "forbidden", "Not a group member"))
+                return
+            end
+            if type(wk) ~= "table"
+                or type(wk.fromPub) ~= "string" or #wk.fromPub ~= 64 or not wk.fromPub:match("^[0-9a-fA-F]+$")
+                or type(wk.ct) ~= "string" or wk.ct:sub(1, 5) ~= "ENC1:" or #wk.ct > 400
+            then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "bad_key", "Invalid wrapped key"))
+                return
+            end
+            if type(g.wrappedKeys) ~= "table" then g.wrappedKeys = {} end
+            g.wrappedKeys[tLower] = {
+                from = session.username,
+                fromPub = wk.fromPub:lower(),
+                ct = wk.ct,
+            }
+            Storage.saveTable(config.paths.serverGroups, groups)
+            ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("action_result", {
+                message = "Key shared",
+                threadID = gid,
+            }, { requestID = msg.requestID, success = true }))
+            return
+        end
+
         if mtype == "msg_threads_request" then
             ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_threads", {
                 threads = ops.buildThreadsFor(session),
@@ -1988,6 +2159,8 @@ function Hub.run()
                     end
                     info.name = dispName
                     info.peer = dispName
+                    local pk = chatPubKeys[peerKey]
+                    info.peerPub = (type(pk) == "table" and pk.pub) or nil
                 end
             end
             ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_history", {
@@ -2038,12 +2211,21 @@ function Hub.run()
                 return
             end
 
+            if text:sub(1, 5) ~= "ENC1:" then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "encryption_required", "Update CaveOS to send encrypted messages"))
+                return
+            end
+            if #text > 900 then
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "too_long", "Encrypted message too large"))
+                return
+            end
+
             lastChatAt[session.sessionID] = now
             local entry = {
                 id = Storage.randomId("m"),
                 threadID = tid,
                 sender = session.username,
-                text = text:sub(1, 160),
+                text = text,
                 at = now,
             }
 
@@ -2149,18 +2331,35 @@ function Hub.run()
                     end
                 end
             end
+            local wrappedKeys = {}
+            if type(payload.wrappedKeys) == "table" then
+                for mk, wk in pairs(payload.wrappedKeys) do
+                    local mkL = tostring(mk):lower()
+                    if members[mkL] ~= nil and type(wk) == "table"
+                        and type(wk.fromPub) == "string" and #wk.fromPub == 64 and wk.fromPub:match("^[0-9a-fA-F]+$")
+                        and type(wk.ct) == "string" and wk.ct:sub(1, 5) == "ENC1:" and #wk.ct <= 400
+                    then
+                        wrappedKeys[mkL] = {
+                            from = session.username,
+                            fromPub = wk.fromPub:lower(),
+                            ct = wk.ct,
+                        }
+                    end
+                end
+            end
             groups[gid] = {
                 id = gid,
                 name = name,
                 members = members,
+                wrappedKeys = wrappedKeys,
                 messages = {},
                 createdBy = session.username,
                 createdAt = Storage.nowEpoch(),
             }
             Storage.saveTable(config.paths.serverGroups, groups)
-            ops.pushLog("Group created: " .. name .. " (" .. session.username .. ")")
+            ops.pushLog("Encrypted group created")
             ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("msg_group_result", {
-                message = "Created " .. name,
+                message = "Group created",
                 threadID = gid,
                 threads = ops.buildThreadsFor(session),
             }, { requestID = msg.requestID, success = true }))
@@ -2553,6 +2752,9 @@ function Hub.run()
             end
             ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("admin_chat_threads", {
                 threads = ops.buildAllThreadsForAdmin(),
+                encrypted = true,
+                relayedMsgCount = ops.countRelayedMessages(),
+                chatKeyCount = ops.countChatKeys(),
             }, { requestID = msg.requestID, success = true }))
             return
         end
@@ -2563,14 +2765,15 @@ function Hub.run()
                 return
             end
             local tid = type(payload.threadID) == "string" and payload.threadID or "global"
-            local tName = tid
+            local tName = "Encrypted"
             for _, t in ipairs(ops.buildAllThreadsForAdmin()) do
                 if t.id == tid then tName = t.name; break end
             end
             ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("admin_chat_history", {
                 threadID = tid,
                 threadName = tName,
-                messages = ops.getThreadMessages(tid),
+                encrypted = true,
+                messages = ops.getEncryptedThreadMessages(tid),
             }, { requestID = msg.requestID, success = true }))
             return
         end
@@ -3231,89 +3434,30 @@ function Hub.run()
             while #musicSharesState.items > 150 do table.remove(musicSharesState.items, 1) end
             Storage.saveTable(config.paths.serverMusicShares, musicSharesState)
 
-            -- Also post persistently into CaveOS Chats (Everyone or DM) as a tappable MUSIC: card
+            -- Return card metadata so the sender's phone encrypts & posts the MUSIC: card via msg_send (no plaintext stored by Hub).
             local shortTag = (kind == "playlist") and ("List:" .. name) or name
             local chatText = "MUSIC:" .. item.id .. "|" .. shortTag:sub(1, 32)
-            local chatEntry = {
-                id = Storage.randomId("m"),
-                sender = session.username,
-                text = chatText,
-                at = item.at,
-            }
             local msgThreadID = "global"
             local msgThreadKind = "global"
-            local msgThreadName = "Everyone"
-            local postedToChat = false
-            if targetLower == "all" then
-                chatEntry.threadID = "global"
-                chatHistory[#chatHistory + 1] = chatEntry
-                if #chatHistory > 60 then table.remove(chatHistory, 1) end
-                Storage.saveTable(config.paths.serverChat, chatHistory)
-                postedToChat = true
-            else
+            local peerPub = nil
+            if targetLower ~= "all" then
                 local lowerSender = session.username:lower()
                 if targetLower ~= lowerSender then
                     msgThreadID = ops.dmThreadId(session.username, targetRaw)
                     msgThreadKind = "dm"
-                    msgThreadName = session.username
-                    local key = msgThreadID:sub(4)
-                    if not dms[key] then
-                        dms[key] = { users = { [lowerSender] = session.username, [targetLower] = targetRaw }, messages = {} }
-                    end
-                    chatEntry.threadID = msgThreadID
-                    dms[key].messages[#dms[key].messages + 1] = chatEntry
-                    if #dms[key].messages > 60 then table.remove(dms[key].messages, 1) end
-                    Storage.saveTable(config.paths.serverDms, dms)
-                    postedToChat = true
-                end
-            end
-
-            -- Notify online recipient(s) via CaveOS notification banner + live thread update
-            if postedToChat then
-                local now = Storage.nowEpoch()
-                local sentComputers = {}
-                local toastEnv = Protocol.makeEnvelope("msg_received", {
-                    id = chatEntry.id,
-                    threadID = msgThreadID,
-                    sender = session.username,
-                    text = chatText,
-                    at = item.at,
-                    threadKind = msgThreadKind,
-                    threadName = msgThreadName,
-                }, { success = true })
-                if targetLower == "all" then
-                    for _, s in pairs(sessions.byId) do
-                        if s.connected and s.computerID then
-                            ops.sendToSession(s, toastEnv)
-                            sentComputers[s.computerID] = true
-                        end
-                    end
-                    for _, pp in pairs(phonePresence) do
-                        if pp.computerID and (now - (pp.lastSeen or 0)) <= 90000 and not sentComputers[pp.computerID] then
-                            ops.sendNet(pp.computerID, toastEnv)
-                            sentComputers[pp.computerID] = true
-                        end
-                    end
-                else
-                    local ts = Sessions.findByUsername(sessions, targetLower)
-                    if ts and ts.connected and ts.computerID then
-                        ops.sendToSession(ts, toastEnv)
-                        sentComputers[ts.computerID] = true
-                    end
-                    local tpp = phonePresence[targetLower]
-                    if tpp and tpp.computerID and (now - (tpp.lastSeen or 0)) <= 90000 and not sentComputers[tpp.computerID] then
-                        ops.sendNet(tpp.computerID, toastEnv)
-                        sentComputers[tpp.computerID] = true
-                    end
-                    if senderID and not sentComputers[senderID] then
-                        ops.sendNet(senderID, toastEnv)
-                    end
+                    local pk = chatPubKeys[targetLower]
+                    peerPub = (type(pk) == "table" and pk.pub) or nil
                 end
             end
 
             ops.sendReply(senderID, session, msg.requestID, Protocol.makeEnvelope("music_share_result", {
                 id = item.id,
-                message = (targetLower == "all") and "Posted to Everyone!" or ("Sent to " .. targetRaw .. " DM!"),
+                chatText = chatText,
+                threadID = msgThreadID,
+                threadKind = msgThreadKind,
+                target = targetRaw,
+                peerPub = peerPub,
+                message = (targetLower == "all") and "Shared to Everyone!" or ("Sent to " .. targetRaw .. "!"),
             }, { requestID = msg.requestID, success = true }))
             return
         end

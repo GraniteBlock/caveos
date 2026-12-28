@@ -2,6 +2,8 @@
 -- System-wide message pop-up notification manager & 2-row pocket banner renderer.
 
 local Storage = require("cave.shared.storage")
+local okCrypto, Crypto = pcall(require, "cave.shared.crypto")
+if not okCrypto then Crypto = nil end
 
 local Notify = {}
 
@@ -108,6 +110,11 @@ function Notify.pushFromEnvelope(msg, myUsername)
     local now = Storage.nowEpoch()
     unreadCount = unreadCount + 1
     local rawBody = tostring(p.text or "")
+    if Crypto and Crypto.isEncrypted(rawBody) then
+        local ks = Crypto.loadOrCreateKeys()
+        local dec, okDec = Crypto.decryptThreadMessage(ks, p.threadID or "global", myUsername, sender, rawBody)
+        rawBody = okDec and dec or "[Encrypted message]"
+    end
     if rawBody:sub(1, 7) == "DOODLE:" then
         rawBody = "[Doodle]"
     elseif rawBody:sub(1, 6) == "MUSIC:" then
