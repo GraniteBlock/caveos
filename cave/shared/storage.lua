@@ -349,7 +349,16 @@ function Storage.waitAnyKey()
     end
 end
 
--- Off-screen double-buffered renderer using CC:Tweaked window.create() so full-screen redraws flush atomically with zero flicker.
+-- Fast row-diffed double-buffered renderer using window.create() + blit().
+-- Only rows whose text/fg/bg actually changed are blitted to the target display,
+-- eliminating flicker and cutting terminal/monitor overhead dramatically.
+function Storage.invalidateBuf(cache)
+    if type(cache) == "table" then
+        cache.prevRows = nil
+        cache.palSynced = nil
+    end
+end
+
 function Storage.drawBuffered(parentTerm, cache, drawFn)
     local target = parentTerm
     if not target or target == term then
@@ -360,21 +369,26 @@ function Storage.drawBuffered(parentTerm, cache, drawFn)
     end
     local w, h = target.getSize()
     local buf = (type(cache) == "table") and cache.buf or nil
+    local recreated = false
     if not buf or cache.target ~= target or cache.w ~= w or cache.h ~= h then
         local okBuf, created = pcall(window.create, target, 1, 1, w, h, false)
         if not okBuf or not created then
             return drawFn()
         end
         buf = created
+        recreated = true
         if type(cache) == "table" then
             cache.buf = buf
             cache.target = target
             cache.w = w
             cache.h = h
+            cache.prevRows = nil
+            cache.palSynced = nil
         end
     end
     pcall(buf.setVisible, false)
-    if target.getPaletteColor and buf.getPaletteColor and buf.setPaletteColor then
+    -- Only poll/sync palette when buffer is new or cache was invalidated
+    if (recreated or (type(cache) == "table" and not cache.palSynced)) and target.getPaletteColor and buf.getPaletteColor and buf.setPaletteColor then
         for i = 0, 15 do
             local col = 2 ^ i
             local ok1, tr, tg, tb = pcall(target.getPaletteColor, col)
@@ -383,12 +397,45 @@ function Storage.drawBuffered(parentTerm, cache, drawFn)
                 pcall(buf.setPaletteColor, col, tr, tg, tb)
             end
         end
+        if type(cache) == "table" then cache.palSynced = true end
     end
     local prev = term.redirect(buf)
     local ok, r1, r2, r3, r4 = pcall(drawFn)
     term.redirect(prev)
-    pcall(buf.setVisible, true)
-    pcall(buf.setVisible, false)
+    if target.blit and buf.getLine and type(cache) == "table" then
+        local prevRows = cache.prevRows
+        if type(prevRows) ~= "table" then
+            prevRows = {}
+            cache.prevRows = prevRows
+        end
+        local blink = false
+        if buf.getCursorBlink then
+            local okB, bVal = pcall(buf.getCursorBlink)
+            blink = okB and (bVal == true)
+        end
+        if target.setCursorBlink then pcall(target.setCursorBlink, false) end
+        for y = 1, h do
+            local okL, t, f, b = pcall(buf.getLine, y)
+            if okL and t and f and b then
+                local pr = prevRows[y]
+                if not pr or pr[1] ~= t or pr[2] ~= f or pr[3] ~= b then
+                    target.setCursorPos(1, y)
+                    target.blit(t, f, b)
+                    prevRows[y] = { t, f, b }
+                end
+            end
+        end
+        if blink and buf.getCursorPos and target.setCursorPos and target.setCursorBlink then
+            local okP, cx, cy = pcall(buf.getCursorPos)
+            if okP and cx and cy then
+                target.setCursorPos(cx, cy)
+                pcall(target.setCursorBlink, true)
+            end
+        end
+    else
+        pcall(buf.setVisible, true)
+        pcall(buf.setVisible, false)
+    end
     if not ok then
         error(r1, 0)
     end

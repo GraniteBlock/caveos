@@ -83,13 +83,17 @@ function TablesApp.run(settings, theme)
     local function refreshTables()
         tables = {}
         local seen = {}
+        local gotBeacon = false
+        local gotHub = (not hubOk or not net.serverID)
         pcall(Transport.broadcast, { type = "table_ping" }, tProto)
         if hubOk and net.serverID then ClientNet.send(net, "casino_table_list_request", {}) end
-        local deadline = os.startTimer(1.5)
+        local deadline = os.startTimer(0.75)
+        local graceTimer = nil
         while true do
             local ev, a, b, c = os.pullEvent()
             if ev == "rednet_message" then
                 if c == tProto and type(b) == "table" and b.type == "table_beacon" then
+                    gotBeacon = true
                     for _, s in ipairs(b.stations or {}) do
                         local key = tostring(b.kioskID or a) .. ":" .. tostring(s.side)
                         if not seen[key] then
@@ -104,7 +108,9 @@ function TablesApp.run(settings, theme)
                             }
                         end
                     end
+                    if gotHub and not graceTimer then graceTimer = os.startTimer(0.18) end
                 elseif hubOk and a == net.serverID and type(b) == "table" and b.type == "casino_table_list" and b.payload then
+                    gotHub = true
                     local p = b.payload
                     canCoins = (p.canCoins == true)
                     ccBal = math.floor(tonumber(p.ccBalance) or 0)
@@ -126,11 +132,16 @@ function TablesApp.run(settings, theme)
                         end
                     end
                     if p.activeLink and not activeLink then activeLink = p.activeLink end
+                    if gotBeacon and not graceTimer then graceTimer = os.startTimer(0.18) end
                 end
-            elseif ev == "timer" and a == deadline then
+            elseif ev == "timer" and (a == deadline or a == graceTimer) then
                 break
             end
         end
+        table.sort(tables, function(x, y)
+            if x.near ~= y.near then return x.near end
+            return tostring(x.code or "") < tostring(y.code or "")
+        end)
         if cursor > math.max(1, #tables) then cursor = math.max(1, #tables) end
     end
 

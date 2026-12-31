@@ -39,6 +39,7 @@ local function makeStation(side, mon, kState)
         tier = "medium",
         scaleMode = "auto",
         lobbyPage = 1,
+        lobbyCat = "all",
         hits = {},
         code = genPairCode(kState),
         mode = "lobby",
@@ -52,8 +53,10 @@ local function makeStation(side, mon, kState)
         coinflip = { bet = 25, face = "HEADS", won = false, status = "Tap HEADS or TAILS" },
         uno = CasinoUno.newState(),
         onlinePoker = { snap = nil },
+        opoly = { snap = nil, roomID = nil },
         pokerPeek = false,
         keypad = nil,
+        _privSig = {},
     }
     DiceTables.initStationFields(st)
     FamilyTables.initStationFields(st)
@@ -61,35 +64,63 @@ local function makeStation(side, mon, kState)
     return st
 end
 
-local function drawTerminalSummary(kState, net)
-    term.setBackgroundColor(colors.black); term.clear(); term.setCursorPos(1, 1)
-    term.setBackgroundColor(colors.lime); term.setTextColor(colors.black)
-    local w = term.getSize(); local hdr = " CaveTable Multi-Monitor Tabletop"
-    term.write(hdr .. string.rep(" ", math.max(0, w - #hdr)))
-    term.setBackgroundColor(colors.black); term.setCursorPos(1, 3)
-    term.setTextColor(net.serverID and colors.lime or colors.orange)
-    print(net.serverID and (" Hub: #" .. tostring(net.serverID) .. " (C$ + Private Phones Ready)") or " Hub: Offline (Local Chips / Direct Phones)")
-    print("")
-    term.setTextColor(colors.white)
+local function drawTerminalSummary(kState, net, force)
+    local w, th = term.getSize()
+    local lines = {}
+    lines[1] = " CaveTable Multi-Monitor Tabletop"
+    lines[3] = net.serverID and (" Hub: #" .. tostring(net.serverID) .. " (C$ + Private Phones Ready)") or " Hub: Offline (Local Chips / Direct Phones)"
+    local rowIdx = 5
     local cnt = 0
-    for side, st in pairs(kState.stations) do
+    local sides = {}
+    for s in pairs(kState.stations) do sides[#sides + 1] = s end
+    table.sort(sides)
+    for _, side in ipairs(sides) do
+        local st = kState.stations[side]
         cnt = cnt + 1
         local pCnt = #(st.tablePlayers or {})
         local who = (st.wallet and st.wallet.linked) and (st.wallet.username .. " C$" .. tostring(st.wallet.balance)) or ("P:" .. pCnt .. " CH:" .. st.chips)
-        print(string.format(" [%s] %dx%d %-11s #%s (%s)", MonitorUI.sideTag(side), st.w, st.h, st.mode, st.code, who))
+        lines[rowIdx] = string.format(" [%s] %dx%d %-12s #%s (%s)", MonitorUI.sideTag(side), st.w, st.h, st.mode, st.code, who)
+        rowIdx = rowIdx + 1
     end
     if cnt == 0 then
-        term.setTextColor(colors.red); print(" No Color Advanced Monitors detected!")
+        lines[5] = " No Color Advanced Monitors detected!"
     end
-    local _, th = term.getSize()
+    lines[th] = " " .. tostring(cnt) .. " mon(s) | blit diff ON | Ctrl+T: Exit"
+    local sig = table.concat(lines, "
+")
+    if not force and kState._lastTermSig == sig then return end
+    kState._lastTermSig = sig
+
+    term.setBackgroundColor(colors.black); term.clear(); term.setCursorPos(1, 1)
+    term.setBackgroundColor(colors.lime); term.setTextColor(colors.black)
+    local hdr = lines[1]
+    term.write(hdr .. string.rep(" ", math.max(0, w - #hdr)))
+    term.setBackgroundColor(colors.black); term.setCursorPos(1, 3)
+    term.setTextColor(net.serverID and colors.lime or colors.orange)
+    term.write(lines[3]:sub(1, w))
+    term.setTextColor(cnt == 0 and colors.red or colors.white)
+    for y = 5, math.min(th - 1, math.max(5, rowIdx - 1)) do
+        if lines[y] then
+            term.setCursorPos(1, y)
+            term.write(lines[y]:sub(1, w))
+        end
+    end
     term.setCursorPos(1, th)
     term.setTextColor(colors.lightGray)
-    term.write(" " .. tostring(cnt) .. " mon(s) | 1 wallet/mon | Ctrl+T: Exit")
+    term.write(lines[th]:sub(1, w))
 end
 
-local function pushPrivateStates(kState)
+local function sendPrivateIfChanged(st, phoneID, snap, tProto, force)
+    local okSer, sig = pcall(textutils.serialize, snap)
+    st._privSig = st._privSig or {}
+    if not force and okSer and st._privSig[phoneID] == sig then return end
+    if okSer then st._privSig[phoneID] = sig end
+    pcall(Transport.send, phoneID, { type = "table_private", payload = snap }, tProto)
+end
+
+local function pushPrivateStates(kState, force)
     local tProto = config.network.tableProtocol or "cave_table"
-    -- 1. UNO hands per monitor
+    -- 1. UNO / Liar's / Go Fish hands per monitor
     for _, st in pairs(kState.stations) do
         if st.mode == "table_uno" and st.uno then
             for i = 1, #(st.uno.seats or {}) do
@@ -97,7 +128,7 @@ local function pushPrivateStates(kState)
                 if seat.phoneID then
                     local snap = CasinoUno.buildPrivateSnapshot(st.uno, seat)
                     snap.side = st.side; snap.code = st.code
-                    pcall(Transport.send, seat.phoneID, { type = "table_private", payload = snap }, tProto)
+                    sendPrivateIfChanged(st, seat.phoneID, snap, tProto, force)
                 end
             end
         elseif st.mode == "table_liars" and st.liars then
@@ -106,7 +137,7 @@ local function pushPrivateStates(kState)
                 if seat.phoneID then
                     local snap = DiceTables.buildLiarsPrivate(st.liars, seat)
                     snap.side = st.side; snap.code = st.code
-                    pcall(Transport.send, seat.phoneID, { type = "table_private", payload = snap }, tProto)
+                    sendPrivateIfChanged(st, seat.phoneID, snap, tProto, force)
                 end
             end
         elseif st.mode == "table_gofish" and st.gofish then
@@ -115,15 +146,12 @@ local function pushPrivateStates(kState)
                 if seat.phoneID then
                     local snap = FamilyTables.buildGoFishPrivate(st.gofish, seat)
                     snap.side = st.side; snap.code = st.code
-                    pcall(Transport.send, seat.phoneID, { type = "table_private", payload = snap }, tProto)
+                    sendPrivateIfChanged(st, seat.phoneID, snap, tProto, force)
                 end
             end
         elseif st.mode ~= "table_poker" then
             for _, tp in ipairs(st.tablePlayers or {}) do
-                pcall(Transport.send, tp.phoneID, {
-                    type = "table_private",
-                    payload = { game = st.mode, side = st.side, code = st.code },
-                }, tProto)
+                sendPrivateIfChanged(st, tp.phoneID, { game = st.mode, side = st.side, code = st.code }, tProto, force)
             end
         end
     end
@@ -133,9 +161,14 @@ local function pushPrivateStates(kState)
         for i = 1, #(lp.seats or {}) do
             local seat = lp.seats[i]
             if seat.phoneID then
+                local ownerSt = kState.stations[seat.side]
                 local snap = CasinoPoker.buildPrivateSnapshot(lp, seat)
                 snap.side = seat.side
-                pcall(Transport.send, seat.phoneID, { type = "table_private", payload = snap }, tProto)
+                if ownerSt then
+                    sendPrivateIfChanged(ownerSt, seat.phoneID, snap, tProto, force)
+                else
+                    pcall(Transport.send, seat.phoneID, { type = "table_private", payload = snap }, tProto)
+                end
             end
         end
     end
@@ -143,38 +176,44 @@ end
 
 local function renderStation(st, kState, net)
     MonitorUI.clearHits(st)
-    if st.keypad then MonitorUI.drawKeypadOverlay(st); return end
-    local m = st.mode
-    if m == "lobby" then CasinoGames.drawLobby(st, kState)
-    elseif m == "table_uno" then CasinoUno.drawMonitor(st, kState)
-    elseif m == "table_gofish" then FamilyTables.drawGoFish(st)
-    elseif m == "table_c4" then FamilyTables.drawConnect4(st)
-    elseif m == "shutbox" then FamilyTables.drawShutBox(st)
-    elseif m == "memory" then FamilyTables.drawMemory(st)
-    elseif m == "mancala" then FamilyTables.drawMancala(st)
-    elseif m == "pigdice" then FamilyTables.drawPig(st)
-    elseif m == "table_liars" then DiceTables.drawLiars(st)
-    elseif m == "craps" then DiceTables.drawCraps(st)
-    elseif m == "chuck" then DiceTables.drawChuck(st)
-    elseif m == "farkle" then DiceTables.drawFarkle(st)
-    elseif m == "yacht" then DiceTables.drawYacht(st)
-    elseif m == "poker3" then DiceTables.drawPoker3(st)
-    elseif m == "blackjack" then CasinoGames.drawBlackjack(st, kState, false)
-    elseif m == "table_bj" then CasinoGames.drawBlackjack(st, kState, true)
-    elseif m == "roulette" then CasinoGames.drawRoulette(st)
-    elseif m == "table_poker" then CasinoPoker.drawLocalPoker(st, kState)
-    elseif m == "poker_online" then CasinoPoker.drawOnlinePoker(st, kState, net)
-    elseif m == "marquee" then CasinoGames.drawMarquee(st, kState)
-    elseif m == "slots" or m == "dice" or m == "coinflip" then CasinoGames.drawSimpleGame(st)
-    else st.mode = "lobby"; CasinoGames.drawLobby(st, kState) end
+    MonitorUI.beginFrame(st)
+    if st.keypad then
+        MonitorUI.drawKeypadOverlay(st)
+    else
+        local m = st.mode
+        if m == "lobby" then CasinoGames.drawLobby(st, kState)
+        elseif m == "table_uno" then CasinoUno.drawMonitor(st, kState)
+        elseif m == "table_gofish" then FamilyTables.drawGoFish(st)
+        elseif m == "table_c4" then FamilyTables.drawConnect4(st)
+        elseif m == "shutbox" then FamilyTables.drawShutBox(st)
+        elseif m == "memory" then FamilyTables.drawMemory(st)
+        elseif m == "mancala" then FamilyTables.drawMancala(st)
+        elseif m == "pigdice" then FamilyTables.drawPig(st)
+        elseif m == "table_liars" then DiceTables.drawLiars(st)
+        elseif m == "craps" then DiceTables.drawCraps(st)
+        elseif m == "chuck" then DiceTables.drawChuck(st)
+        elseif m == "farkle" then DiceTables.drawFarkle(st)
+        elseif m == "yacht" then DiceTables.drawYacht(st)
+        elseif m == "poker3" then DiceTables.drawPoker3(st)
+        elseif m == "blackjack" then CasinoGames.drawBlackjack(st, kState, false)
+        elseif m == "table_bj" then CasinoGames.drawBlackjack(st, kState, true)
+        elseif m == "roulette" then CasinoGames.drawRoulette(st)
+        elseif m == "table_poker" then CasinoPoker.drawLocalPoker(st, kState)
+        elseif m == "poker_online" then CasinoPoker.drawOnlinePoker(st, kState, net)
+        elseif m == "caveopoly" then CasinoGames.drawCaveopoly(st, kState, net)
+        elseif m == "marquee" then CasinoGames.drawMarquee(st, kState)
+        elseif m == "slots" or m == "dice" or m == "coinflip" then CasinoGames.drawSimpleGame(st)
+        else st.mode = "lobby"; CasinoGames.drawLobby(st, kState) end
+    end
+    MonitorUI.flush(st)
 end
 
-local function renderAll(kState, net)
+local function renderAll(kState, net, forcePriv)
     for _, st in pairs(kState.stations) do
         pcall(renderStation, st, kState, net)
     end
     pcall(drawTerminalSummary, kState, net)
-    pushPrivateStates(kState)
+    pushPrivateStates(kState, forcePriv)
 end
 
 local function renderOne(st, kState, net)
@@ -194,22 +233,46 @@ end
 
 local function renderSmart(st, kState, net)
     if not st or isSharedMode(st.mode) then
-        renderAll(kState, net)
+        -- Only repaint stations sharing that mode (or marquees) instead of unrelated solo screens
+        local mode = st and st.mode or nil
+        if mode and mode ~= "table_bj" and mode ~= "table_poker" then
+            renderOne(st, kState, net)
+            pushPrivateStates(kState, false)
+        else
+            for _, other in pairs(kState.stations) do
+                if (not mode) or other == st or other.mode == mode or other.mode == "marquee" then
+                    pcall(renderStation, other, kState, net)
+                end
+            end
+            pcall(drawTerminalSummary, kState, net)
+            pushPrivateStates(kState, false)
+        end
     else
         renderOne(st, kState, net)
     end
 end
 
-local function registerStationsWithHub(kState, net)
+local function registerStationsWithHub(kState, net, force)
     if not Transport.hasWireless() then return end
     local list = {}
-    for side, st in pairs(kState.stations) do
+    local sigParts = {}
+    local sides = {}
+    for side in pairs(kState.stations) do sides[#sides + 1] = side end
+    table.sort(sides)
+    for _, side in ipairs(sides) do
+        local st = kState.stations[side]
+        local u = (st.wallet and st.wallet.linked) and st.wallet.username or nil
         list[#list + 1] = {
             side = side, code = st.code, game = st.mode,
             label = "Monitor " .. MonitorUI.sideTag(side), size = st.w .. "x" .. st.h,
-            linkedUser = (st.wallet and st.wallet.linked) and st.wallet.username or nil,
+            linkedUser = u,
         }
+        sigParts[#sigParts + 1] = side .. ":" .. tostring(st.code) .. ":" .. tostring(st.mode) .. ":" .. tostring(u or "")
     end
+    local sig = table.concat(sigParts, "|")
+    if not force and kState._lastRegSig == sig then return end
+    kState._lastRegSig = sig
+
     local kName = "CaveTable #" .. tostring(os.getComputerID and os.getComputerID() or 0)
     pcall(Transport.broadcast, {
         type = "table_beacon",
@@ -244,6 +307,7 @@ end
 
 local function removeTablePlayer(kState, phoneID)
     for _, st in pairs(kState.stations) do
+        if st._privSig then st._privSig[phoneID] = nil end
         for i = #(st.tablePlayers or {}), 1, -1 do
             if st.tablePlayers[i].phoneID == phoneID then table.remove(st.tablePlayers, i) end
         end
@@ -264,14 +328,17 @@ function Kiosk.run()
         localPoker = CasinoPoker.newLocalTable(),
         onlinePokerTables = {},
         feed = {},
+        _lastRegSig = nil,
+        _lastTermSig = nil,
     }
     local net = { serverID = discoverHubNonBlocking() }
     for side, m in pairs(MonitorUI.scanMonitors()) do kState.stations[side] = makeStation(side, m, kState) end
 
-    renderAll(kState, net)
-    registerStationsWithHub(kState, net)
-    local regTimer = os.startTimer(6)
+    renderAll(kState, net, true)
+    registerStationsWithHub(kState, net, true)
+    local regTimer = os.startTimer(15)
     local animTimers = {}
+    local toastTimers = {}
 
     local function scheduleAnim(side, delay)
         if delay and delay > 0 then
@@ -281,16 +348,25 @@ function Kiosk.run()
         end
     end
 
+    local function showToast(st, msg, bg, fg, dur)
+        if not st then return end
+        local d = dur or 1.6
+        MonitorUI.setToast(st, msg, bg, fg, d)
+        toastTimers[st.side] = os.startTimer(d + 0.05)
+    end
+
     while true do
         local ev, a, b, c = os.pullEvent()
         if ev == "timer" and a == regTimer then
             if not net.serverID and Transport.hasWireless() then net.serverID = discoverHubNonBlocking() end
-            registerStationsWithHub(kState, net)
-            regTimer = os.startTimer(6)
+            registerStationsWithHub(kState, net, true)
+            regTimer = os.startTimer(15)
         elseif ev == "timer" then
+            local handled = false
             for side, tid in pairs(animTimers) do
                 if a == tid then
                     animTimers[side] = nil
+                    handled = true
                     local st = kState.stations[side]
                     if st then
                         local redraw, nextDelay = CasinoGames.stepRouletteAnim(st, kState)
@@ -298,6 +374,16 @@ function Kiosk.run()
                         if nextDelay > 0 then scheduleAnim(side, nextDelay) else pcall(drawTerminalSummary, kState, net) end
                     end
                     break
+                end
+            end
+            if not handled then
+                for side, tid in pairs(toastTimers) do
+                    if a == tid then
+                        toastTimers[side] = nil
+                        local st = kState.stations[side]
+                        if st then pcall(renderStation, st, kState, net) end
+                        break
+                    end
                 end
             end
 
@@ -325,7 +411,7 @@ function Kiosk.run()
             local sender, msg, proto = a, b, c
             if proto == (config.network.tableProtocol or "cave_table") and type(msg) == "table" then
                 if msg.type == "table_ping" then
-                    registerStationsWithHub(kState, net)
+                    registerStationsWithHub(kState, net, true)
                 elseif msg.type == "table_seat_join" then
                     local targetSt = msg.side and kState.stations[msg.side] or nil
                     if not targetSt and msg.code then
@@ -346,26 +432,27 @@ function Kiosk.run()
                             code = targetSt.code,
                             game = targetSt.mode,
                         }, config.network.tableProtocol or "cave_table")
-                        renderAll(kState, net)
+                        showToast(targetSt, tostring(msg.username or "Player") .. " joined!", colors.lime, colors.black, 1.8)
+                        renderAll(kState, net, true)
                     end
                 elseif msg.type == "table_seat_leave" then
                     removeTablePlayer(kState, sender)
-                    renderAll(kState, net)
+                    renderAll(kState, net, false)
                 elseif msg.type == "table_act" and msg.side and kState.stations[msg.side] then
                     local st = kState.stations[msg.side]
                     local act = tostring(msg.action or "")
                     if act:sub(1, 4) == "uno_" then
                         CasinoUno.handleAction(st.uno, st, kState, act, msg.data, sender)
-                        renderAll(kState, net)
+                        renderSmart(st, kState, net)
                     elseif act:sub(1, 4) == "lpk_" then
                         CasinoPoker.handleLocalAction(st, kState, act, msg.data, sender)
-                        renderAll(kState, net)
+                        renderAll(kState, net, false)
                     elseif act:sub(1, 3) == "ld_" then
                         DiceTables.handleAction(st, kState, net, act, msg.data, sender)
-                        renderAll(kState, net)
+                        renderSmart(st, kState, net)
                     elseif act:sub(1, 3) == "gf_" then
                         FamilyTables.handleAction(st, kState, act, msg.data, sender)
-                        renderAll(kState, net)
+                        renderSmart(st, kState, net)
                     end
                 end
             elseif type(msg) == "table" then
@@ -373,7 +460,7 @@ function Kiosk.run()
                 if msg.type == "server_announcement" and (not net.serverID or net.serverID == sender) then
                     local wasOffline = (net.serverID ~= sender)
                     net.serverID = sender
-                    if wasOffline then registerStationsWithHub(kState, net) end
+                    if wasOffline then registerStationsWithHub(kState, net, true) end
                     pcall(drawTerminalSummary, kState, net)
                 elseif net.serverID and sender == net.serverID and msg.type == "casino_table_wallet" and p.side and kState.stations[p.side] then
                     local st = kState.stations[p.side]
@@ -385,12 +472,14 @@ function Kiosk.run()
                                 linked = true, username = p.username, balance = math.floor(tonumber(p.balance) or 0),
                                 canCoins = (p.canCoins == true), grantToken = p.grantToken,
                             }
+                            showToast(st, "Wallet: " .. tostring(p.username), colors.lime, colors.black, 1.8)
                             renderOne(st, kState, net)
                         end
                     else
                         if st.wallet and (st.wallet.grantToken == p.grantToken or st.wallet.username == p.username) then
                             st.wallet = nil
                             st.code = genPairCode(kState)
+                            showToast(st, "Wallet unlinked", colors.orange, colors.black, 1.6)
                             registerStationsWithHub(kState, net)
                             renderOne(st, kState, net)
                         end
@@ -435,11 +524,30 @@ function Kiosk.run()
                     if st.bj.lastWon then CasinoGames.pushFeed(kState, st, st.bj.status) end
                     renderOne(st, kState, net)
                 elseif net.serverID and sender == net.serverID and msg.type == "poker_list" then
-                    kState.onlinePokerTables = p.tables or {}; renderAll(kState, net)
+                    kState.onlinePokerTables = p.tables or {}; renderAll(kState, net, false)
                 elseif net.serverID and sender == net.serverID and msg.type == "poker_state" then
                     if p.tableSide and kState.stations[p.tableSide] then
                         kState.stations[p.tableSide].onlinePoker.snap = p
                         renderOne(kState.stations[p.tableSide], kState, net)
+                    end
+                elseif net.serverID and sender == net.serverID and msg.type == "opoly_rooms" then
+                    kState.opolyRooms = p.rooms or {}
+                    for _, ost in pairs(kState.stations) do
+                        if ost.mode == "caveopoly" then renderOne(ost, kState, net) end
+                    end
+                elseif net.serverID and sender == net.serverID and msg.type == "opoly_state" then
+                    for _, ost in pairs(kState.stations) do
+                        if ost.mode == "caveopoly" and ost.opoly then
+                            if p.closed and ost.opoly.roomID == p.roomID then
+                                ost.opoly.snap = nil; ost.opoly.roomID = nil
+                                showToast(ost, "Board closed", colors.orange, colors.black, 1.5)
+                                Transport.send(net.serverID, Protocol.makeEnvelope("opoly_list", {}))
+                                renderOne(ost, kState, net)
+                            elseif ost.opoly.roomID == p.roomID then
+                                ost.opoly.snap = p
+                                renderOne(ost, kState, net)
+                            end
+                        end
                     end
                 end
             end
@@ -453,8 +561,20 @@ function Kiosk.run()
                     elseif act == "nav_modes" then
                         if st.mode == "poker_online" and st.onlinePoker.snap then
                             CasinoPoker.sendHubPoker(st, net, "poker_leave", {}); st.onlinePoker.snap = nil
+                        elseif st.mode == "caveopoly" and net.serverID then
+                            Transport.send(net.serverID, Protocol.makeEnvelope("opoly_unwatch", {}))
+                            if st.opoly then st.opoly.snap = nil; st.opoly.roomID = nil end
                         end
                         st.mode = "lobby"; registerStationsWithHub(kState, net); renderOne(st, kState, net)
+                    elseif act == "new_code" then
+                        st.code = genPairCode(kState)
+                        showToast(st, "New code: #" .. st.code, colors.cyan, colors.black, 1.8)
+                        registerStationsWithHub(kState, net)
+                        renderOne(st, kState, net)
+                    elseif act == "lobby_cat" then
+                        st.lobbyCat = tostring(data or "all")
+                        st.lobbyPage = 1
+                        renderOne(st, kState, net)
                     elseif act == "lobby_prev" then
                         st.lobbyPage = (st.lobbyPage > 1) and (st.lobbyPage - 1) or data; renderOne(st, kState, net)
                     elseif act == "lobby_next" then
@@ -462,9 +582,13 @@ function Kiosk.run()
                     elseif act == "cycle_scale" then
                         local order = { "auto", "0.5", "1.0", "1.5", "2.0" }; local idx = 1
                         for i = 1, #order do if order[i] == st.scaleMode then idx = (i % #order) + 1; break end end
-                        st.scaleMode = order[idx]; MonitorUI.applyScale(st); renderOne(st, kState, net)
+                        st.scaleMode = order[idx]; MonitorUI.applyScale(st)
+                        showToast(st, "Scale: " .. st.scaleMode, colors.cyan, colors.black, 1.2)
+                        renderOne(st, kState, net)
                     elseif act == "refill_chips" then
-                        st.chips = math.max(st.chips, 250); renderOne(st, kState, net)
+                        st.chips = math.max(st.chips, 250)
+                        showToast(st, "+250 Free Chips!", colors.lime, colors.black, 1.4)
+                        renderOne(st, kState, net)
                     elseif act == "unlink_wallet" then
                         if net.serverID and st.wallet and st.wallet.grantToken then
                             Transport.send(net.serverID, Protocol.makeEnvelope("casino_unlink_table", {
@@ -473,16 +597,37 @@ function Kiosk.run()
                         end
                         st.wallet = nil
                         st.code = genPairCode(kState)
+                        showToast(st, "Unlinked! Code #" .. st.code, colors.orange, colors.black, 1.6)
                         registerStationsWithHub(kState, net)
                         renderOne(st, kState, net)
                     elseif act == "pick_game" then
                         st.mode = data
                         if data == "poker_online" then CasinoPoker.sendHubPoker(st, net, "poker_list_request", {}) end
+                        if data == "caveopoly" and net.serverID then
+                            st.opoly = st.opoly or { snap = nil, roomID = nil }
+                            st.opoly.snap = nil; st.opoly.roomID = nil
+                            Transport.send(net.serverID, Protocol.makeEnvelope("opoly_list", {}))
+                        end
                         if data == "table_uno" then CasinoUno.syncPlayers(st.uno, st, kState) end
                         if data == "table_liars" then DiceTables.syncLiarsSeats(st.liars, st) end
                         if data == "table_gofish" then FamilyTables.syncGoFishSeats(st.gofish, st) end
                         if data == "table_poker" then CasinoPoker.syncLocalSeats(kState.localPoker, kState) end
                         registerStationsWithHub(kState, net); renderSmart(st, kState, net)
+                    elseif act == "opoly_refresh" then
+                        if net.serverID then Transport.send(net.serverID, Protocol.makeEnvelope("opoly_list", {})) end
+                    elseif act == "opoly_watch" then
+                        if net.serverID and data then
+                            st.opoly = st.opoly or { snap = nil, roomID = nil }
+                            st.opoly.roomID = data
+                            Transport.send(net.serverID, Protocol.makeEnvelope("opoly_watch", { roomID = data }))
+                        end
+                    elseif act == "opoly_switch" then
+                        if net.serverID then
+                            Transport.send(net.serverID, Protocol.makeEnvelope("opoly_unwatch", {}))
+                            Transport.send(net.serverID, Protocol.makeEnvelope("opoly_list", {}))
+                        end
+                        if st.opoly then st.opoly.snap = nil; st.opoly.roomID = nil end
+                        renderOne(st, kState, net)
                     elseif act == "bet_add" or act == "bet_half" or act == "bet_dbl" or act == "bet_max" or act == "bet_clr" then
                         local targetObj = (st.mode == "table_bj") and kState.multiBj.seats[st.side] or ((st.mode == "blackjack") and st.bj or st[st.mode])
                         if targetObj and targetObj.bet ~= nil then

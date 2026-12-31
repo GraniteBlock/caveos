@@ -22,6 +22,12 @@ local okShops, Shops = pcall(require, "cave.server.shops")
 if not okShops or type(Shops) ~= "table" then Shops = nil end
 local okStorageSync, StorageSync = pcall(require, "cave.server.storage_sync")
 if not okStorageSync or type(StorageSync) ~= "table" then StorageSync = nil end
+local okWerewolf, Werewolf = pcall(require, "cave.server.werewolf")
+if not okWerewolf or type(Werewolf) ~= "table" then Werewolf = nil end
+local okCaveopoly, Caveopoly = pcall(require, "cave.server.caveopoly")
+if not okCaveopoly or type(Caveopoly) ~= "table" then Caveopoly = nil end
+local okTycoon, Tycoon = pcall(require, "cave.server.tycoon")
+if not okTycoon or type(Tycoon) ~= "table" then Tycoon = nil end
 
 local Hub = {}
 
@@ -176,6 +182,9 @@ function Hub.run()
     marketState.nextId = math.floor(tonumber(marketState.nextId) or 1)
     local pokerState = Poker.newState()
     local casinoTablesState = CasinoTables.newState()
+    local wolfState = Werewolf and Werewolf.newState() or nil
+    local opolyState = Caveopoly and Caveopoly.newState() or nil
+    local tycoonState = Tycoon and Tycoon.newState() or nil
     local shopsState = Shops and Shops.newState() or { byId = {}, byCode = {}, pending = {}, nextOrder = 1 }
     local musicSharesState = Storage.loadTable(config.paths.serverMusicShares, { items = {} })
     if type(musicSharesState.items) ~= "table" then musicSharesState.items = {} end
@@ -1827,6 +1836,11 @@ function Hub.run()
             return
         end
 
+        if (mtype == "opoly_list" or mtype == "opoly_watch" or mtype == "opoly_unwatch") and Caveopoly and opolyState and Caveopoly.handlePublicMessage then
+            Caveopoly.handlePublicMessage(opolyState, senderID, msg, sessions, ops)
+            return
+        end
+
         -- Remaining messages require EITHER a valid session OR an authorized CaveTable tableGrant from the monitor's kiosk.
         local session = Sessions.authenticate(sessions, senderID, msg.sessionID)
         local delGrant = nil
@@ -3360,6 +3374,21 @@ function Hub.run()
             return
         end
 
+        if mtype:sub(1, 5) == "wolf_" and Werewolf and wolfState then
+            Werewolf.handleMessage(wolfState, senderID, session, msg, sessions, ops)
+            return
+        end
+
+        if mtype:sub(1, 6) == "opoly_" and Caveopoly and opolyState then
+            Caveopoly.handleMessage(opolyState, senderID, session, msg, sessions, ops)
+            return
+        end
+
+        if mtype:sub(1, 7) == "tycoon_" and Tycoon and tycoonState then
+            Tycoon.handleMessage(tycoonState, senderID, session, msg, sessions, ops)
+            return
+        end
+
         if mtype == "casino_table_list_request" then
             CasinoTables.handleTableList(casinoTablesState, senderID, session, msg, ops)
             return
@@ -3935,6 +3964,8 @@ function Hub.run()
                     local ds = dropped[i]
                     Challenges.cancelFor(challenges, ds.sessionID, sessions, Sessions)
                     Poker.leaveOrCashout(pokerState, ds.username, "Timeout cashout", sessions, ops)
+                    if Werewolf and wolfState then Werewolf.leavePlayer(wolfState, ds.username, sessions, ops) end
+                    if Caveopoly and opolyState then Caveopoly.leavePlayer(opolyState, ds.username, sessions, ops) end
                     if ds.activeMatchID then
                         local l, m = findMatchInLobbies(ds.activeMatchID)
                         if l and m then
@@ -3984,6 +4015,9 @@ function Hub.run()
                         end
                     end
                 end
+
+                if Werewolf and wolfState then Werewolf.tick(wolfState, now, sessions, ops) end
+                if Caveopoly and opolyState then Caveopoly.tick(opolyState, now, sessions, ops) end
 
                 -- Sweep wired cluster workers and fail over dead ones back to Hub.
                 local failed = Cluster.sweep(cluster, lobbies, now)

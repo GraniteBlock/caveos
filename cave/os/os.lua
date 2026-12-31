@@ -240,6 +240,60 @@ local function buildIconList(role, isShopkeep)
             },
         },
         {
+            id = "werewolf",
+            label = "Wolf",
+            hint = "Werewolf",
+            bg = colors.red,
+            fg = colors.white,
+            art = {
+                ".#........#.",
+                ".##..##..##.",
+                ".##########.",
+                ".#.##..##.#.",
+                ".##########.",
+                "..###..###..",
+                "..########..",
+                "...#.##.#...",
+                "............",
+            },
+        },
+        {
+            id = "caveopoly",
+            label = "Opoly",
+            hint = "Caveopoly",
+            bg = colors.lime,
+            fg = colors.black,
+            art = {
+                "############",
+                "#..#..#..#.#",
+                "############",
+                "#..######..#",
+                "#..#$$$$#..#",
+                "#..######..#",
+                "############",
+                "#..#..#..#.#",
+                "############",
+            },
+        },
+        {
+            id = "tycoon",
+            label = "Tycoon",
+            hint = "CaveTycoon",
+            bg = colors.yellow,
+            fg = colors.black,
+            art = {
+                ".....##.....",
+                "...######...",
+                "..##.##.##..",
+                "..#####.....",
+                "...######...",
+                ".....#####..",
+                "..##.##.##..",
+                "...######...",
+                ".....##.....",
+            },
+        },
+        {
             id = "directory",
             label = "People",
             hint = "Online & ranks",
@@ -700,7 +754,7 @@ local function buildHomeEntries(allIcons)
         entries[#entries + 1] = byId["messages"]
     end
 
-    local games = collect({ "chess", "uno", "connect4", "tictactoe", "wordle", "battleship", "checkers", "minesweeper", "solitaire" })
+    local games = collect({ "chess", "werewolf", "caveopoly", "tycoon", "uno", "connect4", "tictactoe", "wordle", "battleship", "checkers", "minesweeper", "solitaire" })
     if #games > 0 then
         entries[#entries + 1] = {
             id = "folder:games", isFolder = true, label = "Games", hint = "Games (" .. #games .. " apps)",
@@ -869,8 +923,14 @@ local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, 
                 term.write("<")
             end
 
-            -- Red notification badge on top-right corner of Messages app tile
-            if app.id == "messages" and unread > 0 then
+            -- Red notification badge on Messages tile or any folder containing Messages
+            local showBadge = (app.id == "messages" and unread > 0)
+            if (not showBadge) and app.isFolder and unread > 0 and type(app.apps) == "table" then
+                for fi = 1, #app.apps do
+                    if app.apps[fi].id == "messages" then showBadge = true; break end
+                end
+            end
+            if showBadge then
                 local bStr = unread > 9 and "9+" or tostring(unread)
                 term.setCursorPos(x + TILE_W - #bStr, y)
                 term.setBackgroundColor(colors.red)
@@ -892,11 +952,20 @@ local function drawHomeScreen(theme, settings, icons, page, selIdx, totalPages, 
         end
         writePad(16, centerText(dots, w), theme.interface.accent, theme.interface.background)
 
-        -- Selected app subtitle (row 18)
+        -- Clean contextual subtitle / rotating quick tip (row 18)
+        local tips = {
+            "Scroll or Tab flips pages",
+            "Caveopoly mirrors on Tables",
+            "Tap toast to open chat",
+        }
         local sel = icons[selIdx]
-        if sel then
-            writePad(18, centerText(sel.hint, w), theme.interface.muted, theme.interface.background)
+        local subLine = (sel and sel.hint) or ""
+        if not hasSig then
+            subLine = "No modem - offline mode"
+        elseif (math.floor(Storage.nowEpoch() / 12000) % 3) == 0 and totalPages > 1 then
+            subLine = tips[(math.floor(Storage.nowEpoch() / 12000) % #tips) + 1]
         end
+        writePad(18, centerText(subLine, w), (not hasSig) and colors.orange or theme.interface.muted, theme.interface.background)
 
         -- Persistent Smartphone Dock Bar (rows 19-20)
         term.setBackgroundColor(theme.interface.panel)
@@ -1160,6 +1229,12 @@ function CaveOS.run()
             runModule("Solitaire", "cave.games.solitaire_ui", function(m) m.run(settings, theme) end)
         elseif app.id == "uno" then
             runModule("CaveCorp UNO", "cave.apps.uno", function(m) m.run(settings, theme) end)
+        elseif app.id == "werewolf" then
+            runModule("Werewolf", "cave.apps.werewolf", function(m) m.run(settings, theme) end)
+        elseif app.id == "caveopoly" then
+            runModule("Caveopoly", "cave.apps.caveopoly", function(m) m.run(settings, theme) end)
+        elseif app.id == "tycoon" then
+            runModule("CaveTycoon", "cave.apps.tycoon", function(m) m.run(settings, theme) end)
         elseif app.id == "shop" then
             if currentShopkeep then
                 runModule("CaveCorp Shops", "cave.apps.shop", function(m) m.run(settings, theme) end)
@@ -1216,7 +1291,7 @@ function CaveOS.run()
             term.setCursorPos(1, 1)
             term.setBackgroundColor(folder.bg or theme.interface.panel)
             term.setTextColor(folder.fg or colors.white)
-            local hdr = " " .. tostring(folder.label or "Folder") .. " "
+            local hdr = " < " .. tostring(folder.label or "Folder") .. " "
             term.write(hdr .. string.rep(" ", math.max(0, w - #hdr - 4)))
             term.setBackgroundColor(colors.red)
             term.setTextColor(colors.white)
@@ -1367,11 +1442,11 @@ function CaveOS.run()
                     return { id = "messages", label = "Msgs" }
                 elseif nAct == "dismissed" then
                     needsDraw = true
-                elseif c == 1 and b >= sw - 4 then
+                elseif c == 1 then
                     return nil
-                elseif (c == 19 or c == 20) and b <= 10 then
+                elseif (c == 19 or c == 20) and b <= 11 then
                     return nil
-                elseif (c == 19 and b >= 18 and fTotalPages > 1) or (c == 16 and fTotalPages > 1) then
+                elseif (c == 19 and b >= 16 and fTotalPages > 1) or (c == 16 and fTotalPages > 1) then
                     fPage = (fPage % fTotalPages) + 1
                     fSelIdx = (fPage - 1) * PER_PAGE + 1
                     needsDraw = true

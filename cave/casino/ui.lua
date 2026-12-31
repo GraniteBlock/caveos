@@ -11,6 +11,133 @@ local SUIT_COLORS = {
     C = colors.black,
 }
 
+local COLOR_HEX = {
+    [colors.white]     = "0",
+    [colors.orange]    = "1",
+    [colors.magenta]   = "2",
+    [colors.lightBlue] = "3",
+    [colors.yellow]    = "4",
+    [colors.lime]      = "5",
+    [colors.pink]      = "6",
+    [colors.gray]      = "7",
+    [colors.lightGray] = "8",
+    [colors.cyan]      = "9",
+    [colors.purple]    = "a",
+    [colors.blue]      = "b",
+    [colors.brown]     = "c",
+    [colors.green]     = "d",
+    [colors.red]       = "e",
+    [colors.black]     = "f",
+}
+
+local function toHex(col, fallback)
+    return COLOR_HEX[col] or fallback or "f"
+end
+
+local function ensureBuffer(st)
+    local w, h = st.w, st.h
+    local fb = st._fb
+    if not fb or fb.w ~= w or fb.h ~= h then
+        local rows = {}
+        for y = 1, h do
+            local t, f, b = {}, {}, {}
+            for x = 1, w do
+                t[x] = " "; f[x] = "0"; b[x] = "f"
+            end
+            rows[y] = { t = t, f = f, b = b }
+        end
+        fb = { w = w, h = h, rows = rows, fg = "0", bg = "f", useDirect = (st.mon and st.mon.blit == nil) }
+        st._fb = fb
+        st._prevRows = nil
+    end
+    return fb
+end
+
+function MonitorUI.setToast(st, text, bg, fg, duration)
+    if not st then return end
+    local now = (os.epoch and os.epoch("utc")) or math.floor(os.clock() * 1000)
+    st.toast = {
+        text = tostring(text or ""),
+        bg = bg or colors.cyan,
+        fg = fg or colors.black,
+        expiresAt = now + math.floor((duration or 1.8) * 1000),
+    }
+end
+
+function MonitorUI.hasActiveToast(st)
+    if not st or not st.toast then return false end
+    local now = (os.epoch and os.epoch("utc")) or math.floor(os.clock() * 1000)
+    if now >= (st.toast.expiresAt or 0) then
+        st.toast = nil
+        return false
+    end
+    return true
+end
+
+function MonitorUI.beginFrame(st)
+    if not st or not st.mon then return end
+    local fb = ensureBuffer(st)
+    fb.inFrame = true
+    fb.fg = "0"
+    fb.bg = "f"
+end
+
+function MonitorUI.flush(st)
+    if not st or not st.mon then return end
+    local mon = st.mon
+    local fb = st._fb
+    if not fb then return end
+    fb.inFrame = false
+
+    -- Overlay active transient toast bar on the bottom row (never clobbers header/game hits)
+    if MonitorUI.hasActiveToast(st) and st.h >= 4 then
+        local msg = " " .. tostring(st.toast.text or "") .. " "
+        local bw = math.min(st.w, math.max(10, #msg))
+        local tx = math.max(1, math.floor((st.w - bw) / 2) + 1)
+        local row = fb.rows[st.h]
+        local fh = toHex(st.toast.fg, "f")
+        local bh = toHex(st.toast.bg, "9")
+        local pad = msg
+        if #pad > bw then pad = pad:sub(1, bw) else pad = pad .. string.rep(" ", bw - #pad) end
+        for i = 1, bw do
+            local col = tx + i - 1
+            if col >= 1 and col <= st.w then
+                row.t[col] = pad:sub(i, i)
+                row.f[col] = fh
+                row.b[col] = bh
+            end
+        end
+    end
+
+    if not mon.blit then
+        return
+    end
+    if not st._cursorHidden and mon.setCursorBlink then
+        pcall(mon.setCursorBlink, false)
+        st._cursorHidden = true
+    end
+
+    local prev = st._prevRows
+    if not prev or #prev ~= st.h then
+        prev = {}
+        st._prevRows = prev
+    end
+
+    local concat = table.concat
+    for y = 1, st.h do
+        local row = fb.rows[y]
+        local ts = concat(row.t)
+        local fs = concat(row.f)
+        local bs = concat(row.b)
+        local p = prev[y]
+        if not p or p.t ~= ts or p.f ~= fs or p.b ~= bs then
+            mon.setCursorPos(1, y)
+            mon.blit(ts, fs, bs)
+            prev[y] = { t = ts, f = fs, b = bs }
+        end
+    end
+end
+
 function MonitorUI.scanMonitors()
     local found = {}
     if not peripheral or not peripheral.getNames then return found end
@@ -46,17 +173,33 @@ end
 function MonitorUI.applyScale(st)
     if not st or not st.mon then return end
     local mon = st.mon
+    local targetScale = 1.0
     if st.scaleMode == "auto" then
-        pcall(mon.setTextScale, 1.0)
-        local w1, h1 = mon.getSize()
-        if (w1 or 0) < 36 or (h1 or 0) < 18 then
-            pcall(mon.setTextScale, 0.5)
+        local wCur, hCur = mon.getSize()
+        local curScale = st._lastScale or 1.0
+        -- Estimate scale=1.0 size without flashing when possible
+        local estW = (wCur or 0) * curScale
+        local estH = (hCur or 0) * curScale
+        if estW < 36 or estH < 18 then
+            targetScale = 0.5
+        else
+            targetScale = 1.0
         end
     else
-        local sNum = tonumber(st.scaleMode) or 1.0
-        pcall(mon.setTextScale, sNum)
+        targetScale = tonumber(st.scaleMode) or 1.0
+    end
+    if st._lastScale ~= targetScale then
+        pcall(mon.setTextScale, targetScale)
+        st._lastScale = targetScale
+        st._prevRows = nil
     end
     local w, h = mon.getSize()
+    if st.scaleMode == "auto" and targetScale == 1.0 and ((w or 0) < 36 or (h or 0) < 18) then
+        pcall(mon.setTextScale, 0.5)
+        st._lastScale = 0.5
+        st._prevRows = nil
+        w, h = mon.getSize()
+    end
     st.w = math.max(12, w or 15)
     st.h = math.max(8, h or 10)
     if st.w < 36 or st.h < 18 then
@@ -66,6 +209,7 @@ function MonitorUI.applyScale(st)
     else
         st.tier = "large"
     end
+    ensureBuffer(st)
 end
 
 function MonitorUI.clearHits(st)
@@ -73,22 +217,39 @@ function MonitorUI.clearHits(st)
 end
 
 function MonitorUI.fillRect(st, x, y, bw, bh, bg)
-    local mon = st.mon
-    local w, h = st.w, st.h
     if bw < 1 or bh < 1 then return end
-    local x1 = math.max(1, x)
-    local x2 = math.min(w, x + bw - 1)
+    local w, h = st.w, st.h
+    local x1 = math.max(1, math.floor(x))
+    local x2 = math.min(w, math.floor(x + bw - 1))
     if x2 < x1 then return end
+    local y1 = math.max(1, math.floor(y))
+    local y2 = math.min(h, math.floor(y + bh - 1))
+    if y2 < y1 then return end
+    local fb = ensureBuffer(st)
+    if fb.inFrame and st.mon.blit then
+        local bhx = toHex(bg or colors.black, "f")
+        local rows = fb.rows
+        for rowIdx = y1, y2 do
+            local r = rows[rowIdx]
+            local rt, rb = r.t, r.b
+            for cx = x1, x2 do
+                rt[cx] = " "
+                rb[cx] = bhx
+            end
+        end
+        return
+    end
+    local mon = st.mon
     local line = string.rep(" ", x2 - x1 + 1)
     mon.setBackgroundColor(bg or colors.black)
-    for row = math.max(1, y), math.min(h, y + bh - 1) do
+    for row = y1, y2 do
         mon.setCursorPos(x1, row)
         mon.write(line)
     end
 end
 
 function MonitorUI.writeAt(st, x, y, text, fg, bg)
-    local mon = st.mon
+    x = math.floor(x); y = math.floor(y)
     if y < 1 or y > st.h or x > st.w then return end
     local s = tostring(text or "")
     if x < 1 then
@@ -98,6 +259,23 @@ function MonitorUI.writeAt(st, x, y, text, fg, bg)
     local maxLen = st.w - x + 1
     if maxLen <= 0 or #s == 0 then return end
     if #s > maxLen then s = s:sub(1, maxLen) end
+    local fb = ensureBuffer(st)
+    if fb.inFrame and st.mon.blit then
+        local r = fb.rows[y]
+        local rt, rf, rb = r.t, r.f, r.b
+        local fh = fg and toHex(fg, fb.fg) or nil
+        local bh = bg and toHex(bg, fb.bg) or nil
+        if fh then fb.fg = fh end
+        if bh then fb.bg = bh end
+        for i = 1, #s do
+            local cx = x + i - 1
+            rt[cx] = s:sub(i, i)
+            if fh then rf[cx] = fh end
+            if bh then rb[cx] = bh end
+        end
+        return
+    end
+    local mon = st.mon
     mon.setCursorPos(x, y)
     if fg then mon.setTextColor(fg) end
     if bg then mon.setBackgroundColor(bg) end
@@ -201,10 +379,25 @@ end
 
 function MonitorUI.drawBackground(st, feltColor)
     local bg = feltColor or colors.green
-    st.mon.setBackgroundColor(bg)
-    st.mon.clear()
+    local fb = ensureBuffer(st)
+    if fb.inFrame and st.mon.blit then
+        local bhx = toHex(bg, "d")
+        local fhx = toHex(colors.white, "0")
+        fb.bg = bhx; fb.fg = fhx
+        local rows = fb.rows
+        local w = st.w
+        for y = 1, st.h do
+            local r = rows[y]
+            local rt, rf, rb = r.t, r.f, r.b
+            for x = 1, w do
+                rt[x] = " "; rf[x] = fhx; rb[x] = bhx
+            end
+        end
+    else
+        st.mon.setBackgroundColor(bg)
+        st.mon.clear()
+    end
     if bg == colors.green and st.w >= 34 and st.h >= 16 then
-        -- Subtle mahogany table rail corner accents on medium/large green felt tables
         MonitorUI.writeAt(st, 1, 3, "+", colors.yellow, bg)
         MonitorUI.writeAt(st, st.w, 3, "+", colors.yellow, bg)
         MonitorUI.writeAt(st, 1, st.h, "+", colors.yellow, bg)
@@ -225,38 +418,48 @@ function MonitorUI.drawHeader(st, title, opts)
 
     local scLabel = st.scaleMode == "auto" and "SC:A" or ("SC:" .. tostring(st.scaleMode))
     local scW = #scLabel + 2
-    local mLabel = opts.hideModes and "HOME" or "MENU"
-    local mW = (w >= 18) and (#mLabel + 2) or 4
-    local showScale = (w >= 26)
+    local mLabel = opts.hideModes and ("#" .. tostring(st.code or "0000")) or "HOME"
+    local mW = (w >= 20) and (#mLabel + 2) or 4
+    local showScale = (w >= 28)
     local rightReserved = mW + (showScale and (scW + 1) or 0)
     local titleMax = math.max(3, w - rightReserved - 1)
     local leftTag = " " .. tostring(title or "CaveTable"):sub(1, titleMax)
     MonitorUI.writeAt(st, 1, 1, leftTag, colors.yellow, colors.black)
 
-    MonitorUI.addBtn(st, w - mW + 1, 1, mW, 1, colors.lime, colors.black, mLabel:sub(1, mW), "nav_modes", nil)
+    if opts.hideModes then
+        MonitorUI.addBtn(st, w - mW + 1, 1, mW, 1, colors.cyan, colors.black, mLabel:sub(1, mW), "new_code", nil)
+    else
+        MonitorUI.addBtn(st, w - mW + 1, 1, mW, 1, colors.lime, colors.black, mLabel:sub(1, mW), "nav_modes", nil)
+    end
     if showScale then
         MonitorUI.addBtn(st, w - mW - scW, 1, scW, 1, colors.gray, colors.white, scLabel, "cycle_scale", nil)
     end
 
     MonitorUI.fillRect(st, 1, 2, w, 1, colors.gray)
-    local phoneCount = #(st.tablePlayers or {})
+    local players = st.tablePlayers or {}
+    local phoneCount = #players
     local wlt = st.wallet
     if wlt and wlt.linked then
         local curLbl = wlt.canCoins and ("C$" .. tostring(wlt.balance or 0)) or ("CH:" .. tostring(st.chips))
-        local pTag = phoneCount > 1 and (" +" .. (phoneCount - 1) .. "P") or ""
+        local pTag = phoneCount > 1 and (" +" .. (phoneCount - 1)) or ""
         local outW = (w >= 34) and 8 or 3
         local outLbl = (w >= 34) and "UNLINK" or "X"
         local maxLeft = math.max(4, w - outW - 1)
-        local uStr = (" " .. tostring(wlt.username):sub(1, 9) .. " " .. curLbl .. pTag .. " #" .. tostring(st.code)):sub(1, maxLeft)
+        local uStr = (" " .. tostring(wlt.username):sub(1, 10) .. " " .. curLbl .. pTag .. " #" .. tostring(st.code)):sub(1, maxLeft)
         MonitorUI.writeAt(st, 1, 2, uStr, colors.lime, colors.gray)
         MonitorUI.addBtn(st, w - outW + 1, 2, outW, 1, colors.red, colors.white, outLbl, "unlink_wallet", nil)
     else
         local showRefill = ((st.chips or 0) < 100 and w >= 26)
         local maxLeft = showRefill and (w - 8) or w
-        local pInfo = phoneCount > 0 and (" P:" .. phoneCount) or ""
+        local pInfo = ""
+        if phoneCount == 1 then
+            pInfo = " " .. tostring(players[1].username or "P1"):sub(1, 8)
+        elseif phoneCount > 1 then
+            pInfo = " " .. tostring(players[1].username or "P1"):sub(1, 6) .. "+" .. (phoneCount - 1)
+        end
         local balStr
-        if w >= 30 then
-            balStr = string.format(" CH:%d%s  Code:#%s", math.floor(st.chips or 0), pInfo, tostring(st.code or "0000"))
+        if w >= 32 then
+            balStr = string.format(" CH:%d%s  #%s", math.floor(st.chips or 0), pInfo, tostring(st.code or "0000"))
         elseif w >= 20 then
             balStr = string.format(" CH:%d #%s", math.floor(st.chips or 0), tostring(st.code or "0000"))
         else
@@ -264,7 +467,7 @@ function MonitorUI.drawHeader(st, title, opts)
         end
         MonitorUI.writeAt(st, 1, 2, balStr:sub(1, maxLeft), colors.white, colors.gray)
         if showRefill then
-            MonitorUI.addBtn(st, w - 6, 2, 7, 1, colors.cyan, colors.black, "+CHIPS", "refill_chips", nil)
+            MonitorUI.addBtn(st, w - 7, 2, 8, 1, colors.cyan, colors.black, "+250 CH", "refill_chips", nil)
         end
     end
 end

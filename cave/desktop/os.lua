@@ -32,6 +32,9 @@ local FOLDERS = {
             { id = "minesweeper", label = "Mines", desc = "Single-player", bg = colors.gray, fg = colors.red, mod = "cave.games.minesweeper_ui" },
             { id = "solitaire", label = "Solitaire", desc = "Draw-1 cards", bg = colors.white, fg = colors.red, mod = "cave.games.solitaire_ui" },
             { id = "uno", label = "UNO", desc = "2x3 vs Bots", bg = colors.red, fg = colors.yellow, mod = "cave.apps.uno" },
+            { id = "werewolf", label = "Werewolf", desc = "Social deduction", bg = colors.red, fg = colors.white, mod = "cave.apps.werewolf" },
+            { id = "caveopoly", label = "Caveopoly", desc = "Buy & build board", bg = colors.lime, fg = colors.black, mod = "cave.apps.caveopoly" },
+            { id = "tycoon", label = "CaveTycoon", desc = "Tech empire sim", bg = colors.yellow, fg = colors.black, mod = "cave.apps.tycoon" },
         },
     },
     {
@@ -238,16 +241,15 @@ function CaveDesktop.run()
     end
 
     local deskBuf = {}
+    local folderPage = 1
+    local focusIdx = 1
     local function drawDesktop(activeFolder, startOpen, hasGps)
         local d = activeDisp()
         Storage.drawBuffered(d, deskBuf, function()
             hits = {}
             local w, h = d.getSize()
-            local deskBg = colors.cyan
             local barBg = colors.black
             local panelBg = colors.gray
-            d.setBackgroundColor(deskBg)
-            d.clear()
 
             -- Top Bar (row 1)
             fillRect(d, 1, 1, w, 1, barBg)
@@ -298,17 +300,21 @@ function CaveDesktop.run()
             local row = math.floor((i - 1) / cols)
             local tx = 2 + col * (tileW + gapX)
             local ty = 3 + row * (tileH + 2)
+            local isFocus = (not activeFolder and not startOpen and i == focusIdx)
             if ty + tileH <= h - 1 and tx + tileW - 1 <= gridW + 1 then
                 fillRect(d, tx, ty, tileW, tileH, e.bg)
-                drawBox(d, tx, ty, tileW, tileH, (e.kind == "folder") and colors.yellow or colors.white, e.bg)
+                drawBox(d, tx, ty, tileW, tileH, isFocus and colors.lime or ((e.kind == "folder") and colors.yellow or colors.white), e.bg)
                 centerAt(d, tx, ty + math.floor((tileH - 1) / 2), tileW, e.badge, e.fg, e.bg)
-                centerAt(d, tx, ty + tileH, tileW, e.label, colors.white, colors.blue)
+                centerAt(d, tx, ty + tileH, tileW, e.label, isFocus and colors.black or colors.white, isFocus and colors.yellow or colors.blue)
                 if e.kind == "folder" then
                     addHit(tx, ty, tileW, tileH + 1, "open_folder", e.folder)
                 else
                     addHit(tx, ty, tileW, tileH + 1, "launch", e.app)
                 end
             end
+        end
+        if h >= 12 and not activeFolder and not startOpen then
+            writeAt(d, 2, h - 2, "Tip: Arrows+Enter | M=Mon | Q=Exit", colors.lightGray, colors.lightBlue)
         end
 
         -- Live CaveCorp Sidebar Widget (wide screens)
@@ -327,13 +333,18 @@ function CaveDesktop.run()
             writeAt(d, sx + 2, 9, "Msgs:  " .. tostring(unread) .. " new", unread > 0 and colors.orange or colors.lightGray, panelBg)
             if sh >= 12 then
                 fillRect(d, sx + 2, 11, sw - 4, 1, colors.green)
-                centerAt(d, sx + 2, 11, sw - 4, "OPEN CAVETABLE", colors.yellow, colors.green)
+                centerAt(d, sx + 2, 11, sw - 4, "CAVETABLE", colors.yellow, colors.green)
                 addHit(sx + 2, 11, sw - 4, 1, "launch", { id = "casino", label = "CaveTable", mod = "cave.apps.casino" })
             end
             if sh >= 14 then
-                fillRect(d, sx + 2, 13, sw - 4, 1, colors.yellow)
-                centerAt(d, sx + 2, 13, sw - 4, "CAVECOINS", colors.black, colors.yellow)
-                addHit(sx + 2, 13, sw - 4, 1, "launch", { id = "coins", label = "CaveCoins", mod = "cave.apps.coins" })
+                fillRect(d, sx + 2, 13, sw - 4, 1, colors.lime)
+                centerAt(d, sx + 2, 13, sw - 4, "CAVEOPOLY 32", colors.black, colors.lime)
+                addHit(sx + 2, 13, sw - 4, 1, "launch", { id = "caveopoly", label = "Caveopoly", mod = "cave.apps.caveopoly" })
+            end
+            if sh >= 16 then
+                fillRect(d, sx + 2, 15, sw - 4, 1, colors.yellow)
+                centerAt(d, sx + 2, 15, sw - 4, "CAVECOINS", colors.black, colors.yellow)
+                addHit(sx + 2, 15, sw - 4, 1, "launch", { id = "coins", label = "CaveCoins", mod = "cave.apps.coins" })
             end
         end
 
@@ -348,8 +359,14 @@ function CaveDesktop.run()
             end
             local winW = math.min(w - 4, 38)
             local fCols = (winW >= 32) and 3 or 2
-            local fRows = math.max(1, math.ceil(#apps / fCols))
-            local winH = math.min(h - 4, 4 + fRows * 2)
+            local maxWinH = math.max(8, h - 4)
+            local maxRows = math.max(1, math.floor((maxWinH - 4) / 2))
+            local perPage = fCols * maxRows
+            local totalFPages = math.max(1, math.ceil(#apps / perPage))
+            if folderPage > totalFPages then folderPage = totalFPages end
+            if folderPage < 1 then folderPage = 1 end
+            local fRows = math.max(1, math.min(maxRows, math.ceil(#apps / fCols)))
+            local winH = math.min(maxWinH, 4 + fRows * 2)
             local wx = math.floor((w - winW) / 2) + 1
             local wy = math.max(2, math.floor((h - winH) / 2))
 
@@ -363,10 +380,13 @@ function CaveDesktop.run()
             addHit(wx + winW - 3, wy, 3, 1, "close_folder", nil)
 
             local bw = math.max(8, math.floor((winW - 2 - (fCols - 1)) / fCols))
-            for i = 1, #apps do
+            local sIdx = (folderPage - 1) * perPage + 1
+            local eIdx = math.min(#apps, sIdx + perPage - 1)
+            for i = sIdx, eIdx do
+                local slot = i - sIdx
                 local a = apps[i]
-                local r = math.floor((i - 1) / fCols)
-                local c = (i - 1) % fCols
+                local r = math.floor(slot / fCols)
+                local c = slot % fCols
                 local ax = wx + 1 + c * (bw + 1)
                 local ay = wy + 2 + r * 2
                 if ay < wy + winH - 1 then
@@ -375,7 +395,14 @@ function CaveDesktop.run()
                     addHit(ax, ay, bw, 1, "launch", a)
                 end
             end
-            centerAt(d, wx, wy + winH - 1, winW, "Tap app or X / Esc", colors.lightGray, colors.black)
+            if totalFPages > 1 then
+                local pLbl = "< PG " .. folderPage .. "/" .. totalFPages .. " >"
+                centerAt(d, wx, wy + winH - 1, winW, pLbl, colors.yellow, colors.black)
+                addHit(wx + 2, wy + winH - 1, math.floor(winW / 2) - 2, 1, "folder_prev", totalFPages)
+                addHit(wx + math.floor(winW / 2), wy + winH - 1, math.floor(winW / 2) - 2, 1, "folder_next", totalFPages)
+            else
+                centerAt(d, wx, wy + winH - 1, winW, "Tap app or X / Esc", colors.lightGray, colors.black)
+            end
         end
 
         -- Start Menu Drawer
@@ -432,7 +459,7 @@ function CaveDesktop.run()
         end
         writeAt(d, w - 5, h, "EXIT", colors.red, barBg)
         addHit(w - 5, h, 4, 1, "exit", nil)
-        Notify.drawBanner(term, theme)
+        Notify.drawBanner(d, theme)
         end)
     end
 
@@ -493,12 +520,28 @@ function CaveDesktop.run()
                     needsDraw = true
                 elseif ev == "key" then
                     if a == keys.escape or a == keys.backspace then
-                        if activeFolder then activeFolder = nil; needsDraw = true
+                        if activeFolder then activeFolder = nil; folderPage = 1; needsDraw = true
                         elseif startOpen then startOpen = false; needsDraw = true end
+                    elseif a == keys.right or a == keys.down then
+                        if not activeFolder and not startOpen then
+                            focusIdx = (focusIdx % (#FOLDERS + 1)) + 1
+                            needsDraw = true
+                        end
+                    elseif a == keys.left or a == keys.up then
+                        if not activeFolder and not startOpen then
+                            focusIdx = (focusIdx > 1) and (focusIdx - 1) or (#FOLDERS + 1)
+                            needsDraw = true
+                        end
+                    elseif a == keys.enter and not activeFolder and not startOpen then
+                        if focusIdx == 1 then
+                            act = "launch"; data = { id = "messages", label = "Messages", mod = "cave.apps.messages" }
+                        elseif FOLDERS[focusIdx - 1] then
+                            act = "open_folder"; data = FOLDERS[focusIdx - 1]
+                        end
                     elseif a == keys.m and monObj then
                         useMonitor = not useMonitor
                         if useMonitor then pcall(monObj.setTextScale, monScale) end
-                        deskBuf = {}
+                        Storage.invalidateBuf(deskBuf)
                         needsDraw = true
                     elseif a == keys.q then
                         shouldExit = true
@@ -537,9 +580,13 @@ function CaveDesktop.run()
                 end
 
                 if act == "open_folder" then
-                    activeFolder = data; startOpen = false; needsDraw = true
+                    activeFolder = data; folderPage = 1; startOpen = false; needsDraw = true
                 elseif act == "close_folder" then
-                    activeFolder = nil; needsDraw = true
+                    activeFolder = nil; folderPage = 1; needsDraw = true
+                elseif act == "folder_prev" then
+                    folderPage = (folderPage > 1) and (folderPage - 1) or (data or 1); needsDraw = true
+                elseif act == "folder_next" then
+                    folderPage = (folderPage % (data or 1)) + 1; needsDraw = true
                 elseif act == "toggle_start" then
                     startOpen = not startOpen; activeFolder = nil; needsDraw = true
                 elseif act == "toggle_mon" and monObj then

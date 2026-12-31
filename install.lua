@@ -66,6 +66,9 @@ local POCKET_FILES = {
     "cave/apps/uno.lua",
     "cave/apps/shop.lua",
     "cave/apps/music.lua",
+    "cave/apps/werewolf.lua",
+    "cave/apps/caveopoly.lua",
+    "cave/apps/tycoon.lua",
     "startup.lua",
 }
 
@@ -107,6 +110,9 @@ local SERVER_FILES = {
     "cave/server/storage_node.lua",
     "cave/server/music_box.lua",
     "cave/server/music_vault.lua",
+    "cave/server/werewolf.lua",
+    "cave/server/caveopoly.lua",
+    "cave/server/tycoon.lua",
     "startup.lua",
     "cave/tests/test_perft.lua",
     "cave/tests/test_chess.lua",

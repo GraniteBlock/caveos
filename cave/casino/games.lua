@@ -95,7 +95,7 @@ local function evalRouletteBet(kind, pick, n)
 end
 
 -- ====================
--- 1. LOBBY MENU
+-- 1. LOBBY MENU (CATEGORIZED, TOUCH-FIRST UX)
 -- ====================
 function CasinoGames.drawLobby(st, kState)
     MonitorUI.drawBackground(st, colors.green)
@@ -105,44 +105,76 @@ function CasinoGames.drawLobby(st, kState)
     local monCount = 0
     for _ in pairs(kState.stations or {}) do monCount = monCount + 1 end
 
-    local tiles = {
-        { id = "table_uno", title = "TABLE UNO", sub = "Phone Hands!", bg = colors.red, fg = colors.yellow },
-        { id = "table_gofish", title = "GO FISH", sub = "Phone Hands!", bg = colors.lightBlue, fg = colors.black },
-        { id = "table_liars", title = "LIARS DICE", sub = "Phone Cups!", bg = colors.purple, fg = colors.yellow },
-        { id = "table_poker", title = "TABLE POKER", sub = "Phone + Monitors", bg = colors.blue, fg = colors.white },
-        { id = "table_c4", title = "CONNECT 4", sub = "2P or vs Bot", bg = colors.red, fg = colors.white },
-        { id = "shutbox", title = "SHUT THE BOX", sub = "1-9 Dice Tiles", bg = colors.brown, fg = colors.yellow },
-        { id = "memory", title = "MEMORY MATCH", sub = "4x4 Card Pairs", bg = colors.magenta, fg = colors.white },
-        { id = "mancala", title = "MANCALA", sub = "Sow Seeds", bg = colors.orange, fg = colors.black },
-        { id = "pigdice", title = "PIG DICE 100", sub = "Race to 100", bg = colors.lime, fg = colors.black },
-        { id = "farkle", title = "FARKLE 6d6", sub = "Lock & Bank", bg = colors.cyan, fg = colors.black },
-        { id = "yacht", title = "YACHT 5d6", sub = "5-Dice Card", bg = colors.lightBlue, fg = colors.black },
-        { id = "craps", title = "CRAPS 2d6", sub = "Pass/Field/7", bg = colors.orange, fg = colors.black },
-        { id = "chuck", title = "CHUCK 3d6", sub = "Triple Cage", bg = colors.brown, fg = colors.yellow },
-        { id = "poker3", title = "3-CARD PK", sub = "vs Dealer", bg = colors.gray, fg = colors.white },
-        { id = "roulette", title = "ROULETTE", sub = "0-36 Felt Table", bg = colors.red, fg = colors.white },
-        { id = "blackjack", title = "BLACKJACK", sub = "Beat 21 (3:2)", bg = colors.black, fg = colors.white },
-        { id = "table_bj", title = "SHARED 21", sub = monCount > 1 and (monCount .. " Mon Shoe") or "Multi-Mon Shoe", bg = colors.brown, fg = colors.white },
-        { id = "poker_online", title = "HUB POKER", sub = "World C$/CH", bg = colors.blue, fg = colors.yellow },
-        { id = "slots", title = "SLOTS", sub = "777 = 15x Win", bg = colors.magenta, fg = colors.yellow },
-        { id = "dice", title = "DICE HI-LO", sub = "1d8 (2x / 5x)", bg = colors.lightGray, fg = colors.black },
-        { id = "coinflip", title = "COIN FLIP", sub = "Heads / Tails", bg = colors.yellow, fg = colors.black },
-        { id = "marquee", title = "MARQUEE", sub = "Live Board/Feed", bg = colors.white, fg = colors.black },
+    local allTiles = {
+        { id = "table_uno", cat = "party", badge = "PHONE", title = "TABLE UNO", sub = "Private Hands", bg = colors.red, fg = colors.yellow },
+        { id = "caveopoly", cat = "party", badge = "LIVE", title = "CAVEOPOLY", sub = "32-Tile Live", bg = colors.lime, fg = colors.black },
+        { id = "table_gofish", cat = "cards", badge = "PHONE", title = "GO FISH", sub = "Private Hands", bg = colors.lightBlue, fg = colors.black },
+        { id = "table_liars", cat = "dice", badge = "PHONE", title = "LIARS DICE", sub = "Secret Cups", bg = colors.purple, fg = colors.yellow },
+        { id = "table_poker", cat = "cards", badge = "MULTI", title = "TABLE POKER", sub = "Phone + Mons", bg = colors.blue, fg = colors.white },
+        { id = "table_c4", cat = "party", badge = "2P/AI", title = "CONNECT 4", sub = "2P or vs Bot", bg = colors.red, fg = colors.white },
+        { id = "shutbox", cat = "party", badge = "SOLO", title = "SHUT THE BOX", sub = "1-9 Dice Tiles", bg = colors.brown, fg = colors.yellow },
+        { id = "memory", cat = "party", badge = "SOLO", title = "MEMORY MATCH", sub = "4x4 Pairs", bg = colors.magenta, fg = colors.white },
+        { id = "mancala", cat = "party", badge = "2P/AI", title = "MANCALA", sub = "Sow Seeds", bg = colors.orange, fg = colors.black },
+        { id = "pigdice", cat = "dice", badge = "RACE", title = "PIG DICE 100", sub = "First to 100", bg = colors.lime, fg = colors.black },
+        { id = "farkle", cat = "dice", badge = "6d6", title = "FARKLE 6d6", sub = "Lock & Bank", bg = colors.cyan, fg = colors.black },
+        { id = "yacht", cat = "dice", badge = "5d6", title = "YACHT 5d6", sub = "Score Card", bg = colors.lightBlue, fg = colors.black },
+        { id = "craps", cat = "casino", badge = "C$/CH", title = "CRAPS 2d6", sub = "Pass/Field/7", bg = colors.orange, fg = colors.black },
+        { id = "chuck", cat = "casino", badge = "C$/CH", title = "CHUCK 3d6", sub = "Triple Cage", bg = colors.brown, fg = colors.yellow },
+        { id = "poker3", cat = "cards", badge = "C$/CH", title = "3-CARD PK", sub = "vs Dealer", bg = colors.gray, fg = colors.white },
+        { id = "roulette", cat = "casino", badge = "C$/CH", title = "ROULETTE", sub = "0-36 Wheel", bg = colors.red, fg = colors.white },
+        { id = "blackjack", cat = "cards", badge = "C$/CH", title = "BLACKJACK", sub = "Beat 21 (3:2)", bg = colors.black, fg = colors.white },
+        { id = "table_bj", cat = "cards", badge = "MULTI", title = "SHARED 21", sub = monCount > 1 and (monCount .. " Mon Shoe") or "Multi-Mon", bg = colors.brown, fg = colors.white },
+        { id = "poker_online", cat = "cards", badge = "HUB", title = "HUB POKER", sub = "World C$/CH", bg = colors.blue, fg = colors.yellow },
+        { id = "slots", cat = "casino", badge = "C$/CH", title = "SLOTS", sub = "777 = 15x", bg = colors.magenta, fg = colors.yellow },
+        { id = "dice", cat = "dice", badge = "C$/CH", title = "DICE HI-LO", sub = "1d8 (2x/5x)", bg = colors.lightGray, fg = colors.black },
+        { id = "coinflip", cat = "casino", badge = "C$/CH", title = "COIN FLIP", sub = "Heads/Tails", bg = colors.yellow, fg = colors.black },
+        { id = "marquee", cat = "party", badge = "INFO", title = "MARQUEE", sub = "Live Feed", bg = colors.white, fg = colors.black },
     }
 
-    local bannerY = 3
-    local pCnt = #(st.tablePlayers or {})
-    if pCnt > 0 then
-        MonitorUI.centerAt(st, 1, bannerY, w, string.format("%d Phone(s) Linked | Code #%s", pCnt, tostring(st.code)), colors.lime, colors.green)
+    local activeCat = st.lobbyCat or "all"
+    local showCats = (h >= 12 and w >= 24)
+    local tiles = {}
+    for i = 1, #allTiles do
+        if activeCat == "all" or allTiles[i].cat == activeCat then
+            tiles[#tiles + 1] = allTiles[i]
+        end
+    end
+
+    if showCats then
+        local catItems = {
+            { id = "all", l = w >= 42 and "ALL (23)" or "ALL" },
+            { id = "party", l = "PARTY" },
+            { id = "cards", l = "CARDS" },
+            { id = "dice", l = "DICE" },
+            { id = "casino", l = "CASINO" },
+        }
+        local rowItems = {}
+        for i = 1, #catItems do
+            local isAct = (catItems[i].id == activeCat)
+            rowItems[#rowItems + 1] = {
+                bg = isAct and colors.yellow or colors.gray,
+                fg = isAct and colors.black or colors.white,
+                l = catItems[i].l,
+                a = "lobby_cat",
+                d = catItems[i].id,
+            }
+        end
+        MonitorUI.btnRow(st, 3, 1, rowItems, (w >= 34) and 1 or 0, (w >= 26) and 1 or 0)
     else
-        MonitorUI.centerAt(st, 1, bannerY, w, string.format("Phone: CaveOS > Tables > #%s", tostring(st.code)), colors.yellow, colors.green)
+        local pCnt = #(st.tablePlayers or {})
+        if pCnt > 0 then
+            MonitorUI.centerAt(st, 1, 3, w, string.format("%d Phone(s) | #%s", pCnt, tostring(st.code)), colors.lime, colors.green)
+        else
+            MonitorUI.centerAt(st, 1, 3, w, string.format("Tables > #%s", tostring(st.code)), colors.yellow, colors.green)
+        end
     end
 
     local cols = (w >= 54) and 4 or ((w >= 34) and 3 or ((w >= 22) and 2 or 1))
-    local topY = 5
+    local topY = showCats and 5 or 4
     local bh = (h >= 22) and 3 or ((h >= 15) and 2 or 1)
     local rowStep = bh + (bh >= 2 and 1 or 0)
-    local maxRows = math.max(1, math.floor((h - topY - 1 + (bh >= 2 and 1 or 0)) / rowStep))
+    local bottomReserve = 1
+    local maxRows = math.max(1, math.floor((h - topY - bottomReserve + (bh >= 2 and 1 or 0)) / rowStep))
     local perPage = math.max(1, cols * maxRows)
     local totalPages = math.max(1, math.ceil(#tiles / perPage))
     local page = math.max(1, math.min(totalPages, tonumber(st.lobbyPage) or 1))
@@ -166,19 +198,38 @@ function CasinoGames.drawLobby(st, kState)
         local row = math.floor(slot / cols)
         local x = startX + col * (bw + gapX)
         local y = topY + row * rowStep
-        if y + bh - 1 <= h - (totalPages > 1 and 1 or 0) then
-            MonitorUI.addBtn(st, x, y, bw, bh, t.bg, t.fg, t.title, "pick_game", t.id)
+        if y + bh - 1 <= h - bottomReserve then
+            MonitorUI.fillRect(st, x, y, bw, bh, t.bg)
+            local titleY = (bh >= 3) and y or (y + math.floor((bh - 1) / 2))
+            MonitorUI.centerAt(st, x, titleY, bw, t.title, t.fg, t.bg)
             if bh >= 3 and bw >= 12 then
-                MonitorUI.centerAt(st, x, y + 2, bw, t.sub, colors.lightGray, t.bg)
+                MonitorUI.centerAt(st, x, y + 1, bw, t.sub, colors.white == t.bg and colors.gray or (t.fg == colors.black and colors.gray or colors.lightGray), t.bg)
+                MonitorUI.centerAt(st, x, y + 2, bw, "[" .. t.badge .. "]", t.fg, t.bg)
+            elseif bh == 2 and bw >= 10 then
+                MonitorUI.centerAt(st, x, y + 1, bw, t.sub, t.fg == colors.black and colors.gray or colors.lightGray, t.bg)
             end
+            st.hits[#st.hits + 1] = {
+                x1 = x, y1 = y, x2 = x + bw - 1, y2 = y + bh - 1,
+                action = "pick_game", data = t.id,
+            }
         end
     end
 
     if totalPages > 1 then
         MonitorUI.btnRow(st, h, 1, {
             { bg = colors.gray, fg = colors.white, l = "<< PREV", a = "lobby_prev", d = totalPages },
-            { bg = colors.yellow, fg = colors.black, l = string.format("MORE (%d/%d) >>", page, totalPages), a = "lobby_next", d = totalPages },
+            { bg = colors.yellow, fg = colors.black, l = string.format("PG %d/%d >>", page, totalPages), a = "lobby_next", d = totalPages },
         })
+    elseif h >= 10 then
+        local players = st.tablePlayers or {}
+        if #players > 0 then
+            local names = {}
+            for i = 1, math.min(3, #players) do names[#names + 1] = tostring(players[i].username or "P"):sub(1, 8) end
+            local suffix = #players > 3 and (" +" .. (#players - 3)) or ""
+            MonitorUI.centerAt(st, 1, h, w, "Linked: " .. table.concat(names, ", ") .. suffix .. " | Tap any game", colors.lime, colors.green)
+        else
+            MonitorUI.centerAt(st, 1, h, w, "Tap any game | Phones: Tables > #" .. tostring(st.code), colors.yellow, colors.green)
+        end
     end
 end
 
@@ -1148,6 +1199,151 @@ function CasinoGames.drawMarquee(st, kState)
             y = y + 1
         end
     end
+end
+
+-- ====================
+-- CAVEOPOLY LIVE MIRRORING BOARD (32-TILE 9x9 RING)
+-- ====================
+local OPOLY_COL = {
+    lime = colors.lime, brown = colors.brown, yellow = colors.yellow,
+    gray = colors.gray, cyan = colors.cyan, white = colors.white,
+    green = colors.green, orange = colors.orange, red = colors.red,
+    purple = colors.purple, magenta = colors.magenta, lightBlue = colors.lightBlue,
+}
+local OPOLY_PERIM = {}
+for x = 0, 8 do OPOLY_PERIM[#OPOLY_PERIM + 1] = { x, 0 } end
+for y = 1, 8 do OPOLY_PERIM[#OPOLY_PERIM + 1] = { 8, y } end
+for x = 7, 0, -1 do OPOLY_PERIM[#OPOLY_PERIM + 1] = { x, 8 } end
+for y = 7, 1, -1 do OPOLY_PERIM[#OPOLY_PERIM + 1] = { 0, y } end
+
+local function opolyIsLight(bg)
+    return bg == colors.white or bg == colors.yellow or bg == colors.lime
+        or bg == colors.orange or bg == colors.cyan or bg == colors.lightBlue
+end
+
+function CasinoGames.drawCaveopoly(st, kState, net)
+    MonitorUI.drawBackground(st, colors.black)
+    MonitorUI.drawHeader(st, "Caveopoly Live", { showCode = false })
+    local w, h = st.w, st.h
+    local op = st.opoly or { rooms = {}, snap = nil }
+    local snap = op.snap
+
+    if not snap then
+        MonitorUI.centerAt(st, 1, 3, w, "LIVE 32-TILE BOARDS", colors.lime, colors.black)
+        local rooms = kState.opolyRooms or op.rooms or {}
+        if not net or not net.serverID then
+            MonitorUI.centerAt(st, 1, 6, w, "Hub Offline", colors.red, colors.black)
+            MonitorUI.centerAt(st, 1, 7, w, "Start Hub server to mirror", colors.gray, colors.black)
+        elseif #rooms == 0 then
+            MonitorUI.centerAt(st, 1, 6, w, "No active boards yet.", colors.lightGray, colors.black)
+            MonitorUI.centerAt(st, 1, 8, w, "Open Caveopoly on a Phone!", colors.yellow, colors.black)
+        else
+            for i = 1, math.min(#rooms, h - 7) do
+                local r = rooms[i]
+                local y = 4 + i
+                local lbl = string.format(" %s (%d/4) %s Pot:$%d", tostring(r.name):sub(1, 14), r.players or 1, tostring(r.phase):upper():sub(1, 4), r.pot or 0)
+                MonitorUI.fillRect(st, 2, y, w - 2, 1, r.hasAuction and colors.orange or colors.gray)
+                MonitorUI.writeAt(st, 2, y, lbl:sub(1, w - 2), r.hasAuction and colors.black or colors.white, r.hasAuction and colors.orange or colors.gray)
+                st.hits[#st.hits + 1] = { x1 = 2, y1 = y, x2 = w - 1, y2 = y, action = "opoly_watch", data = r.id }
+            end
+        end
+        MonitorUI.btnRow(st, h, 1, {
+            { bg = colors.lime, fg = colors.black, l = "REFRESH", a = "opoly_refresh" },
+            { bg = colors.gray, fg = colors.white, l = "LOBBY", a = "nav_modes" },
+        })
+        return
+    end
+
+    -- Active mirrored 32-tile 9x9 perimeter board
+    local tiles = snap.tiles or {}
+    local players = snap.players or {}
+    local rowStep = (h >= 22) and 2 or 1
+    local cw = math.max(3, math.min(6, math.floor((w - 2) / 9)))
+    local ox = math.max(1, math.floor((w - cw * 9) / 2) + 1)
+    local oy = 3
+
+    for i = 1, 32 do
+        local t = tiles[i]
+        local pc = OPOLY_PERIM[i]
+        if t and pc then
+            local tx = ox + pc[1] * cw
+            local ty = oy + pc[2] * rowStep
+            local bg = OPOLY_COL[t.color] or colors.gray
+            local fg = opolyIsLight(bg) and colors.black or colors.white
+            local toks = ""
+            for pi = 1, #players do
+                if not players[pi].bankrupt and players[pi].pos == i then
+                    toks = toks .. tostring(players[pi].token or pi)
+                end
+            end
+            local l1 = (toks ~= "") and toks or tostring(t.code or "?"):sub(1, cw)
+            if t.owner and #l1 < cw then
+                local mk = (t.houses or 0) >= 5 and "H" or ((t.houses or 0) > 0 and tostring(t.houses) or tostring(t.owner))
+                l1 = l1:sub(1, cw - 1) .. mk
+            end
+            if #l1 < cw then l1 = l1 .. string.rep(" ", cw - #l1) end
+            MonitorUI.writeAt(st, tx, ty, l1:sub(1, cw), t.mort and colors.red or fg, bg)
+            if rowStep == 2 and ty + 1 < h then
+                local l2 = ""
+                if t.owner then
+                    l2 = "P" .. t.owner .. ((t.houses or 0) >= 5 and "H" or ((t.houses or 0) > 0 and ("*" .. t.houses) or ""))
+                elseif (t.price or 0) > 0 then
+                    l2 = "$" .. tostring(t.price)
+                end
+                if #l2 < cw then l2 = l2 .. string.rep(" ", cw - #l2) end
+                MonitorUI.writeAt(st, tx, ty + 1, l2:sub(1, cw), colors.yellow, t.owner and colors.gray or colors.black)
+            end
+        end
+    end
+
+    -- Center board info
+    local cx = ox + cw
+    local cy = oy + rowStep
+    local midW = cw * 7
+    local curP = players[snap.turn]
+    local dStr = (snap.dice and snap.dice[1] and snap.dice[1] > 0) and (snap.dice[1] .. "+" .. snap.dice[2]) or "Ready"
+
+    if snap.phase == "ended" then
+        MonitorUI.centerAt(st, cx, cy, midW, "WINNER: " .. tostring(snap.winner or "?"), colors.black, colors.yellow)
+        local stList = snap.standings or {}
+        for i = 1, math.min(4, #stList) do
+            local r = stList[i]
+            MonitorUI.centerAt(st, cx, cy + 1 + i, midW, string.format("#%d %-8s $%d H%d", r.rank, tostring(r.username):sub(1, 8), r.net or 0, r.hotels or 0), i == 1 and colors.lime or colors.white, colors.black)
+        end
+    elseif snap.auction then
+        local a = snap.auction
+        MonitorUI.centerAt(st, cx, cy, midW, "AUCTION: " .. tostring(a.name):sub(1, midW - 10), colors.black, colors.orange)
+        MonitorUI.centerAt(st, cx, cy + 2, midW, string.format("HIGH BID: $%d (%s)", a.highBid or 0, tostring(a.highName):sub(1, 10)), colors.yellow, colors.black)
+        local logs = snap.log or {}
+        if logs[#logs] then MonitorUI.centerAt(st, cx, cy + 4, midW, logs[#logs]:sub(1, midW - 2), colors.lightGray, colors.black) end
+    else
+        MonitorUI.centerAt(st, cx, cy, midW, "CAVEOPOLY 32 #" .. tostring(snap.roomID) .. "  Pot $" .. tostring(snap.pot or 0), colors.lime, colors.black)
+        MonitorUI.centerAt(st, cx, cy + 1, midW, "Dice: " .. dStr .. "   Phase: " .. tostring(snap.phase):upper(), colors.yellow, colors.black)
+        if curP then
+            MonitorUI.centerAt(st, cx, cy + 2, midW, "Turn: " .. tostring(curP.username):sub(1, 14), colors.white, colors.black)
+        end
+        for i = 1, math.min(4, #players) do
+            local pl = players[i]
+            if cy + 3 + i < oy + 8 * rowStep then
+                local line = pl.bankrupt and ("X " .. tostring(pl.username):sub(1, 8) .. " OUT")
+                    or string.format("%s%d %-8s $%-4d P%d H%d", (i == snap.turn) and ">" or " ", i, tostring(pl.username):sub(1, 8), pl.cash or 0, pl.props or 0, pl.hotels or 0)
+                MonitorUI.centerAt(st, cx, cy + 3 + i, midW, line, pl.bankrupt and colors.red or ((i == snap.turn) and colors.lime or colors.lightGray), colors.black)
+            end
+        end
+        local trCount = #(snap.trades or {})
+        if trCount > 0 and cy + 8 < oy + 8 * rowStep then
+            MonitorUI.centerAt(st, cx, cy + 8, midW, trCount .. " Active Trade(s)", colors.cyan, colors.black)
+        end
+    end
+
+    local logs = snap.log or {}
+    if logs[#logs] and h >= 13 then
+        MonitorUI.centerAt(st, 1, h - 1, w, "> " .. tostring(logs[#logs]):sub(1, w - 3), colors.yellow, colors.black)
+    end
+    MonitorUI.btnRow(st, h, 1, {
+        { bg = colors.cyan, fg = colors.black, l = "BOARDS", a = "opoly_switch" },
+        { bg = colors.gray, fg = colors.white, l = "LOBBY", a = "nav_modes" },
+    })
 end
 
 return CasinoGames

@@ -8,6 +8,7 @@ if not okCrypto then Crypto = nil end
 local Notify = {}
 
 local current = nil
+local queue = {}
 local activeThreadID = nil
 local pendingOpen = nil
 local inputBusy = false
@@ -68,17 +69,66 @@ function Notify.consumePendingOpenThread()
     return p
 end
 
+local function advanceQueue(now)
+    while #queue > 0 do
+        local nxt = table.remove(queue, 1)
+        if nxt then
+            nxt.expiresAt = now + (nxt.durationMs or 5000)
+            current = nxt
+            return current
+        end
+    end
+    current = nil
+    return nil
+end
+
+local function enqueueToast(toast)
+    local now = Storage.nowEpoch()
+    if not current or now >= (current.expiresAt or 0) then
+        toast.expiresAt = now + (toast.durationMs or 5000)
+        current = toast
+    else
+        -- Keep queue crisp (max 6 waiting toasts)
+        if #queue >= 6 then table.remove(queue, 1) end
+        queue[#queue + 1] = toast
+    end
+    if os.queueEvent then
+        os.queueEvent("cave_notify", toast.id or "toast")
+    end
+    return true, toast
+end
+
 function Notify.getActive()
-    if not current then return nil end
-    if Storage.nowEpoch() >= (current.expiresAt or 0) then
-        current = nil
-        return nil
+    local now = Storage.nowEpoch()
+    if not current then
+        return advanceQueue(now)
+    end
+    if now >= (current.expiresAt or 0) then
+        return advanceQueue(now)
     end
     return current
 end
 
+function Notify.getQueueCount()
+    return #queue
+end
+
 function Notify.dismiss()
-    current = nil
+    advanceQueue(Storage.nowEpoch())
+end
+
+function Notify.pushToast(title, body, kind, durationMs)
+    return enqueueToast({
+        id = Storage.randomId("toast"),
+        sender = "CaveOS",
+        threadID = nil,
+        threadKind = kind or "game",
+        threadName = "",
+        title = tostring(title or "Notice"),
+        body = tostring(body or ""),
+        at = Storage.nowEpoch(),
+        durationMs = durationMs or 4200,
+    })
 end
 
 function Notify.pushFromEnvelope(msg, myUsername)
@@ -123,7 +173,7 @@ function Notify.pushFromEnvelope(msg, myUsername)
         local lbl = sep and rest:sub(sep + 1) or "Shared Music"
         rawBody = "[Music] " .. lbl
     end
-    current = {
+    return enqueueToast({
         id = p.id,
         sender = sender,
         threadID = p.threadID or "global",
@@ -132,12 +182,8 @@ function Notify.pushFromEnvelope(msg, myUsername)
         title = title,
         body = rawBody,
         at = p.at or now,
-        expiresAt = now + 5000,
-    }
-    if os.queueEvent then
-        os.queueEvent("cave_notify", current.id)
-    end
-    return true, current
+        durationMs = 5000,
+    })
 end
 
 function Notify.pushBroadcast(msg)
@@ -146,7 +192,7 @@ function Notify.pushBroadcast(msg)
     if type(p) ~= "table" then return false end
     if p.id and markSeen(p.id) then return false end
     local now = Storage.nowEpoch()
-    current = {
+    return enqueueToast({
         id = p.id or Storage.randomId("bcast"),
         sender = tostring(p.sender or "CaveCorp"),
         threadID = "global",
@@ -155,31 +201,31 @@ function Notify.pushBroadcast(msg)
         title = tostring(p.title or "CaveCorp Alert"),
         body = tostring(p.text or ""),
         at = p.at or now,
-        expiresAt = now + 7500,
-    }
-    if os.queueEvent then
-        os.queueEvent("cave_notify", current.id)
-    end
-    return true, current
+        durationMs = 7500,
+    })
 end
 
 function Notify.drawBanner(target, theme)
     if inputBusy then return false end
     local t = target or term
-    if t ~= term then return false end
+    if not t or not t.getSize or not t.setCursorPos or not t.write then return false end
     local n = Notify.getActive()
     if not n then return false end
 
     local w = t.getSize()
     local isBroadcast = (n.threadKind == "broadcast")
-    local titleSpace = math.max(4, w - 7)
-    local prefix = isBroadcast and " ! " or " * "
+    local isGame = (n.threadKind == "game")
+    local headerBg = isBroadcast and colors.yellow or (isGame and colors.cyan or colors.lime)
+    local prefix = isBroadcast and " ! " or (isGame and " > " or " * ")
+    local qTag = (#queue > 0) and ("+" .. tostring(#queue) .. " ") or ""
+    local titleSpace = math.max(4, w - 7 - #qTag)
     local topLeft = prefix .. tostring(n.title):sub(1, titleSpace)
-    local pad1 = math.max(0, w - #topLeft - 4)
-    local line1 = topLeft .. string.rep(" ", pad1) .. "[X] "
+    local rightTxt = qTag .. "[X] "
+    local pad1 = math.max(0, w - #topLeft - #rightTxt)
+    local line1 = topLeft .. string.rep(" ", pad1) .. rightTxt
 
     t.setCursorPos(1, 1)
-    t.setBackgroundColor(isBroadcast and colors.yellow or colors.lime)
+    t.setBackgroundColor(headerBg)
     t.setTextColor(colors.black)
     t.write(line1:sub(1, w))
 
@@ -191,7 +237,7 @@ function Notify.drawBanner(target, theme)
     end
     t.setCursorPos(1, 2)
     t.setBackgroundColor(colors.black)
-    t.setTextColor(isBroadcast and colors.yellow or colors.white)
+    t.setTextColor(isBroadcast and colors.yellow or (isGame and colors.cyan or colors.white))
     t.write(body)
     return true
 end
@@ -204,7 +250,7 @@ function Notify.handleClick(x, y, w)
         Notify.dismiss()
         return "dismissed"
     end
-    if n.threadKind == "broadcast" then
+    if n.threadKind == "broadcast" or n.threadKind == "game" then
         Notify.dismiss()
         return "dismissed"
     end
