@@ -1665,27 +1665,10 @@ function MusicApp.run(settings, theme)
             if env and env.type == "music_share_result" then
                 local p = env.payload or {}
                 if p.chatText and p.threadID then
-                    local ks = Crypto.loadOrCreateKeys()
-                    ks.owner = net.username
-                    local encKey = nil
-                    if p.threadKind == "global" or p.threadID == "global" then
-                        encKey = Crypto.globalRoomKeyHex()
-                    else
-                        local peerPub = p.peerPub or (p.target and Crypto.getPeerKey(ks, p.target))
-                        if peerPub and Crypto.isValidHex(peerPub, 64) then
-                            if p.target then Crypto.pinPeerKey(ks, p.target, peerPub) end
-                            encKey = Crypto.getSharedKeyForPub(ks, peerPub, p.threadID)
-                        end
-                    end
-                    if encKey then
-                        local ct = Crypto.encrypt(encKey, p.chatText, p.threadID)
-                        if ct then
-                            local msgPayload = { threadID = p.threadID, text = ct }
-                            if p.threadKind == "dm" and p.target then msgPayload.peer = p.target end
-                            ClientNet.send(net, "msg_send", msgPayload)
-                            os.sleep(0.15)
-                        end
-                    end
+                    local msgPayload = { threadID = p.threadID, text = tostring(p.chatText) }
+                    if p.threadKind == "dm" and p.target then msgPayload.peer = p.target end
+                    ClientNet.send(net, "msg_send", msgPayload)
+                    os.sleep(0.15)
                 end
                 return true, p.message or "Shared!"
             elseif env and env.type == "error" then

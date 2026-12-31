@@ -37,30 +37,50 @@ local function fetchPubKeySync(net, ks, username, timeoutSec)
     return Crypto.getPeerKey(ks, username)
 end
 
-local function decodeMessageCopy(ks, tid, myUser, m)
-    if type(m) ~= "table" then return m end
+local function decodeMessageCopy(ks, tid, myUser, m, cache)
+    if type(m) ~= "table" then return nil end
     local copy = {
         id = m.id,
         threadID = m.threadID or tid,
-        sender = m.sender,
+        sender = tostring(m.sender or "?"),
         at = m.at,
-        text = m.text,
+        text = tostring(m.text or ""),
     }
-    local raw = tostring(m.text or "")
+    local raw = copy.text
     if Crypto.isEncrypted(raw) then
-        local pt = Crypto.decryptThreadMessage(ks, tid, myUser, m.sender, raw)
-        copy.text = pt
+        local cKey = tostring(m.id or "") .. "|" .. raw
+        if type(cache) == "table" and cache[cKey] ~= nil then
+            copy.text = cache[cKey]
+        else
+            local ok, pt = pcall(Crypto.decryptThreadMessage, ks, tid, myUser, copy.sender, raw)
+            if ok and pt ~= nil then
+                copy.text = tostring(pt)
+                if type(cache) == "table" then cache[cKey] = copy.text end
+            else
+                copy.text = "[Old/Unreadable msg]"
+            end
+        end
         copy.rawCipher = raw
     end
     return copy
 end
 
-local function formatPreview(ks, myUser, t)
+local function formatPreview(ks, myUser, t, cache)
+    if type(t) ~= "table" then return "" end
     local raw = tostring(t.lastText or "")
     if Crypto.isEncrypted(raw) then
-        local pt, okDec = Crypto.decryptThreadMessage(ks, t.id, myUser, t.lastSender or t.peer, raw)
-        if not okDec then return "[Encrypted]" end
-        raw = pt
+        local cKey = tostring(t.id or "") .. "|" .. raw
+        if type(cache) == "table" and cache[cKey] ~= nil then
+            raw = cache[cKey]
+        else
+            local ok, pt, okDec = pcall(Crypto.decryptThreadMessage, ks, t.id, myUser, t.lastSender or t.peer, raw)
+            if not ok or not okDec then
+                if type(cache) == "table" then cache[cKey] = "[Encrypted]" end
+                return "[Encrypted]"
+            end
+            raw = tostring(pt or "")
+            if type(cache) == "table" then cache[cKey] = raw end
+        end
     end
     if raw:sub(1, 7) == "DOODLE:" then return "[Doodle]" end
     if raw:sub(1, 6) == "MUSIC:" then return "[Music]" end
@@ -281,10 +301,16 @@ local function openThread(net, ks, thread, settings, theme, hbRef)
         end
     end
 
+    local decryptCache = {}
     local function redecryptAll()
         messages = {}
-        for i = 1, #rawMessages do
-            messages[i] = decodeMessageCopy(ks, thread.id, net.username, rawMessages[i])
+        local total = #rawMessages
+        local startIdx = math.max(1, total - 30 + 1)
+        for i = startIdx, total do
+            local dec = decodeMessageCopy(ks, thread.id, net.username, rawMessages[i], decryptCache)
+            if dec then
+                messages[#messages + 1] = dec
+            end
         end
     end
 
@@ -364,9 +390,10 @@ local function openThread(net, ks, thread, settings, theme, hbRef)
             local isMulti = (thread.kind == "global" or thread.kind == "group")
 
             for _, m in ipairs(messages) do
+                if type(m) == "table" then
                 local isMine = (tostring(m.sender):lower() == tostring(net.username):lower())
                 local rawTxt = tostring(m.text or "")
-                local isDoodle = (rawTxt:sub(1, 7) == "DOODLE:" and #rawTxt >= 103)
+                local isDoodle = (rawTxt:sub(1, 7) == "DOODLE:" and #rawTxt >= 103 and rawTxt:sub(8, 103):lower():match("^[0-9a-f]+$") ~= nil)
                 if isDoodle then
                     local data = rawTxt:sub(8, 103):lower()
                     if isMulti and not isMine then
@@ -434,6 +461,7 @@ local function openThread(net, ks, thread, settings, theme, hbRef)
                     end
                     renderRows[#renderRows + 1] = { kind = "gap" }
                 end
+                end
             end
 
             bodyTop = 2
@@ -464,8 +492,14 @@ local function openThread(net, ks, thread, settings, theme, hbRef)
                     elseif r.kind == "doodle" then
                         local bx = r.mine and math.max(2, w - 13 - rightPad) or 2
                         term.setCursorPos(bx, y)
-                        if term.blit then
-                            term.blit(string.rep(" ", 12), string.rep("0", 12), r.rowHex)
+                        local rowHex = tostring(r.rowHex or "")
+                        local validHex = (#rowHex == 12 and rowHex:match("^[0-9a-f]+$") ~= nil)
+                        if term.blit and validHex then
+                            local okBlit = pcall(term.blit, string.rep(" ", 12), string.rep("0", 12), rowHex)
+                            if not okBlit then
+                                term.setBackgroundColor(colors.gray)
+                                term.write("[Doodle]")
+                            end
                         else
                             term.setBackgroundColor(colors.gray)
                             term.write("[Doodle]")
@@ -908,6 +942,7 @@ function MessagesApp.run(settings, theme)
     end
 
     local inboxBuf = {}
+    local previewCache = {}
     local needsDraw = true
     local w, h = term.getSize()
     local rowStart, maxRows, maxScroll, hasScrollBar, listEnd = 3, 1, 0, false, 3
@@ -973,7 +1008,7 @@ function MessagesApp.run(settings, theme)
 
                 term.setCursorPos(6, y + 1)
                 term.setTextColor(theme.interface.muted)
-                term.write(formatPreview(ks, net.username, t):sub(1, w - 7 - rightPad))
+                term.write(formatPreview(ks, net.username, t, previewCache):sub(1, w - 7 - rightPad))
             end
 
             -- Right-edge scrollbar with tappable ^ / v controls when list overflows

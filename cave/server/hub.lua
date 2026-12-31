@@ -1939,7 +1939,9 @@ function Hub.run()
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "empty_message", "Message is empty"))
                 return
             end
-            if text:sub(1, 5) ~= "ENC1:" then
+            local isPlainDoodle = (text:sub(1, 7) == "DOODLE:" and #text == 103 and text:sub(8, 103):lower():match("^[0-9a-f]+$") ~= nil)
+            local isPlainMusic = (text:sub(1, 6) == "MUSIC:" and #text <= 160)
+            if text:sub(1, 5) ~= "ENC1:" and not isPlainDoodle and not isPlainMusic then
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "encryption_required", "Update CaveOS to send encrypted messages"))
                 return
             end
@@ -2225,12 +2227,14 @@ function Hub.run()
                 return
             end
 
-            if text:sub(1, 5) ~= "ENC1:" then
+            local isPlainDoodle = (text:sub(1, 7) == "DOODLE:" and #text == 103 and text:sub(8, 103):lower():match("^[0-9a-f]+$") ~= nil)
+            local isPlainMusic = (text:sub(1, 6) == "MUSIC:" and #text <= 160)
+            if text:sub(1, 5) ~= "ENC1:" and not isPlainDoodle and not isPlainMusic then
                 ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "encryption_required", "Update CaveOS to send encrypted messages"))
                 return
             end
             if #text > 900 then
-                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "too_long", "Encrypted message too large"))
+                ops.sendReply(senderID, session, msg.requestID, Protocol.makeError(msg.requestID, "too_long", "Message too large"))
                 return
             end
 
@@ -3463,7 +3467,7 @@ function Hub.run()
             while #musicSharesState.items > 150 do table.remove(musicSharesState.items, 1) end
             Storage.saveTable(config.paths.serverMusicShares, musicSharesState)
 
-            -- Return card metadata so the sender's phone encrypts & posts the MUSIC: card via msg_send (no plaintext stored by Hub).
+            -- Return card metadata so the sender's phone posts the plaintext MUSIC: card via msg_send (songs are unencrypted for simplicity).
             local shortTag = (kind == "playlist") and ("List:" .. name) or name
             local chatText = "MUSIC:" .. item.id .. "|" .. shortTag:sub(1, 32)
             local msgThreadID = "global"
