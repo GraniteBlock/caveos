@@ -122,7 +122,7 @@ function TycoonApp.run(settings, theme)
             ClientNet.send(net, "tycoon_state", {})
             syncTimer = os.startTimer(2.5)
         elseif ev == "timer" and a == hbTimer then
-            ClientNet.sendHeartbeat(net)
+            ClientNet.send(net, "heartbeat", {})
             hbTimer = os.startTimer(config.network.heartbeatInterval)
         elseif ev == "rednet_message" and a == net.serverID and type(b) == "table" and b.type == "tycoon_snap" and b.payload then
             snap = b.payload

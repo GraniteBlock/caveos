@@ -1,5 +1,5 @@
 {
-  "version": "2.1.40",
+  "version": "2.1.41",
   "baseUrl": "https://raw.githubusercontent.com/GraniteBlock/caveos/main",
   "files": {
     "install.lua": {
@@ -12,7 +12,7 @@
       "bytes": 28094
     },
     "cave/shared/config.lua": {
-      "hash": "25c711b9",
+      "hash": "02e1971b",
       "targets": [
         "full",
         "server",
@@ -688,12 +688,12 @@
       "bytes": 26387
     },
     "cave/apps/werewolf.lua": {
-      "hash": "57ec9028",
+      "hash": "697811e9",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 15868
+      "bytes": 15876
     },
     "cave/server/caveopoly.lua": {
       "hash": "0bb7a04a",
@@ -704,12 +704,12 @@
       "bytes": 46494
     },
     "cave/apps/caveopoly.lua": {
-      "hash": "6d6b0e43",
+      "hash": "55ba541f",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 31441
+      "bytes": 31449
     },
     "cave/server/tycoon.lua": {
       "hash": "402f9509",
@@ -720,12 +720,12 @@
       "bytes": 10341
     },
     "cave/apps/tycoon.lua": {
-      "hash": "744f08c4",
+      "hash": "68966101",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 10195
+      "bytes": 10203
     },
     "startup.lua": {
       "hash": "48dc92b6",

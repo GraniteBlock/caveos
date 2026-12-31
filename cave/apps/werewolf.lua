@@ -183,7 +183,7 @@ function WerewolfApp.run(settings, theme)
         draw()
         local ev, a, b, c = os.pullEvent()
         if ev == "timer" and a == hbTimer then
-            ClientNet.sendHeartbeat(net)
+            ClientNet.send(net, "heartbeat", {})
             hbTimer = os.startTimer(config.network.heartbeatInterval)
         elseif ev == "timer" and a == uiTimer then
             if snap and snap.timeLeft and snap.timeLeft > 0 then
