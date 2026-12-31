@@ -1,5 +1,5 @@
 {
-  "version": "2.1.38",
+  "version": "2.1.39",
   "baseUrl": "https://raw.githubusercontent.com/GraniteBlock/caveos/main",
   "files": {
     "install.lua": {
@@ -12,7 +12,7 @@
       "bytes": 28094
     },
     "cave/shared/config.lua": {
-      "hash": "0e300b2e",
+      "hash": "6b4a908f",
       "targets": [
         "full",
         "server",
@@ -360,12 +360,12 @@
       "bytes": 20827
     },
     "cave/apps/messages.lua": {
-      "hash": "36dcc783",
+      "hash": "04ef006c",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 60946
+      "bytes": 60954
     },
     "cave/apps/gps.lua": {
       "hash": "4ffaf507",

@@ -1227,7 +1227,7 @@ function MessagesApp.run(settings, theme)
         elseif ev == "mouse_click" then
             local nAct, nInfo = Notify.handleClick(b, c, w)
             if nAct == "open" and nInfo and nInfo.threadID then
-                openThread(net, {
+                openThread(net, ks, {
                     id = nInfo.threadID,
                     kind = nInfo.threadKind or "global",
                     name = nInfo.threadName or nInfo.sender or "Chat",
@@ -1260,7 +1260,7 @@ function MessagesApp.run(settings, theme)
                     cursor = idx
                     followCursor = true
                     status = ""
-                    openThread(net, threads[idx], settings, theme, hbRef)
+                    openThread(net, ks, threads[idx], settings, theme, hbRef)
                     ClientNet.send(net, "msg_threads_request", {})
                     needsDraw = true
                 end
