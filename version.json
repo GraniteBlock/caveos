@@ -1,5 +1,5 @@
 {
-  "version": "2.1.39",
+  "version": "2.1.40",
   "baseUrl": "https://raw.githubusercontent.com/GraniteBlock/caveos/main",
   "files": {
     "install.lua": {
@@ -12,7 +12,7 @@
       "bytes": 28094
     },
     "cave/shared/config.lua": {
-      "hash": "6b4a908f",
+      "hash": "25c711b9",
       "targets": [
         "full",
         "server",
@@ -21,13 +21,13 @@
       "bytes": 5461
     },
     "cave/shared/storage.lua": {
-      "hash": "75f13384",
+      "hash": "1013b3bc",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 14973
+      "bytes": 13621
     },
     "cave/shared/auth.lua": {
       "hash": "3c8fb766",
