@@ -135,12 +135,14 @@ local function findSpeakers()
 end
 
 local function openAllModems()
-    Transport.ensureModem()
+    pcall(Transport.openWired)
+    pcall(Transport.openWireless)
     if not peripheral or not peripheral.getNames or not rednet then return 0 end
     local n = 0
     for _, side in ipairs(peripheral.getNames()) do
         if peripheral.getType(side) == "modem" then
-            if pcall(rednet.open, side) then n = n + 1 end
+            if not (rednet.isOpen and rednet.isOpen(side)) then pcall(rednet.open, side) end
+            n = n + 1
         end
     end
     return n
@@ -350,9 +352,12 @@ function CaveTV.run()
         end
     end
 
-    local refreshTimer = os.startTimer(20)
+    local refreshTimer, dirty = os.startTimer(20), true
     while running do
-        redrawAll()
+        if dirty then
+            dirty = false
+            redrawAll()
+        end
         local ev, p1, p2, p3 = os.pullEvent()
         if ev == "timer" and p1 == refreshTimer then
             scanVaults()
@@ -362,11 +367,13 @@ function CaveTV.run()
             speakers = findSpeakers()
             openAllModems()
             scanVaults()
+            dirty = true
         elseif ev == "rednet_message" and p3 == VAULT_PROTO and type(p2) == "table" then
             if p2.cmd == "db_list_reply" and type(p2.songs) == "table" then
                 vaultCount = tonumber(p2.vaultCount) or 1
                 mediaCount = #p2.songs
                 vaultFreeKB = math.floor((tonumber(p2.totalFree) or 0) / 1024)
+                dirty = true
             end
         elseif ev == "monitor_touch" then
             for i = 1, #monHits do
@@ -374,6 +381,7 @@ function CaveTV.run()
                 if p2 >= b.x1 and p2 <= b.x2 and p3 >= b.y1 and p3 <= b.y2 then
                     selectedIdx = b.idx
                     runTile(b.id)
+                    dirty = true
                     break
                 end
             end
@@ -383,6 +391,7 @@ function CaveTV.run()
                 if p2 >= b.x1 and p2 <= b.x2 and p3 >= b.y1 and p3 <= b.y2 then
                     selectedIdx = b.idx
                     runTile(b.id)
+                    dirty = true
                     break
                 end
             end
@@ -390,11 +399,13 @@ function CaveTV.run()
             if p1 == keys.left or p1 == keys.up then
                 selectedIdx = selectedIdx - 1
                 if selectedIdx < 1 then selectedIdx = #TILES end
+                dirty = true
             elseif p1 == keys.right or p1 == keys.down then
                 selectedIdx = (selectedIdx % #TILES) + 1
+                dirty = true
             elseif p1 == keys.enter or p1 == keys.space then
                 local t = TILES[selectedIdx]
-                if t then runTile(t.id) end
+                if t then runTile(t.id); dirty = true end
             elseif p1 == keys.q then
                 running = false
             end
@@ -404,12 +415,14 @@ function CaveTV.run()
             if num and TILES[num] then
                 selectedIdx = num
                 runTile(TILES[num].id)
+                dirty = true
             elseif c == "r" then
                 monSide, monObj = findLargestMonitor(cfg.scale or 0.5)
                 speakers = findSpeakers()
                 openAllModems()
                 scanVaults()
                 statusMsg = "Rescanned monitor, speakers & Media Vaults"
+                dirty = true
             elseif c == "q" then
                 running = false
             end

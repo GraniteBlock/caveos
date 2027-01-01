@@ -138,6 +138,21 @@ function Transport.openWired()
     return true, side, m
 end
 
+function Transport.ensureModem()
+    local okW, sideW = Transport.openWireless()
+    local okD, sideD = Transport.openWired()
+    if rednet and rednet.open and peripheral and peripheral.getNames then
+        for _, side in ipairs(peripheral.getNames()) do
+            if peripheral.getType(side) == "modem" and (not rednet.isOpen or not rednet.isOpen(side)) then
+                pcall(rednet.open, side)
+            end
+        end
+    end
+    if okW then return true, sideW end
+    if okD then return true, sideD end
+    return false, "No modem attached"
+end
+
 function Transport.hasWireless()
     if not rednet or not rednet.isOpen then return false end
     if wirelessSide and rednet.isOpen(wirelessSide) then
