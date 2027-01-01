@@ -183,9 +183,40 @@ function CaveTV.run()
     local vaultCount = 0
     local mediaCount = 0
     local vaultFreeKB = 0
+    local vaultReplies = {}
     local selectedIdx = 1
     local statusMsg = "Select a tile with mouse/touch or Enter"
     local running = true
+
+    local function mergeOsVaultReply(senderID, msg)
+        local vid = tonumber(msg.vaultID) or senderID
+        vaultReplies[vid] = {
+            songs = msg.songs,
+            vaultCount = tonumber(msg.vaultCount) or 1,
+            totalFree = tonumber(msg.totalFree) or 0,
+            seen = os.clock(),
+        }
+        local seenSong = {}
+        local count = 0
+        local maxVC = 0
+        local maxFree = 0
+        local now = os.clock()
+        for id, rep in pairs(vaultReplies) do
+            if (now - rep.seen) < 180 then
+                if rep.vaultCount > maxVC then maxVC = rep.vaultCount end
+                if rep.totalFree > maxFree then maxFree = rep.totalFree end
+                for _, s in ipairs(rep.songs) do
+                    if type(s) == "table" and s.id then
+                        local k = tostring(s.vaultID or id) .. ":" .. tostring(s.id)
+                        if not seenSong[k] then seenSong[k] = true; count = count + 1 end
+                    end
+                end
+            end
+        end
+        vaultCount = math.max(1, maxVC)
+        mediaCount = count
+        vaultFreeKB = math.floor(maxFree / 1024)
+    end
 
     local function scanVaults()
         openAllModems()
@@ -370,9 +401,7 @@ function CaveTV.run()
             dirty = true
         elseif ev == "rednet_message" and p3 == VAULT_PROTO and type(p2) == "table" then
             if p2.cmd == "db_list_reply" and type(p2.songs) == "table" then
-                vaultCount = tonumber(p2.vaultCount) or 1
-                mediaCount = #p2.songs
-                vaultFreeKB = math.floor((tonumber(p2.totalFree) or 0) / 1024)
+                mergeOsVaultReply(p1, p2)
                 dirty = true
             end
         elseif ev == "monitor_touch" then

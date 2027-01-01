@@ -3,7 +3,7 @@
 -- Zero CaveOS dependencies (~60 KB footprint -> ~916 KB free / 1 MB PC, ~1.89 MB free / 2 MB PC).
 
 local VAULT_PROTO = "cave_music_vault"
-local VAULT_VERSION = "2.1.50"
+local VAULT_VERSION = "2.1.51"
 local UPDATE_URL = "https://raw.githubusercontent.com/GraniteBlock/caveos/main/cave/server/music_vault.lua"
 local SONGS_DIR = "/songs"
 local INDEX_PATH = "/songs/index.tbl"
@@ -485,7 +485,7 @@ local function getClusterSongs()
     end
     local now = os.clock()
     for pid, info in pairs(peers) do
-        if pid ~= MY_ID and type(info) == "table" and (now - (info.seen or 0)) < 120 then
+        if pid ~= MY_ID and type(info) == "table" and (now - (info.seen or 0)) < 300 then
             vaultCount = vaultCount + 1
             totalFree = totalFree + (tonumber(info.free) or 0)
             for _, s in ipairs(info.songs or {}) do
@@ -506,7 +506,7 @@ end
 local function pickBestVaultForSave()
     local bestID, bestFree, now = MY_ID, freeBytes(), os.clock()
     for pid, info in pairs(peers) do
-        if pid ~= MY_ID and type(info) == "table" and (now - (info.seen or 0)) < 120 then
+        if pid ~= MY_ID and type(info) == "table" and (now - (info.seen or 0)) < 300 then
             local pf = tonumber(info.free) or 0
             if pf > bestFree then bestFree, bestID = pf, pid end
         end
@@ -550,7 +550,7 @@ local function downloadHttpMedia(prepBaseUrl, chunkQueryFn, directUrl, ytId, onS
     if ytId and prepBaseUrl then
         local t0, retries = os.clock(), 0
         while true do
-            if onStatus then onStatus(string.format("Preparing... (%ds)", math.floor(os.clock() - t0))) end
+            if onStatus and retries == 0 and t0 == os.clock() then onStatus("Preparing on cloud...", 2) end
             local hPrep, pErr = fetchUrlOnce(prepBaseUrl, false, 40)
             if not hPrep then
                 local low = tostring(pErr or ""):lower()
@@ -566,12 +566,17 @@ local function downloadHttpMedia(prepBaseUrl, chunkQueryFn, directUrl, ytId, onS
                 if not okJ or type(parsed) ~= "table" then break end
                 if parsed.status == "ready" then
                     chunkMode = { size = tonumber(parsed.size) or 0, chunkSize = math.max(16384, math.min(262144, tonumber(parsed.chunkSize) or 65536)) }
+                    if onStatus then onStatus("Cloud ready! Downloading...", 50) end
                     break
                 elseif parsed.status == "error" then
                     return false, trunc(tostring(parsed.error or "Server error"), 26)
                 else
-                    if (os.clock() - t0) > 160 then return false, "Convert timeout" end
-                    retries = 0; sleep(3.0)
+                    local el = math.floor(os.clock() - t0)
+                    local sPct = tonumber(parsed.pct) or 0
+                    local sDet = tostring(parsed.detail or parsed.stage or "Preparing")
+                    if onStatus then onStatus(string.format("%s (%ds)", trunc(sDet, 24), el), math.floor(sPct * 0.5)) end
+                    if el > 180 then return false, "Convert timeout" end
+                    retries = 0; sleep(2.0)
                 end
             end
         end
@@ -582,7 +587,9 @@ local function downloadHttpMedia(prepBaseUrl, chunkQueryFn, directUrl, ytId, onS
         while true do
             if totalSize > 0 and off >= totalSize then break end
             if onStatus then
-                onStatus(totalSize > 0 and string.format("DL %d%%", math.min(100, math.floor(off * 100 / totalSize))) or string.format("DL %dKB", math.floor(off / 1024)))
+                local dlPct = (totalSize > 0) and math.min(100, math.floor(off * 100 / totalSize)) or 0
+                local lbl = totalSize > 0 and string.format("DL %d%% (%d/%dKB)", dlPct, math.floor(off / 1024), math.floor(totalSize / 1024)) or string.format("DL %dKB", math.floor(off / 1024))
+                onStatus(lbl, 50 + math.floor(dlPct * 0.5))
             end
             local hCh, chErr = nil, nil
             for attempt = 1, 3 do
@@ -1182,7 +1189,7 @@ while running do
                     status = "Updating to v" .. iv .. "..."; draw()
                     if writeSelfSource(msg.code) then os.sleep(0.2); os.reboot() end
                 end
-            elseif (msg.cmd == "vault_chunk" or msg.cmd == "vault_error") and msg.finalTarget and msg.finalTarget ~= MY_ID then
+            elseif (msg.cmd == "vault_chunk" or msg.cmd == "vault_error" or msg.cmd == "vault_progress") and msg.finalTarget and msg.finalTarget ~= MY_ID then
                 local ft = tonumber(msg.finalTarget); if ft then msg.finalTarget = nil; rednet.send(ft, msg, VAULT_PROTO) end
             elseif msg.cmd == "get" and msg.id then
                 local reqId, targetID, relayBack = tostring(msg.id), tonumber(msg.originID) or senderID, tonumber(msg.replyVia)
@@ -1225,7 +1232,18 @@ while running do
                             if msg.forceLocal and gw ~= MY_ID then rep.finalTarget = (gw ~= originID) and originID or nil; sendToVault(gw, rep)
                             else rednet.send(originID, rep, VAULT_PROTO) end
                         else
-                            local ok, res = (kind == "video") and convertAndSaveVideo(msg.url, msg.title, msg.vw, msg.vh, msg.fps, showProgress) or convertAndSaveAudio(msg.url, msg.title, msg.rate or cfg.rate, showProgress)
+                            local lastProg = 0
+                            local function onRemoteProg(label, pct)
+                                showProgress(label)
+                                local nowC = os.clock()
+                                if (nowC - lastProg) >= 1.8 then
+                                    lastProg = nowC
+                                    local pMsg = { cmd = "vault_progress", vaultID = MY_ID, kind = kind, label = kind .. ": " .. tostring(label), pct = tonumber(pct) or 0 }
+                                    if msg.forceLocal and gw ~= MY_ID then pMsg.finalTarget = (gw ~= originID) and originID or nil; sendToVault(gw, pMsg)
+                                    else pcall(rednet.send, originID, pMsg, VAULT_PROTO) end
+                                end
+                            end
+                            local ok, res = (kind == "video") and convertAndSaveVideo(msg.url, msg.title, msg.vw, msg.vh, msg.fps, onRemoteProg) or convertAndSaveAudio(msg.url, msg.title, msg.rate or cfg.rate, onRemoteProg)
                             local rep = { cmd = "vault_saved", ok = ok, kind = kind, vaultID = MY_ID, song = ok and res or nil, error = not ok and tostring(res) or nil, sourceUrl = trim(msg.url), free = freeBytes() }
                             if msg.forceLocal and gw ~= MY_ID then rep.finalTarget = (gw ~= originID) and originID or nil; sendToVault(gw, rep)
                             else rednet.send(originID, rep, VAULT_PROTO) end
