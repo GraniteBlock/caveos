@@ -3,7 +3,7 @@
 -- Zero CaveOS dependencies (~60 KB footprint -> ~916 KB free / 1 MB PC, ~1.89 MB free / 2 MB PC).
 
 local VAULT_PROTO = "cave_music_vault"
-local VAULT_VERSION = "2.1.46"
+local VAULT_VERSION = "2.1.47"
 local UPDATE_URL = "https://raw.githubusercontent.com/GraniteBlock/caveos/main/cave/server/music_vault.lua"
 local SONGS_DIR = "/songs"
 local INDEX_PATH = "/songs/index.tbl"
@@ -328,12 +328,22 @@ local function pushUpdateToRow(code)
     return true
 end
 
+local function nowTs()
+    return (os.epoch and os.epoch("utc")) or math.floor(os.clock() * 1000)
+end
+
+local function isValidVidQuality(q)
+    for i = 1, #VID_PRESETS do if VID_PRESETS[i].id == q then return true end end
+    return false
+end
+
 ensureDir(SONGS_DIR)
 local cfg = loadTbl(CFG_PATH, {})
 if type(cfg.name) ~= "string" or trim(cfg.name) == "" then cfg.name = "Vault-" .. tostring(MY_ID) end
 cfg.rate = select(2, rateFactor(cfg.rate or 12000))
 cfg.volume = clamp(tonumber(cfg.volume) or 1.0, 0.0, 3.0)
-cfg.vidQuality = type(cfg.vidQuality) == "string" and cfg.vidQuality or "compact"
+cfg.vidQuality = isValidVidQuality(cfg.vidQuality) and cfg.vidQuality or "compact"
+cfg.cfgTs = tonumber(cfg.cfgTs) or 0
 cfg.streamApi = type(cfg.streamApi) == "string" and cfg.streamApi or DEFAULT_STREAM_API
 cfg.searchApi = type(cfg.searchApi) == "string" and cfg.searchApi or DEFAULT_SEARCH_API
 cfg.videoApi = type(cfg.videoApi) == "string" and cfg.videoApi or DEFAULT_VIDEO_API
@@ -423,12 +433,20 @@ local function buildListPayload()
         local s = songs[i]
         summary[i] = { id = s.id, kind = s.kind or "audio", title = s.title, rate = s.rate, factor = s.factor, size = s.size, duration = s.duration, vw = s.vw, vh = s.vh, fps = s.fps, sourceUrl = s.sourceUrl, ytId = s.ytId }
     end
-    return { cmd = "vault_list", vaultID = MY_ID, srcID = MY_ID, msgId = nextMsgId(), hops = 0, maxHops = 32, name = cfg.name, ver = VAULT_VERSION, rate = cfg.rate, free = freeBytes(), songs = summary }
+    return { cmd = "vault_list", vaultID = MY_ID, srcID = MY_ID, msgId = nextMsgId(), hops = 0, maxHops = 32, name = cfg.name, ver = VAULT_VERSION, rate = cfg.rate, vidQuality = cfg.vidQuality, cfgTs = cfg.cfgTs or 0, free = freeBytes(), songs = summary }
 end
 
 local function broadcastList()
     if rednet and rednet.isOpen and rednet.isOpen() then
         local p = buildListPayload(); markSeen(p.msgId); pcall(rednet.broadcast, p, VAULT_PROTO)
+    end
+end
+
+local function broadcastCfgSync()
+    openModems()
+    if rednet and rednet.isOpen and rednet.isOpen() then
+        local p = { cmd = "vault_cfg", srcID = MY_ID, msgId = nextMsgId(), hops = 0, maxHops = 32, rate = cfg.rate, vidQuality = cfg.vidQuality, cfgTs = cfg.cfgTs or 0 }
+        markSeen(p.msgId); pcall(rednet.broadcast, p, VAULT_PROTO)
     end
 end
 
@@ -1056,6 +1074,24 @@ while running do
                 rednet.send(senderID, { cmd = "db_list_reply", vaultID = MY_ID, vaultCount = vc, totalFree = tf, songs = allSongs }, VAULT_PROTO)
             elseif msg.cmd == "vault_list" and msg.vaultID and msg.vaultID ~= MY_ID then
                 msg.seen = os.clock(); peers[msg.vaultID] = msg; relayBroadcast(msg)
+                local rTs = tonumber(msg.cfgTs) or 0
+                if rTs > (tonumber(cfg.cfgTs) or 0) then
+                    local changed = false
+                    if tonumber(msg.rate) then local nr = select(2, rateFactor(msg.rate)); if nr ~= cfg.rate then cfg.rate = nr; changed = true end end
+                    if isValidVidQuality(msg.vidQuality) and msg.vidQuality ~= cfg.vidQuality then cfg.vidQuality = msg.vidQuality; changed = true end
+                    cfg.cfgTs = rTs; saveTbl(CFG_PATH, cfg)
+                    if changed then status = string.format("Synced Q: %s|%s (#%s)", RATE_LABELS[cfg.rate] or "12k", getVidPreset().label, tostring(msg.vaultID)) end
+                end
+            elseif msg.cmd == "vault_cfg" then
+                relayBroadcast(msg)
+                local rTs = tonumber(msg.cfgTs) or 0
+                if rTs > (tonumber(cfg.cfgTs) or 0) then
+                    local changed = false
+                    if tonumber(msg.rate) then local nr = select(2, rateFactor(msg.rate)); if nr ~= cfg.rate then cfg.rate = nr; changed = true end end
+                    if isValidVidQuality(msg.vidQuality) and msg.vidQuality ~= cfg.vidQuality then cfg.vidQuality = msg.vidQuality; changed = true end
+                    cfg.cfgTs = rTs; saveTbl(CFG_PATH, cfg); broadcastList()
+                    if changed then status = string.format("Row Q: %s|%s (from #%s)", RATE_LABELS[cfg.rate] or "12k", getVidPreset().label, tostring(msg.srcID or senderID)) end
+                end
             elseif msg.cmd == "vault_update" and type(msg.code) == "string" and #msg.code > 500 then
                 relayBroadcast(msg)
                 local iv = tostring(msg.ver or "")
@@ -1153,8 +1189,8 @@ while running do
             local cur = 1
             for i = 1, #VID_PRESETS do if VID_PRESETS[i].id == cfg.vidQuality then cur = i end end
             local nxt = VID_PRESETS[(cur % #VID_PRESETS) + 1]
-            cfg.vidQuality = nxt.id; saveTbl(CFG_PATH, cfg)
-            status = string.format("Video Q: %s (%dx%d @ %dfps)", nxt.label, nxt.vw, nxt.vh, nxt.fps)
+            cfg.vidQuality = nxt.id; cfg.cfgTs = nowTs(); saveTbl(CFG_PATH, cfg); broadcastCfgSync(); broadcastList()
+            status = string.format("Row Video Q: %s (%dx%d @ %dfps)", nxt.label, nxt.vw, nxt.vh, nxt.fps)
         elseif ch == "u" then
             showProgress("Updating Media Vault & pushing to row...")
             local newCode = nil
@@ -1211,8 +1247,8 @@ while running do
             end
         elseif ch == "r" then
             local cur = 1; for i = 1, #RATES do if RATES[i] == cfg.rate then cur = i end end
-            cfg.rate = RATES[(cur % #RATES) + 1]; saveTbl(CFG_PATH, cfg); broadcastList()
-            status = "Audio: " .. (RATE_DESCS[cfg.rate] or "12k") .. " (" .. bytesPerSec(cfg.rate) .. " B/s)"
+            cfg.rate = RATES[(cur % #RATES) + 1]; cfg.cfgTs = nowTs(); saveTbl(CFG_PATH, cfg); broadcastCfgSync(); broadcastList()
+            status = "Row Audio: " .. (RATE_DESCS[cfg.rate] or "12k") .. " (" .. bytesPerSec(cfg.rate) .. " B/s)"
         elseif ch == "n" then
             local nm = prompt("Media Vault name:")
             if nm and nm ~= "" then cfg.name = trunc(nm, 18); saveTbl(CFG_PATH, cfg); broadcastList(); status = "Renamed: " .. cfg.name end
