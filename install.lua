@@ -104,6 +104,8 @@ local SERVER_FILES = {
     "cave/server/games/battleship.lua",
     "cave/server/games/checkers.lua",
     "cave/server/poker.lua",
+    "cave/tv/os.lua",
+    "cave/tv/youtube.lua",
     "cave/server/shops.lua",
     "cave/server/shop.lua",
     "cave/server/storage_sync.lua",
@@ -118,6 +120,245 @@ local SERVER_FILES = {
     "cave/tests/test_chess.lua",
     "cave/tests/test_server_cluster.lua",
     "cave/tests/test_runner.lua",
+}
+
+local ROLE_FILES = {
+    ["casino"] = {
+        "cave/casino/dice_tables.lua",
+        "cave/casino/family_tables.lua",
+        "cave/casino/games.lua",
+        "cave/casino/kiosk.lua",
+        "cave/casino/poker.lua",
+        "cave/casino/ui.lua",
+        "cave/casino/uno.lua",
+        "cave/os/updater.lua",
+        "cave/shared/config.lua",
+        "cave/shared/protocol.lua",
+        "cave/shared/storage.lua",
+        "cave/shared/transport.lua",
+        "startup.lua",
+    },
+    ["cave_tv"] = {
+        "cave/os/updater.lua",
+        "cave/shared/config.lua",
+        "cave/shared/storage.lua",
+        "cave/shared/transport.lua",
+        "cave/tv/os.lua",
+        "cave/tv/youtube.lua",
+        "startup.lua",
+    },
+    ["desktop"] = {
+        "cave/apps/admin.lua",
+        "cave/apps/blackjack.lua",
+        "cave/apps/casino.lua",
+        "cave/apps/casino_dice.lua",
+        "cave/apps/caveopoly.lua",
+        "cave/apps/coins.lua",
+        "cave/apps/directory.lua",
+        "cave/apps/gps.lua",
+        "cave/apps/market.lua",
+        "cave/apps/messages.lua",
+        "cave/apps/music.lua",
+        "cave/apps/poker.lua",
+        "cave/apps/server_status.lua",
+        "cave/apps/shop.lua",
+        "cave/apps/sketch.lua",
+        "cave/apps/tables.lua",
+        "cave/apps/tycoon.lua",
+        "cave/apps/uno.lua",
+        "cave/apps/werewolf.lua",
+        "cave/casino/dice_tables.lua",
+        "cave/casino/family_tables.lua",
+        "cave/casino/games.lua",
+        "cave/casino/kiosk.lua",
+        "cave/casino/poker.lua",
+        "cave/casino/ui.lua",
+        "cave/casino/uno.lua",
+        "cave/chess/board_ui.lua",
+        "cave/chess/client_net.lua",
+        "cave/chess/screens.lua",
+        "cave/core/board.lua",
+        "cave/core/chess.lua",
+        "cave/core/notation.lua",
+        "cave/desktop/os.lua",
+        "cave/games/battleship_ui.lua",
+        "cave/games/checkers_ui.lua",
+        "cave/games/connect4_ui.lua",
+        "cave/games/minesweeper_ui.lua",
+        "cave/games/solitaire_ui.lua",
+        "cave/games/tictactoe_ui.lua",
+        "cave/games/wordle_ui.lua",
+        "cave/os/app_store.lua",
+        "cave/os/files_app.lua",
+        "cave/os/gps_client.lua",
+        "cave/os/notify.lua",
+        "cave/os/settings.lua",
+        "cave/os/settings_ui.lua",
+        "cave/os/theme_editor.lua",
+        "cave/os/themes.lua",
+        "cave/os/updater.lua",
+        "cave/shared/auth.lua",
+        "cave/shared/config.lua",
+        "cave/shared/crypto.lua",
+        "cave/shared/palette.lua",
+        "cave/shared/protocol.lua",
+        "cave/shared/storage.lua",
+        "cave/shared/transport.lua",
+        "cave/shared/wordle.lua",
+        "startup.lua",
+    },
+    ["gps"] = {
+        "cave/os/updater.lua",
+        "cave/server/gps_host.lua",
+        "cave/shared/config.lua",
+        "cave/shared/storage.lua",
+        "cave/shared/transport.lua",
+        "startup.lua",
+    },
+    ["hub"] = {
+        "cave/core/board.lua",
+        "cave/core/chess.lua",
+        "cave/core/match.lua",
+        "cave/core/notation.lua",
+        "cave/os/updater.lua",
+        "cave/server/casino_tables.lua",
+        "cave/server/caveopoly.lua",
+        "cave/server/challenges.lua",
+        "cave/server/cluster.lua",
+        "cave/server/console.lua",
+        "cave/server/games/battleship.lua",
+        "cave/server/games/checkers.lua",
+        "cave/server/games/chess.lua",
+        "cave/server/games/connect4.lua",
+        "cave/server/games/plugin_registry.lua",
+        "cave/server/games/tictactoe.lua",
+        "cave/server/hub.lua",
+        "cave/server/lobby.lua",
+        "cave/server/persistence.lua",
+        "cave/server/poker.lua",
+        "cave/server/sessions.lua",
+        "cave/server/shops.lua",
+        "cave/server/storage_sync.lua",
+        "cave/server/tycoon.lua",
+        "cave/server/werewolf.lua",
+        "cave/shared/auth.lua",
+        "cave/shared/config.lua",
+        "cave/shared/protocol.lua",
+        "cave/shared/storage.lua",
+        "cave/shared/transport.lua",
+        "cave/shared/wordle.lua",
+        "startup.lua",
+    },
+    ["music_box"] = {
+        "cave/os/updater.lua",
+        "cave/server/music_box.lua",
+        "cave/shared/config.lua",
+        "cave/shared/protocol.lua",
+        "cave/shared/storage.lua",
+        "cave/shared/transport.lua",
+        "startup.lua",
+    },
+    ["music_vault"] = {
+        "cave/server/music_vault.lua",
+    },
+    ["pocket"] = {
+        "cave/apps/admin.lua",
+        "cave/apps/blackjack.lua",
+        "cave/apps/casino.lua",
+        "cave/apps/casino_dice.lua",
+        "cave/apps/caveopoly.lua",
+        "cave/apps/coins.lua",
+        "cave/apps/directory.lua",
+        "cave/apps/gps.lua",
+        "cave/apps/market.lua",
+        "cave/apps/messages.lua",
+        "cave/apps/music.lua",
+        "cave/apps/poker.lua",
+        "cave/apps/server_status.lua",
+        "cave/apps/shop.lua",
+        "cave/apps/sketch.lua",
+        "cave/apps/tables.lua",
+        "cave/apps/tycoon.lua",
+        "cave/apps/uno.lua",
+        "cave/apps/werewolf.lua",
+        "cave/casino/dice_tables.lua",
+        "cave/casino/family_tables.lua",
+        "cave/casino/games.lua",
+        "cave/casino/kiosk.lua",
+        "cave/casino/poker.lua",
+        "cave/casino/ui.lua",
+        "cave/casino/uno.lua",
+        "cave/chess/board_ui.lua",
+        "cave/chess/client_net.lua",
+        "cave/chess/screens.lua",
+        "cave/core/board.lua",
+        "cave/core/chess.lua",
+        "cave/core/notation.lua",
+        "cave/games/battleship_ui.lua",
+        "cave/games/checkers_ui.lua",
+        "cave/games/connect4_ui.lua",
+        "cave/games/minesweeper_ui.lua",
+        "cave/games/solitaire_ui.lua",
+        "cave/games/tictactoe_ui.lua",
+        "cave/games/wordle_ui.lua",
+        "cave/os/app_store.lua",
+        "cave/os/files_app.lua",
+        "cave/os/gps_client.lua",
+        "cave/os/notify.lua",
+        "cave/os/os.lua",
+        "cave/os/settings.lua",
+        "cave/os/settings_ui.lua",
+        "cave/os/theme_editor.lua",
+        "cave/os/themes.lua",
+        "cave/os/updater.lua",
+        "cave/shared/auth.lua",
+        "cave/shared/config.lua",
+        "cave/shared/crypto.lua",
+        "cave/shared/palette.lua",
+        "cave/shared/protocol.lua",
+        "cave/shared/storage.lua",
+        "cave/shared/transport.lua",
+        "cave/shared/wordle.lua",
+        "startup.lua",
+    },
+    ["shop"] = {
+        "cave/os/updater.lua",
+        "cave/server/shop.lua",
+        "cave/shared/auth.lua",
+        "cave/shared/config.lua",
+        "cave/shared/protocol.lua",
+        "cave/shared/storage.lua",
+        "cave/shared/transport.lua",
+        "startup.lua",
+    },
+    ["storage"] = {
+        "cave/os/updater.lua",
+        "cave/server/storage_node.lua",
+        "cave/shared/config.lua",
+        "cave/shared/protocol.lua",
+        "cave/shared/storage.lua",
+        "cave/shared/transport.lua",
+        "startup.lua",
+    },
+    ["worker"] = {
+        "cave/core/board.lua",
+        "cave/core/chess.lua",
+        "cave/core/match.lua",
+        "cave/core/notation.lua",
+        "cave/os/updater.lua",
+        "cave/server/games/battleship.lua",
+        "cave/server/games/checkers.lua",
+        "cave/server/games/chess.lua",
+        "cave/server/games/connect4.lua",
+        "cave/server/games/plugin_registry.lua",
+        "cave/server/games/tictactoe.lua",
+        "cave/server/worker.lua",
+        "cave/shared/config.lua",
+        "cave/shared/protocol.lua",
+        "cave/shared/storage.lua",
+        "cave/shared/transport.lua",
+        "startup.lua",
+    },
 }
 
 local args = { ... }
@@ -181,9 +422,10 @@ local function pickRole()
         { n = "3", role = "desktop", short = "CaveDesktop OS", wide = "CaveDesktop OS (PC/Touch)", rec = false },
         { n = "4", role = "shop", short = "Shop & Logistics", wide = "Shop & Logistics (Create/PNC)", rec = false },
         { n = "5", role = "music_box", short = "CaveMusic Box (BT)", wide = "CaveMusic Box (BT Speaker)", rec = false },
+        { n = "6", role = "cave_tv", short = "CaveTV (YouTube)", wide = "CaveTV + YouTube (Monitors)", rec = false },
     }
     local corpRoles = {
-        { n = "6", role = "music_vault", short = "Song Vault (24kHz)", wide = "Song Vault (tiny, 24kHz row)", rec = false },
+        { n = "6", role = "music_vault", short = "Media Vault (Aud/Vid)", wide = "Media Vault (Audio + Video row)", rec = false },
         { n = "7", role = "hub", short = "Home Hub (1)", wide = "Home Server Hub (only 1)", rec = (recommended == 2) },
         { n = "8", role = "worker", short = "Wired Worker Node", wide = "Wired Worker Node", rec = false },
         { n = "9", role = "gps", short = "GPS Tower (need 4)", wide = "GPS Tower Host (need 4)", rec = false },
@@ -205,7 +447,7 @@ local function pickRole()
         if inAdmin then
             print(narrow and "| CaveCorp Admin Setup  |" or "|     CaveCorp Admin Setup     |")
         else
-            print(narrow and "|  CaveOS 2.1.35 Setup  |" or "|   CaveOS 2.1.35 Installer    |")
+            print(narrow and "|  CaveOS 2.1.46 Setup  |" or "|   CaveOS 2.1.46 Installer    |")
         end
         term.setTextColor(colors.yellow)
         print(narrow and "+-----------------------+" or "+------------------------------+")
@@ -238,7 +480,7 @@ local function pickRole()
             print(pad .. "[Q] Cancel")
             print("")
             term.setTextColor(colors.yellow)
-            write("Select [1-5, A, Q]: ")
+            write("Select [1-6, A, Q]: ")
         else
             term.setTextColor(colors.orange)
             print(narrow and " (Not for regular users)" or "CaveCorp setup (not for regular users)")
@@ -284,6 +526,7 @@ local function pickRole()
                 if c == "3" then return "desktop" end
                 if c == "4" then return "shop" end
                 if c == "5" then return "music_box" end
+                if c == "6" then return "cave_tv" end
                 if c == "a" then
                     inAdmin = true
                     drawMenu()
@@ -506,7 +749,17 @@ end
 
 local bucket = (role == "pocket" or role == "casino" or role == "desktop") and "pocket" or "server"
 local isVault = (role == "music_vault")
-local files = isVault and { "cave/server/music_vault.lua" } or ((bucket == "pocket") and POCKET_FILES or SERVER_FILES)
+local isTinyRole = (role == "music_vault" or role == "gps" or role == "storage" or role == "music_box")
+local files = {}
+if isVault then
+    files = { "cave/server/music_vault.lua" }
+elseif ROLE_FILES[role] and #ROLE_FILES[role] > 0 then
+    for i = 1, #ROLE_FILES[role] do files[i] = ROLE_FILES[role][i] end
+else
+    local fallback = (bucket == "pocket") and POCKET_FILES or SERVER_FILES
+    for i = 1, #fallback do files[i] = fallback[i] end
+end
+local staleToPrune = {}
 local localSource = detectLocalDisk()
 local baseUrl = cliBaseUrl or DEFAULT_BASE_URL
 
@@ -530,14 +783,29 @@ if not isVault and not localSource and textutils and textutils.unserializeJSON t
         local okJ, mf = pcall(textutils.unserializeJSON, mfRaw)
         if okJ and type(mf) == "table" and type(mf.files) == "table" then
             local dyn = {}
+            local manifestHasRoles = false
+            for _, entry in pairs(mf.files) do
+                if type(entry) == "table" and type(entry.roles) == "table" then
+                    manifestHasRoles = true
+                    break
+                end
+            end
             for relPath, entry in pairs(mf.files) do
-                if relPath ~= "README.md" and relPath ~= "apps.json" and relPath ~= "version.json"
-                    and type(entry) == "table" and type(entry.targets) == "table" then
-                    for ti = 1, #entry.targets do
-                        if entry.targets[ti] == bucket then
-                            dyn[#dyn + 1] = relPath
-                            break
+                if relPath ~= "README.md" and relPath ~= "apps.json" and relPath ~= "version.json" and type(entry) == "table" then
+                    local applies = false
+                    if manifestHasRoles and type(entry.roles) == "table" then
+                        for ri = 1, #entry.roles do
+                            if entry.roles[ri] == role then applies = true; break end
                         end
+                    elseif not manifestHasRoles and type(entry.targets) == "table" then
+                        for ti = 1, #entry.targets do
+                            if entry.targets[ti] == bucket then applies = true; break end
+                        end
+                    end
+                    if applies then
+                        dyn[#dyn + 1] = relPath
+                    elseif manifestHasRoles and relPath:sub(1, 5) == "cave/" then
+                        staleToPrune[#staleToPrune + 1] = relPath
                     end
                 end
             end
@@ -549,8 +817,24 @@ if not isVault and not localSource and textutils and textutils.unserializeJSON t
     end
 end
 
--- Ensure /install.lua itself stays current on disk too (skip on tiny Song Vault)
-if not isVault then
+-- If offline or manifest lacked roles, still know which /cave/* files are unused by this role.
+if #staleToPrune == 0 and ROLE_FILES[role] then
+    local keepSet = {}
+    for i = 1, #files do keepSet[files[i]] = true end
+    local function addStale(list)
+        for i = 1, #list do
+            local p = list[i]
+            if p:sub(1, 5) == "cave/" and not keepSet[p] then
+                staleToPrune[#staleToPrune + 1] = p
+            end
+        end
+    end
+    addStale(POCKET_FILES)
+    addStale(SERVER_FILES)
+end
+
+-- Ensure /install.lua itself stays current on non-tiny roles (skip on tiny Vault/GPS/Storage/MusicBox)
+if not isTinyRole then
     local hasInst = false
     for i = 1, #files do
         if files[i] == "install.lua" then hasInst = true; break end
@@ -599,6 +883,33 @@ for i = 1, #files do
     end
     okCount = okCount + 1
     write(string.format(" [%d/%d] %s\n", okCount, #files, rel))
+end
+
+-- Remove any previously installed /cave/* files this role does not need (never touches /cave_data/).
+local prunedCount = 0
+for i = 1, #staleToPrune do
+    local sp = "/" .. staleToPrune[i]
+    if sp:sub(1, 6) == "/cave/" and fs.exists(sp) and not fs.isDir(sp) then
+        pcall(fs.delete, sp)
+        prunedCount = prunedCount + 1
+    end
+end
+if prunedCount > 0 then
+    local function removeEmptyDirs(dir)
+        if not fs.exists(dir) or not fs.isDir(dir) then return end
+        local okL, list = pcall(fs.list, dir)
+        if not okL or type(list) ~= "table" then return end
+        for i = 1, #list do
+            local child = dir .. "/" .. list[i]
+            if fs.isDir(child) then removeEmptyDirs(child) end
+        end
+        local okL2, list2 = pcall(fs.list, dir)
+        if okL2 and type(list2) == "table" and #list2 == 0 and dir ~= "/cave" then
+            pcall(fs.delete, dir)
+        end
+    end
+    removeEmptyDirs("/cave")
+    print("Cleaned " .. tostring(prunedCount) .. " unused file(s) for " .. role .. ".")
 end
 
 -- Save chosen boot role without overwriting existing player settings/themes/stats.
@@ -697,16 +1008,22 @@ elseif role == "hub" and newHubSetupPw then
         writeAtomic(adminPath, textutils.serialize(adm))
         print("CaveCorp Setup Password saved to Hub!")
     end
+elseif role == "cave_tv" then
+    print("")
+    write("CaveTV Name [CaveTV-" .. os.getComputerID() .. "]: ")
+    local tname = read()
+    if not tname or tname:gsub("%s+", "") == "" then tname = "CaveTV-" .. tostring(os.getComputerID()) end
+    writeAtomic("/cave_data/cave_tv.tbl", textutils.serialize({ name = tname:sub(1, 22), scale = 0.5, volume = 1.0, fitMode = "fit", fps = 10, searchApi = "", videoApi = "", streamApi = "" }))
 elseif role == "music_vault" then
     ensureDir("/songs")
     print("")
-    write("Vault Name [Vault-" .. os.getComputerID() .. "]: ")
+    write("Media Vault Name [Vault-" .. os.getComputerID() .. "]: ")
     local vname = read()
     if not vname or vname:gsub("%s+", "") == "" then vname = "Vault-" .. tostring(os.getComputerID()) end
-    writeAtomic("/songs/vault.tbl", textutils.serialize({ name = vname:sub(1, 18), rate = 24000, volume = 1.0 }))
-    writeAtomic("/startup.lua", "-- CaveVault standalone auto-boot\nif fs.exists(\"/cave/server/music_vault.lua\") then\n    shell.run(\"/cave/server/music_vault.lua\")\nend\n")
+    writeAtomic("/songs/vault.tbl", textutils.serialize({ name = vname:sub(1, 18), rate = 12000, vidQuality = "compact", volume = 1.0 }))
+    writeAtomic("/startup.lua", "-- Cave Media Vault standalone auto-boot\nif fs.exists(\"/cave/server/music_vault.lua\") then\n    shell.run(\"/cave/server/music_vault.lua\")\nend\n")
 end
-writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1.35" }))
+writeAtomic("/cave_data/role.tbl", textutils.serialize({ role = role, installedVersion = "2.1.46" }))
 
 term.setTextColor(colors.lime)
 print("")
@@ -730,8 +1047,10 @@ elseif role == "storage" then
     print("Tip: Wire Modem + Network Cable to Hub for auto-backup/recovery.")
 elseif role == "music_box" then
     print("Tip: Attach a Speaker + Ender Modem. Pair within 10 blocks via CaveMusic!")
+elseif role == "cave_tv" then
+    print("Tip: Attach a big Adv Monitor (7x4 or 8x5 rec), Speaker(s), and Modem!")
 elseif role == "music_vault" then
-    print("Tip: Tiny 24kHz FM song storage! Chain Vaults with Wired Modems + Cable; [U] updates all.")
+    print("Tip: Media Vault (Audio + Video + YT Search)! Chain Vaults with Cable; [U] updates all.")
 end
 print("")
 write("Reboot now? [Y/n]: ")

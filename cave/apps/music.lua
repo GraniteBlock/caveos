@@ -17,6 +17,7 @@ local MusicApp = {}
 local LIB_PATH = "/cave_data/music_library.tbl"
 local INBOX_PATH = "/cave_data/music_inbox.tbl"
 local DISMISSED_PATH = "/cave_data/music_inbox_dismissed.tbl"
+local LAST_HUB_PATH = (config.paths and config.paths.lastHub) or "/cave_data/last_hub.tbl"
 local BOX_PROTOCOL = "cave_music_box"
 local SHARE_PROTOCOL = "cave_music_share"
 local VAULT_PROTOCOL = "cave_music_vault"
@@ -30,7 +31,7 @@ local DL_CHUNK_SIZE = 64 * 1024
 local MIN_BUFFER_BYTES = 128 * 1024
 local MAX_BUFFER_BYTES = 560 * 1024
 local MAX_QUEUE = 200
-local MAX_SONGS = 300
+local MAX_SONGS = 500
 local MAX_PLAYLISTS = 40
 local MAX_INBOX = 60
 local LOOP_MODES = { "off", "queue", "song" }
@@ -103,6 +104,12 @@ local function isValidHttpUrl(url)
     return u:match("^https?://.+") ~= nil
 end
 
+local function isValidPlayUrl(url)
+    if type(url) ~= "string" then return false end
+    local u = trim(url)
+    return u:match("^https?://.+") ~= nil or u:match("^vault://.+") ~= nil
+end
+
 local function extractYouTubeId(url)
     if type(url) ~= "string" then return nil end
     local u = trim(url)
@@ -111,10 +118,27 @@ local function extractYouTubeId(url)
         or u:match("youtube%.com/shorts/([%w_%-]+)")
         or u:match("youtube%.com/embed/([%w_%-]+)")
         or u:match("youtube%.com/live/([%w_%-]+)")
+        or u:match("[?&]id=([%w_%-]+)")
     if id and #id >= 6 and #id <= 20 then
         return id
     end
     return nil
+end
+
+local function songKey(url, ytId, vaultSongId)
+    local y = ytId or extractYouTubeId(url)
+    if y then return "yt:" .. y end
+    local u = trim(url or "")
+    if u ~= "" then return "url:" .. u end
+    if vaultSongId then return "vs:" .. tostring(vaultSongId) end
+    return nil
+end
+
+local function isGenericTitle(title)
+    local t = trim(title or "")
+    if t == "" or t == "Track" or t == "Untitled Track" then return true end
+    if t:match("^YouTube [%w_%-]+$") then return true end
+    return false
 end
 
 local function getEffectiveSearchApi(lib)
@@ -218,6 +242,7 @@ local function defaultLibrary()
         streamApi = "",
         songs = {},
         playlists = {},
+        hidden = {},
     }
 end
 
@@ -235,6 +260,7 @@ local function loadLibrary()
     d.streamApi = type(d.streamApi) == "string" and d.streamApi or ""
     if type(d.songs) ~= "table" then d.songs = {} end
     if type(d.playlists) ~= "table" then d.playlists = {} end
+    if type(d.hidden) ~= "table" then d.hidden = {} end
     return d
 end
 
@@ -263,37 +289,66 @@ local function saveDismissedIds(tbl)
     return Storage.saveTable(DISMISSED_PATH, tbl)
 end
 
-local function findSongByUrl(lib, url)
+local function findSongByUrl(lib, url, ytId, vaultSongId)
+    local k = songKey(url, ytId, vaultSongId)
     local needle = trim(url)
     for i = 1, #lib.songs do
-        if trim(lib.songs[i].url) == needle then
-            return i, lib.songs[i]
+        local s = lib.songs[i]
+        if trim(s.url) == needle or (k and songKey(s.url, s.ytId, s.vaultSongId) == k) then
+            return i, s
         end
     end
     return nil, nil
 end
 
 local function cloneTrack(t)
+    local url = trim(t.url or t.sourceUrl or "")
+    if url == "" and type(t.ytId) == "string" and t.ytId ~= "" then
+        url = "https://youtu.be/" .. trim(t.ytId)
+    end
+    if url == "" and t.vaultSongId then
+        url = "vault://" .. tostring(t.vaultID or 0) .. "/" .. tostring(t.vaultSongId)
+    end
     return {
         id = t.id or newId("trk"),
-        title = trim(t.title or "") ~= "" and trunc(trim(t.title), 40) or guessTitleFromUrl(t.url),
+        title = trim(t.title or "") ~= "" and trunc(trim(t.title), 40) or guessTitleFromUrl(url),
         artist = trunc(trim(t.artist or ""), 28),
-        url = trim(t.url or ""),
+        url = url,
+        ytId = t.ytId or extractYouTubeId(url),
         duration = tonumber(t.duration),
+        vaultID = tonumber(t.vaultID),
+        vaultSongId = t.vaultSongId and tostring(t.vaultSongId) or nil,
+        vaultRate = tonumber(t.vaultRate),
+        vaultFactor = tonumber(t.vaultFactor),
     }
 end
 
 local function saveSong(lib, track)
-    if not track or not isValidHttpUrl(track.url) then
+    if not track then return false, "Invalid URL" end
+    local entry = cloneTrack(track)
+    if not isValidPlayUrl(entry.url) then
         return false, "Invalid URL"
     end
-    local idx = findSongByUrl(lib, track.url)
-    local entry = cloneTrack(track)
+    local k = songKey(entry.url, entry.ytId, entry.vaultSongId)
+    if k and lib.hidden then lib.hidden[k] = nil end
+    local idx = findSongByUrl(lib, entry.url, entry.ytId, entry.vaultSongId)
     entry.addedAt = Storage.nowEpoch()
     if idx then
-        lib.songs[idx].title = entry.title
-        lib.songs[idx].artist = entry.artist
-        lib.songs[idx].duration = entry.duration or lib.songs[idx].duration
+        local cur = lib.songs[idx]
+        if not isGenericTitle(entry.title) or isGenericTitle(cur.title) then
+            cur.title = entry.title
+        end
+        if entry.artist ~= "" then cur.artist = entry.artist end
+        cur.duration = entry.duration or cur.duration
+        if entry.vaultSongId then
+            cur.vaultSongId = entry.vaultSongId
+            cur.vaultID = entry.vaultID or cur.vaultID
+            cur.vaultRate = entry.vaultRate or cur.vaultRate
+            cur.vaultFactor = entry.vaultFactor or cur.vaultFactor
+        end
+        if entry.ytId and entry.url:find("youtu", 1, true) and not tostring(cur.url):find("youtu", 1, true) then
+            cur.url = entry.url
+        end
         saveLibrary(lib)
         return true, "Updated saved song"
     end
@@ -474,14 +529,20 @@ function MusicApp.run(settings, theme)
         btScanTimer = nil,
         btMyCoords = nil,
         btMyCoordsAt = 0,
-        -- Song Vault Database state
+        -- Song Vault Database + Hub Global Catalog state
         vaultGatewayID = nil,
         vaultPingTimer = nil,
         pendingVaultSaves = {},
+        vaultSongs = {},
         vaultMemData = nil,
         vaultMemPos = 1,
         vaultFactor = 1,
         vaultFetch = nil,
+        hubID = (function()
+            local c = Storage.loadTable(LAST_HUB_PATH, nil)
+            return (type(c) == "table" and tonumber(c.serverID)) or nil
+        end)(),
+        lastCatalogSyncAt = 0,
     }
 
     local hits = {}
@@ -957,6 +1018,145 @@ function MusicApp.run(settings, theme)
         return nil
     end
 
+    local function findVaultMatch(trk)
+        if not trk then return nil, nil end
+        if trk.vaultSongId then
+            local target = state.vaultGatewayID or trk.vaultID
+            if target then return tostring(trk.vaultSongId), target end
+        end
+        local tk = songKey(trk.url, trk.ytId, trk.vaultSongId)
+        for i = 1, #state.vaultSongs do
+            local v = state.vaultSongs[i]
+            if v and v.id and v.kind ~= "video" then
+                local vk = songKey(v.sourceUrl, v.ytId, v.id)
+                if (tk and vk and tk == vk) or (trk.vaultSongId and tostring(v.id) == tostring(trk.vaultSongId)) then
+                    return tostring(v.id), state.vaultGatewayID or v.vaultID
+                end
+            end
+        end
+        local _, saved = findSongByUrl(lib, trk.url, trk.ytId, trk.vaultSongId)
+        if saved and saved.vaultSongId then
+            return tostring(saved.vaultSongId), state.vaultGatewayID or saved.vaultID
+        end
+        return nil, nil
+    end
+
+    local function pushCatalogNonBlocking(trackList, wantCatalog)
+        if not openRednetModems() or not rednet then return end
+        local hubId = state.hubID
+        if not hubId and rednet.lookup then
+            hubId = rednet.lookup(config.network.hubProtocol, config.network.serverHostname)
+            if hubId then state.hubID = hubId end
+        end
+        if not hubId then return end
+        local sendable = {}
+        if type(trackList) == "table" then
+            for i = 1, #trackList do
+                local t = trackList[i]
+                if type(t) == "table" and isValidHttpUrl(t.url) then
+                    sendable[#sendable + 1] = {
+                        id = t.id,
+                        title = t.title,
+                        artist = t.artist,
+                        url = t.url,
+                        ytId = t.ytId,
+                        duration = t.duration,
+                        vaultID = t.vaultID,
+                        vaultSongId = t.vaultSongId,
+                        vaultRate = t.vaultRate,
+                        vaultFactor = t.vaultFactor,
+                    }
+                end
+            end
+        end
+        if #sendable == 0 then
+            if wantCatalog then
+                pcall(rednet.send, hubId, Protocol.makeEnvelope("music_catalog_request", { boxName = myName }), config.network.hubProtocol)
+            end
+            return
+        end
+        local pageSize = 40
+        local totalPages = math.max(1, math.ceil(#sendable / pageSize))
+        for p = 1, totalPages do
+            local slice = {}
+            local sIdx = (p - 1) * pageSize + 1
+            local eIdx = math.min(#sendable, p * pageSize)
+            for i = sIdx, eIdx do slice[#slice + 1] = sendable[i] end
+            pcall(rednet.send, hubId, Protocol.makeEnvelope("music_catalog_sync", {
+                source = "music_app",
+                boxName = myName,
+                songs = slice,
+                wantCatalog = (wantCatalog == true and p == totalPages),
+            }), config.network.hubProtocol)
+        end
+    end
+
+    local function mergeCatalogTracks(incoming, clearHidden)
+        if clearHidden then lib.hidden = {} end
+        if type(incoming) ~= "table" or #incoming == 0 then return 0 end
+        local added = 0
+        local changed = false
+        for i = 1, #incoming do
+            local c = cloneTrack(incoming[i])
+            if isValidPlayUrl(c.url) then
+                local k = songKey(c.url, c.ytId, c.vaultSongId)
+                if k and (clearHidden or not lib.hidden[k]) then
+                    local idx, cur = findSongByUrl(lib, c.url, c.ytId, c.vaultSongId)
+                    if cur then
+                        if not isGenericTitle(c.title) and isGenericTitle(cur.title) then
+                            cur.title = c.title; changed = true
+                        end
+                        if c.artist ~= "" and trim(cur.artist or "") == "" then
+                            cur.artist = c.artist; changed = true
+                        end
+                        if c.duration and c.duration > 0 and not cur.duration then
+                            cur.duration = c.duration; changed = true
+                        end
+                        if c.vaultSongId and not cur.vaultSongId then
+                            cur.vaultSongId = c.vaultSongId
+                            cur.vaultID = c.vaultID
+                            cur.vaultRate = c.vaultRate
+                            cur.vaultFactor = c.vaultFactor
+                            changed = true
+                        end
+                        if isValidHttpUrl(c.url) and not isValidHttpUrl(cur.url) then
+                            cur.url = c.url; changed = true
+                        elseif c.ytId and c.url:find("youtu", 1, true) and not tostring(cur.url):find("youtu", 1, true) then
+                            cur.url = c.url; changed = true
+                        end
+                    elseif #lib.songs < MAX_SONGS then
+                        c.addedAt = Storage.nowEpoch()
+                        lib.songs[#lib.songs + 1] = c
+                        added = added + 1
+                        changed = true
+                    end
+                end
+            end
+        end
+        if changed then saveLibrary(lib) end
+        return added
+    end
+
+    local function syncAllSourcesNonBlocking(pushLocal)
+        if not openRednetModems() or not rednet then return end
+        state.lastCatalogSyncAt = os.clock()
+        pcall(rednet.broadcast, { cmd = "db_ping" }, VAULT_PROTOCOL)
+        pcall(rednet.broadcast, { cmd = "db_list" }, VAULT_PROTOCOL)
+        if not state.hubID and rednet.lookup then
+            local found = rednet.lookup(config.network.hubProtocol, config.network.serverHostname)
+            if found then state.hubID = found end
+        end
+        if not state.hubID then
+            pcall(rednet.broadcast, Protocol.makeEnvelope("discover_request", { version = config.version }), config.network.hubProtocol)
+        else
+            if pushLocal then
+                pushCatalogNonBlocking(lib.songs, true)
+            else
+                pcall(rednet.send, state.hubID, Protocol.makeEnvelope("music_catalog_request", { boxName = myName }), config.network.hubProtocol)
+            end
+        end
+    end
+
     local function sendSaveToVault(trk)
         if not trk or not isValidHttpUrl(trk.url) then return end
         if not openRednetModems() or not rednet then return end
@@ -983,6 +1183,7 @@ function MusicApp.run(settings, theme)
         local ok, msg = saveSong(targetLib, trk)
         if ok then
             sendSaveToVault(trk)
+            pushCatalogNonBlocking({ trk }, false)
         end
         return ok, msg
     end
@@ -1093,9 +1294,7 @@ function MusicApp.run(settings, theme)
         end
 
         -- Try streaming directly from the Song Vault DB first if already saved there
-        local _, savedMatch = findSongByUrl(lib, trk.url)
-        local vSongId = trk.vaultSongId or (savedMatch and savedMatch.vaultSongId)
-        local vTarget = state.vaultGatewayID or trk.vaultID or (savedMatch and savedMatch.vaultID)
+        local vSongId, vTarget = findVaultMatch(trk)
         if vSongId and vTarget and openRednetModems() and rednet then
             state.vaultFetch = {
                 id = tostring(vSongId),
@@ -1116,7 +1315,7 @@ function MusicApp.run(settings, theme)
     end
 
     local function enqueue(track, playNow)
-        if not track or not isValidHttpUrl(track.url) then
+        if not track or not isValidPlayUrl(track.url) then
             setToast("Need http(s) URL", 2.0)
             return false
         end
@@ -1907,6 +2106,7 @@ function MusicApp.run(settings, theme)
             local strmLbl = lib.streamApi ~= "" and trunc(lib.streamApi, 14) or (getEffectiveStreamApi(lib) ~= "" and "(default)" or "(none)")
             local act = chooseAction("CaveMusic Config", "Direct .dfpwm needs no key", {
                 { label = "Auto-Save: " .. autoLbl, value = "auto" },
+                { label = "Sync All Songs (" .. #lib.songs .. ")", value = "sync_all", bg = colors.lime, fg = colors.black },
                 { label = "Search API: " .. srchLbl, value = "search" },
                 { label = "Stream API: " .. strmLbl, value = "stream" },
                 { label = "Refresh Speakers (" .. #speakers .. ")", value = "spk" },
@@ -1918,6 +2118,12 @@ function MusicApp.run(settings, theme)
                 lib.autoSave = not lib.autoSave
                 saveLibrary(lib)
                 setToast("Auto-Save: " .. (lib.autoSave and "ON" or "OFF"), 1.5)
+            elseif act == "sync_all" then
+                lib.hidden = {}
+                saveLibrary(lib)
+                syncAllSourcesNonBlocking(true)
+                setToast("Syncing Vault DB & Hub...", 2.2)
+                return
             elseif act == "search" then
                 local v = promptInput("Search API URL", "JSON endpoint ({q} optional):", lib.searchApi, "Blank to clear")
                 if v ~= nil then
@@ -2527,6 +2733,9 @@ function MusicApp.run(settings, theme)
             state.tab = data
             state.scroll = 0
             state.selected = 1
+            if data == "songs" and (os.clock() - (state.lastCatalogSyncAt or 0)) >= 20 then
+                syncAllSourcesNonBlocking(false)
+            end
         elseif act == "open_bt" then
             state.tab = "bt"
             state.scroll = 0
@@ -2690,6 +2899,9 @@ function MusicApp.run(settings, theme)
             if lib.songs[state.selected] then shareItem("song", lib.songs[state.selected]) end
         elseif act == "s_del" then
             if lib.songs[state.selected] then
+                local rem = lib.songs[state.selected]
+                local k = songKey(rem.url, rem.ytId, rem.vaultSongId)
+                if k then lib.hidden[k] = true end
                 table.remove(lib.songs, state.selected)
                 saveLibrary(lib)
                 state.selected = math.max(1, math.min(state.selected, #lib.songs))
@@ -2830,6 +3042,7 @@ function MusicApp.run(settings, theme)
 
     state.lastAnimAtMs = nowMs()
     animTimer = os.startTimer(0.20)
+    syncAllSourcesNonBlocking(true)
 
     handleBgEvent = function(ev, p1, p2, p3)
         if ev == "rednet_message" then
@@ -2909,11 +3122,36 @@ function MusicApp.run(settings, theme)
                         end
                         setToast("Sending to Vault #" .. state.vaultGatewayID, 2.0)
                     end
+                elseif msg.cmd == "db_list_reply" and type(msg.songs) == "table" then
+                    state.vaultGatewayID = msg.vaultID or senderID
+                    state.vaultSongs = msg.songs
+                    local mapped = {}
+                    for i = 1, #msg.songs do
+                        local s = msg.songs[i]
+                        if type(s) == "table" and s.id and s.kind ~= "video" then
+                            mapped[#mapped + 1] = {
+                                id = "v_" .. tostring(s.id),
+                                title = s.title or tostring(s.id),
+                                url = s.sourceUrl,
+                                ytId = s.ytId,
+                                duration = s.duration,
+                                vaultID = s.vaultID or state.vaultGatewayID,
+                                vaultSongId = tostring(s.id),
+                                vaultRate = s.rate,
+                                vaultFactor = s.factor,
+                            }
+                        end
+                    end
+                    local added = mergeCatalogTracks(mapped, false)
+                    if added > 0 then
+                        pushCatalogNonBlocking(mapped, false)
+                        setToast("Synced +" .. added .. " from Vault", 2.0)
+                    end
                 elseif msg.cmd == "vault_saved" then
-                    if msg.ok and type(msg.song) == "table" then
+                    if msg.ok and type(msg.song) == "table" and msg.kind ~= "video" and msg.song.kind ~= "video" then
                         local matchUrl = trim(msg.sourceUrl or msg.song.sourceUrl or "")
                         if matchUrl ~= "" then
-                            local sIdx = findSongByUrl(lib, matchUrl)
+                            local sIdx = findSongByUrl(lib, matchUrl, msg.song.ytId, msg.song.id)
                             if sIdx and lib.songs[sIdx] then
                                 lib.songs[sIdx].vaultID = msg.vaultID or senderID
                                 lib.songs[sIdx].vaultSongId = msg.song.id
@@ -2927,7 +3165,7 @@ function MusicApp.run(settings, theme)
                         else
                             setToast("Stored in Vault #" .. tostring(msg.vaultID or senderID), 2.4)
                         end
-                    else
+                    elseif not msg.ok then
                         setToast("DB err: " .. trunc(tostring(msg.error or "full"), 16), 2.8)
                     end
                 elseif msg.cmd == "vault_chunk" and state.vaultFetch and tostring(msg.id) == state.vaultFetch.id then
@@ -2944,7 +3182,7 @@ function MusicApp.run(settings, theme)
                         local fac = vf.factor or 4
                         local trkRef = vf.trk
                         state.vaultFetch = nil
-                        if #blob > 0 then
+                        if #blob > 0 and blob:sub(1, 4) ~= "CVF1" then
                             state.vaultMemData = blob
                             state.vaultMemPos = 1
                             state.vaultFactor = fac
@@ -2971,6 +3209,23 @@ function MusicApp.run(settings, theme)
                     local trkRef = state.vaultFetch.trk
                     state.vaultFetch = nil
                     startHttpStream(trkRef)
+                end
+            elseif (proto == config.network.hubProtocol or proto == config.network.legacyProtocol or proto == config.network.legacyPebbleHubProtocol) and type(msg) == "table" then
+                if msg.type == "server_announcement" then
+                    local wasUnknown = (state.hubID ~= senderID)
+                    state.hubID = senderID
+                    if wasUnknown then
+                        pushCatalogNonBlocking(lib.songs, true)
+                    end
+                elseif msg.type == "music_catalog" and type(msg.payload) == "table" then
+                    state.hubID = senderID
+                    local p = msg.payload
+                    if type(p.songs) == "table" then
+                        local added = mergeCatalogTracks(p.songs, false)
+                        if added > 0 then
+                            setToast("Synced +" .. added .. " songs!", 1.8)
+                        end
+                    end
                 end
             end
             return true
@@ -3377,6 +3632,9 @@ function MusicApp.run(settings, theme)
                     state.tab = "queue"; state.selected = 1
                 elseif ch == "3" then
                     state.tab = "songs"; state.selected = 1
+                    if (os.clock() - (state.lastCatalogSyncAt or 0)) >= 20 then
+                        syncAllSourcesNonBlocking(false)
+                    end
                 elseif ch == "4" then
                     state.tab = "playlists"; state.selected = 1
                 end

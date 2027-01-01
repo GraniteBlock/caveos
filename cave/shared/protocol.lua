@@ -177,6 +177,9 @@ Protocol.TYPES = {
     music_inbox_request = true,
     music_inbox = true,
     music_inbox_delete = true,
+    music_catalog_request = true,
+    music_catalog_sync = true,
+    music_catalog = true,
 
     -- CaveCorp Owner Setup Password Verification
     setup_auth_verify = true,
@@ -247,6 +250,8 @@ Protocol.SPECTATOR_ALLOWED = {
     music_share_get = true,
     music_inbox_request = true,
     music_inbox_delete = true,
+    music_catalog_request = true,
+    music_catalog_sync = true,
 }
 
 -- Internal wired-modem cluster messages (never sent over wireless)

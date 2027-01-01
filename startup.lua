@@ -58,6 +58,7 @@ local label = (role == "hub" and "Cave Home Server")
     or (role == "shop" and "CaveCorp Shop")
     or (role == "storage" and "Cave Backup Storage")
     or (role == "music_box" and "CaveMusic Box")
+    or (role == "cave_tv" and "CaveTV")
     or "CaveOS"
 
 local isPhone = (role == "pocket")
@@ -277,6 +278,8 @@ local ok, err = xpcall(function()
         require("cave.server.storage_node").run()
     elseif role == "music_box" then
         require("cave.server.music_box").run()
+    elseif role == "cave_tv" then
+        require("cave.tv.os").run()
     else
         require("cave.os.os").run()
     end

@@ -188,6 +188,133 @@ function Hub.run()
     local shopsState = Shops and Shops.newState() or { byId = {}, byCode = {}, pending = {}, nextOrder = 1 }
     local musicSharesState = Storage.loadTable(config.paths.serverMusicShares, { items = {} })
     if type(musicSharesState.items) ~= "table" then musicSharesState.items = {} end
+    local musicCatalogState = Storage.loadTable(config.paths.serverMusicCatalog, { songs = {} })
+    if type(musicCatalogState.songs) ~= "table" then musicCatalogState.songs = {} end
+
+    local function extractCatYtId(rawUrl)
+        if type(rawUrl) ~= "string" then return nil end
+        local u = rawUrl:gsub("^%s+", ""):gsub("%s+$", "")
+        local id = u:match("youtu%.be/([%w_%-]+)")
+            or u:match("[?&]v=([%w_%-]+)")
+            or u:match("youtube%.com/shorts/([%w_%-]+)")
+            or u:match("youtube%.com/embed/([%w_%-]+)")
+            or u:match("youtube%.com/live/([%w_%-]+)")
+            or u:match("[?&]id=([%w_%-]+)")
+        if id and #id >= 6 and #id <= 20 then return id end
+        return nil
+    end
+
+    local function catalogSongKey(url, ytId)
+        local y = ytId or extractCatYtId(url)
+        if y then return "yt:" .. y end
+        return "url:" .. tostring(url or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    end
+
+    local function isGenericMusicTitle(title)
+        local t = tostring(title or ""):gsub("^%s+", ""):gsub("%s+$", "")
+        if t == "" or t == "Track" or t == "Untitled Track" then return true end
+        if t:match("^YouTube [%w_%-]+$") then return true end
+        return false
+    end
+
+    local function upsertMusicCatalog(entries, addedBy)
+        if type(entries) ~= "table" or #entries == 0 then return false end
+        local byKey = {}
+        for i = 1, #musicCatalogState.songs do
+            local existing = musicCatalogState.songs[i]
+            if type(existing) == "table" and existing.url then
+                byKey[catalogSongKey(existing.url, existing.ytId)] = existing
+            end
+        end
+        local changed = false
+        local now = Storage.nowEpoch()
+        local cap = math.min(#entries, 60)
+        for i = 1, cap do
+            local t = entries[i]
+            if type(t) == "table" then
+                local url = type(t.url) == "string" and t.url:gsub("^%s+", ""):gsub("%s+$", "") or ""
+                if url == "" and type(t.ytId) == "string" and t.ytId ~= "" then
+                    url = "https://youtu.be/" .. t.ytId
+                end
+                if url:match("^https?://.+") then
+                    url = url:sub(1, 400)
+                    local ytId = extractCatYtId(url)
+                    local key = catalogSongKey(url, ytId)
+                    local title = tostring(t.title or "Track"):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 40)
+                    local artist = type(t.artist) == "string" and t.artist:gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 28) or ""
+                    local dur = tonumber(t.duration)
+                    local cur = byKey[key]
+                    if cur then
+                        if not isGenericMusicTitle(title) and isGenericMusicTitle(cur.title) then
+                            cur.title = title
+                            changed = true
+                        end
+                        if artist ~= "" and (not cur.artist or cur.artist == "") then
+                            cur.artist = artist
+                            changed = true
+                        end
+                        if dur and dur > 0 and not cur.duration then
+                            cur.duration = dur
+                            changed = true
+                        end
+                        if t.vaultSongId and not cur.vaultSongId then
+                            cur.vaultSongId = tostring(t.vaultSongId)
+                            cur.vaultID = tonumber(t.vaultID)
+                            cur.vaultRate = tonumber(t.vaultRate)
+                            cur.vaultFactor = tonumber(t.vaultFactor)
+                            changed = true
+                        end
+                        if ytId and url:find("youtu", 1, true) and not tostring(cur.url):find("youtu", 1, true) then
+                            cur.url = url
+                            changed = true
+                        end
+                        if ytId and not cur.ytId then
+                            cur.ytId = ytId
+                            changed = true
+                        end
+                    else
+                        local entry = {
+                            id = type(t.id) == "string" and t.id:sub(1, 32) or Storage.randomId("cat"),
+                            title = (title ~= "") and title or "Untitled Track",
+                            artist = artist,
+                            url = url,
+                            ytId = ytId,
+                            duration = (dur and dur > 0) and dur or nil,
+                            vaultID = tonumber(t.vaultID),
+                            vaultSongId = t.vaultSongId and tostring(t.vaultSongId) or nil,
+                            vaultRate = tonumber(t.vaultRate),
+                            vaultFactor = tonumber(t.vaultFactor),
+                            addedBy = tostring(addedBy or t.addedBy or ""):sub(1, 24),
+                            updatedAt = now,
+                        }
+                        musicCatalogState.songs[#musicCatalogState.songs + 1] = entry
+                        byKey[key] = entry
+                        changed = true
+                    end
+                end
+            end
+        end
+        while #musicCatalogState.songs > 500 do
+            table.remove(musicCatalogState.songs, 1)
+            changed = true
+        end
+        if changed then
+            Storage.saveTable(config.paths.serverMusicCatalog, musicCatalogState)
+        end
+        return changed
+    end
+
+    -- Backfill global catalog from any existing public ("all") shares on startup
+    for i = 1, #musicSharesState.items do
+        local it = musicSharesState.items[i]
+        if type(it) == "table" and it.to == "all" then
+            if it.kind == "playlist" and type(it.tracks) == "table" then
+                upsertMusicCatalog(it.tracks, it.from)
+            elseif it.url then
+                upsertMusicCatalog({ { title = it.name, artist = it.artist, url = it.url } }, it.from)
+            end
+        end
+    end
     local bootTime = Storage.nowEpoch()
     local lastChatAt = {}
     local lastGpsSaveAt = {}
@@ -1841,6 +1968,49 @@ function Hub.run()
             return
         end
 
+        if mtype == "music_catalog_request" or mtype == "music_catalog_sync" then
+            local authSess = msg.sessionID and Sessions.authenticate(sessions, senderID, msg.sessionID) or nil
+            if authSess then
+                if adminState.banned[authSess.username:lower()] ~= nil then
+                    ops.sendNet(senderID, Protocol.makeError(msg.requestID, "banned", "You are banned from CaveCorp"))
+                    return
+                end
+                Sessions.touch(authSess)
+            end
+            if mtype == "music_catalog_sync" and type(payload.songs) == "table" and #payload.songs > 0 then
+                local addedBy = authSess and authSess.username or tostring(payload.boxName or ("Box#" .. tostring(senderID)))
+                upsertMusicCatalog(payload.songs, addedBy)
+            end
+            if mtype == "music_catalog_request" or payload.wantCatalog ~= false then
+                local allSongs = musicCatalogState.songs
+                local total = #allSongs
+                local pageSize = 40
+                local pages = math.max(1, math.ceil(total / pageSize))
+                for p = 1, pages do
+                    local slice = {}
+                    local startIdx = (p - 1) * pageSize + 1
+                    local endIdx = math.min(total, p * pageSize)
+                    for idx = startIdx, endIdx do
+                        slice[#slice + 1] = allSongs[idx]
+                    end
+                    local env = Protocol.makeEnvelope("music_catalog", {
+                        page = p,
+                        pages = pages,
+                        total = total,
+                        done = (p == pages),
+                        songs = slice,
+                        serverName = config.network.serverDisplayName,
+                    }, { requestID = msg.requestID, success = true })
+                    if authSess then
+                        ops.sendReply(senderID, authSess, msg.requestID, env)
+                    else
+                        ops.sendNet(senderID, env)
+                    end
+                end
+            end
+            return
+        end
+
         -- Remaining messages require EITHER a valid session OR an authorized CaveTable tableGrant from the monitor's kiosk.
         local session = Sessions.authenticate(sessions, senderID, msg.sessionID)
         local delGrant = nil
@@ -3466,6 +3636,14 @@ function Hub.run()
             musicSharesState.items[#musicSharesState.items + 1] = item
             while #musicSharesState.items > 150 do table.remove(musicSharesState.items, 1) end
             Storage.saveTable(config.paths.serverMusicShares, musicSharesState)
+
+            if targetLower == "all" then
+                if kind == "playlist" and type(item.tracks) == "table" then
+                    upsertMusicCatalog(item.tracks, session.username)
+                elseif item.url then
+                    upsertMusicCatalog({ { title = item.name, artist = item.artist, url = item.url } }, session.username)
+                end
+            end
 
             -- Return card metadata so the sender's phone posts the plaintext MUSIC: card via msg_send (songs are unencrypted for simplicity).
             local shortTag = (kind == "playlist") and ("List:" .. name) or name

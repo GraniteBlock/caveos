@@ -187,7 +187,7 @@ function CaveDesktop.run()
     pcall(GpsClient.pushBackgroundFix, settings, 1.0)
 
     if settings.autoUpdate ~= false then
-        pcall(Updater.autoCheckAndUpdate, "pocket", false)
+        pcall(Updater.autoCheckAndUpdate, "desktop", false)
         Themes.apply(nativeTerm, theme, settings.paletteRemapping)
     end
 
@@ -605,7 +605,7 @@ function CaveDesktop.run()
                 elseif act == "update" then
                     startOpen = false
                     local prev = term.redirect(activeDisp())
-                    pcall(Updater.autoCheckAndUpdate, "pocket", true)
+                    pcall(Updater.autoCheckAndUpdate, "desktop", true)
                     term.redirect(prev)
                     Themes.apply(activeDisp(), theme, settings.paletteRemapping)
                     deskBuf = {}

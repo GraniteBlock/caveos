@@ -6,7 +6,7 @@ local config = {}
 
 config.osName = "CaveOS"
 config.appName = "Cave Chess"
-config.version = "2.1.41"
+config.version = "2.1.46"
 config.protocolVersion = 1
 
 config.network = {
@@ -128,6 +128,7 @@ config.music = {
     --   defaultStreamApi = "https://your-music-api.example.com/stream?id={id}"
     defaultSearchApi = "https://cavemusic.onrender.com/search?q={q}",
     defaultStreamApi = "https://cavemusic.onrender.com/stream?id={id}",
+    defaultVideoApi = "https://cavemusic.onrender.com/video?id={id}&w={w}&h={h}&fps={fps}",
     -- Optional Hub keep-alive ping (only runs when defaultStreamApi or healthUrl is set).
     -- Sends a tiny GET /health every 10 min so a free cloud host (like Render) stays awake.
     healthUrl = "https://cavemusic.onrender.com/health",
@@ -165,8 +166,12 @@ config.paths = {
     musicLibrary = "/cave_data/music_library.tbl",
     musicInbox = "/cave_data/music_inbox.tbl",
     musicBox = "/cave_data/music_box.tbl",
+    musicBoxLibrary = "/cave_data/music_box_library.tbl",
+    tvConfig = "/cave_data/cave_tv.tbl",
+    tvHistory = "/cave_data/cave_tv_history.tbl",
     chatKeys = "/cave_data/chat_keys.tbl",
     serverMusicShares = "/cave_data/server/music_shares.tbl",
+    serverMusicCatalog = "/cave_data/server/music_catalog.tbl",
     serverChatKeys = "/cave_data/server/chat_keys.tbl",
     serverMatchesDir = "/cave_data/server/matches",
     serverPluginsDir = "/cave/server/games",

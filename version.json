@@ -1,24 +1,45 @@
 {
-  "version": "2.1.41",
+  "version": "2.1.46",
   "baseUrl": "https://raw.githubusercontent.com/GraniteBlock/caveos/main",
   "files": {
     "install.lua": {
-      "hash": "21e98ddc",
+      "hash": "50e30a6b",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 28094
+      "roles": [
+        "hub",
+        "worker",
+        "shop",
+        "casino",
+        "desktop",
+        "pocket",
+        "cave_tv"
+      ],
+      "bytes": 39251
     },
     "cave/shared/config.lua": {
-      "hash": "02e1971b",
+      "hash": "0f9c2523",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 5461
+      "roles": [
+        "casino",
+        "cave_tv",
+        "desktop",
+        "gps",
+        "hub",
+        "music_box",
+        "pocket",
+        "shop",
+        "storage",
+        "worker"
+      ],
+      "bytes": 5766
     },
     "cave/shared/storage.lua": {
       "hash": "1013b3bc",
@@ -26,6 +47,18 @@
         "full",
         "server",
         "pocket"
+      ],
+      "roles": [
+        "casino",
+        "cave_tv",
+        "desktop",
+        "gps",
+        "hub",
+        "music_box",
+        "pocket",
+        "shop",
+        "storage",
+        "worker"
       ],
       "bytes": 13621
     },
@@ -36,6 +69,12 @@
         "server",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "hub",
+        "pocket",
+        "shop"
+      ],
       "bytes": 4038
     },
     "cave/shared/palette.lua": {
@@ -45,16 +84,30 @@
         "server",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "pocket"
+      ],
       "bytes": 2135
     },
     "cave/shared/protocol.lua": {
-      "hash": "475ee7ef",
+      "hash": "7f4549a0",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 11594
+      "roles": [
+        "casino",
+        "desktop",
+        "hub",
+        "music_box",
+        "pocket",
+        "shop",
+        "storage",
+        "worker"
+      ],
+      "bytes": 11750
     },
     "cave/shared/transport.lua": {
       "hash": "2a7ecf22",
@@ -63,22 +116,43 @@
         "server",
         "pocket"
       ],
+      "roles": [
+        "casino",
+        "cave_tv",
+        "desktop",
+        "gps",
+        "hub",
+        "music_box",
+        "pocket",
+        "shop",
+        "storage",
+        "worker"
+      ],
       "bytes": 9173
     },
     "cave/shared/wordle.lua": {
-      "hash": "64ea3b67",
+      "hash": "63887bed",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 35328
+      "roles": [
+        "desktop",
+        "hub",
+        "pocket"
+      ],
+      "bytes": 50871
     },
     "cave/shared/crypto.lua": {
       "hash": "58eef9c3",
       "targets": [
         "full",
         "server",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 21410
@@ -90,6 +164,12 @@
         "server",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "hub",
+        "pocket",
+        "worker"
+      ],
       "bytes": 2830
     },
     "cave/core/chess.lua": {
@@ -98,6 +178,12 @@
         "full",
         "server",
         "pocket"
+      ],
+      "roles": [
+        "desktop",
+        "hub",
+        "pocket",
+        "worker"
       ],
       "bytes": 28123
     },
@@ -108,6 +194,12 @@
         "server",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "hub",
+        "pocket",
+        "worker"
+      ],
       "bytes": 3144
     },
     "cave/core/match.lua": {
@@ -115,6 +207,10 @@
       "targets": [
         "full",
         "server"
+      ],
+      "roles": [
+        "hub",
+        "worker"
       ],
       "bytes": 9086
     },
@@ -124,6 +220,10 @@
         "full",
         "server"
       ],
+      "roles": [
+        "hub",
+        "worker"
+      ],
       "bytes": 3781
     },
     "cave/server/games/chess.lua": {
@@ -131,6 +231,10 @@
       "targets": [
         "full",
         "server"
+      ],
+      "roles": [
+        "hub",
+        "worker"
       ],
       "bytes": 6622
     },
@@ -140,6 +244,7 @@
         "full",
         "server"
       ],
+      "roles": [],
       "bytes": 2938
     },
     "cave/server/sessions.lua": {
@@ -147,6 +252,9 @@
       "targets": [
         "full",
         "server"
+      ],
+      "roles": [
+        "hub"
       ],
       "bytes": 6348
     },
@@ -156,6 +264,9 @@
         "full",
         "server"
       ],
+      "roles": [
+        "hub"
+      ],
       "bytes": 5199
     },
     "cave/server/lobby.lua": {
@@ -163,6 +274,9 @@
       "targets": [
         "full",
         "server"
+      ],
+      "roles": [
+        "hub"
       ],
       "bytes": 5543
     },
@@ -172,6 +286,9 @@
         "full",
         "server"
       ],
+      "roles": [
+        "hub"
+      ],
       "bytes": 4955
     },
     "cave/server/persistence.lua": {
@@ -179,6 +296,9 @@
       "targets": [
         "full",
         "server"
+      ],
+      "roles": [
+        "hub"
       ],
       "bytes": 2942
     },
@@ -188,21 +308,30 @@
         "full",
         "server"
       ],
+      "roles": [
+        "hub"
+      ],
       "bytes": 12626
     },
     "cave/server/hub.lua": {
-      "hash": "4f6b7d67",
+      "hash": "3e726fe0",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 207479
+      "roles": [
+        "hub"
+      ],
+      "bytes": 216066
     },
     "cave/server/worker.lua": {
       "hash": "72750c69",
       "targets": [
         "full",
         "server"
+      ],
+      "roles": [
+        "worker"
       ],
       "bytes": 5291
     },
@@ -212,6 +341,9 @@
         "full",
         "server"
       ],
+      "roles": [
+        "gps"
+      ],
       "bytes": 2440
     },
     "cave/server/casino_tables.lua": {
@@ -220,12 +352,19 @@
         "full",
         "server"
       ],
+      "roles": [
+        "hub"
+      ],
       "bytes": 23961
     },
     "cave/os/themes.lua": {
       "hash": "33649a57",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 7514
@@ -236,12 +375,20 @@
         "full",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "pocket"
+      ],
       "bytes": 1566
     },
     "cave/os/gps_client.lua": {
       "hash": "2627d298",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 5341
@@ -252,12 +399,20 @@
         "full",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "pocket"
+      ],
       "bytes": 7670
     },
     "cave/os/theme_editor.lua": {
       "hash": "57544e34",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 12551
@@ -268,12 +423,20 @@
         "full",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "pocket"
+      ],
       "bytes": 28673
     },
     "cave/os/files_app.lua": {
       "hash": "3be562a2",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 3095
@@ -284,12 +447,19 @@
         "full",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "pocket"
+      ],
       "bytes": 12291
     },
     "cave/os/os.lua": {
       "hash": "3273bd28",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
         "pocket"
       ],
       "bytes": 66955
@@ -300,12 +470,20 @@
         "full",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "pocket"
+      ],
       "bytes": 9892
     },
     "cave/chess/board_ui.lua": {
       "hash": "4448c6f7",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 10310
@@ -316,22 +494,42 @@
         "full",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "pocket"
+      ],
       "bytes": 38721
     },
     "cave/os/updater.lua": {
-      "hash": "023d2e53",
+      "hash": "63a08ab4",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 11755
+      "roles": [
+        "casino",
+        "cave_tv",
+        "desktop",
+        "gps",
+        "hub",
+        "music_box",
+        "pocket",
+        "shop",
+        "storage",
+        "worker"
+      ],
+      "bytes": 14246
     },
     "cave/server/games/connect4.lua": {
       "hash": "00a825d0",
       "targets": [
         "full",
         "server"
+      ],
+      "roles": [
+        "hub",
+        "worker"
       ],
       "bytes": 8157
     },
@@ -341,12 +539,20 @@
         "full",
         "server"
       ],
+      "roles": [
+        "hub",
+        "worker"
+      ],
       "bytes": 6742
     },
     "cave/games/connect4_ui.lua": {
       "hash": "4fe189ab",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 21012
@@ -357,12 +563,20 @@
         "full",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "pocket"
+      ],
       "bytes": 20827
     },
     "cave/apps/messages.lua": {
       "hash": "04ef006c",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 60954
@@ -373,6 +587,10 @@
         "full",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "pocket"
+      ],
       "bytes": 12892
     },
     "cave/apps/chat.lua": {
@@ -381,6 +599,7 @@
         "full",
         "pocket"
       ],
+      "roles": [],
       "bytes": 164
     },
     "cave/apps/mail.lua": {
@@ -389,12 +608,17 @@
         "full",
         "pocket"
       ],
+      "roles": [],
       "bytes": 164
     },
     "cave/apps/directory.lua": {
       "hash": "148a3c89",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 5268
@@ -405,12 +629,20 @@
         "full",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "pocket"
+      ],
       "bytes": 5353
     },
     "cave/games/wordle_ui.lua": {
       "hash": "1c492099",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 19210
@@ -421,12 +653,20 @@
         "full",
         "server"
       ],
+      "roles": [
+        "hub",
+        "worker"
+      ],
       "bytes": 3293
     },
     "cave/games/battleship_ui.lua": {
       "hash": "61bc3810",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 673
@@ -437,12 +677,20 @@
         "full",
         "server"
       ],
+      "roles": [
+        "hub",
+        "worker"
+      ],
       "bytes": 1480
     },
     "cave/games/checkers_ui.lua": {
       "hash": "0cd54da4",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 664
@@ -453,12 +701,20 @@
         "full",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "pocket"
+      ],
       "bytes": 4379
     },
     "cave/apps/admin.lua": {
       "hash": "3f768822",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 36688
@@ -469,12 +725,20 @@
         "full",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "pocket"
+      ],
       "bytes": 10998
     },
     "cave/apps/market.lua": {
       "hash": "1a9c1c68",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 19113
@@ -485,12 +749,20 @@
         "full",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "pocket"
+      ],
       "bytes": 22893
     },
     "cave/apps/casino_dice.lua": {
       "hash": "77be4945",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 32561
@@ -501,12 +773,20 @@
         "full",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "pocket"
+      ],
       "bytes": 17282
     },
     "cave/apps/sketch.lua": {
       "hash": "53c1705c",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 13739
@@ -517,12 +797,19 @@
         "full",
         "server"
       ],
+      "roles": [
+        "hub"
+      ],
       "bytes": 37754
     },
     "cave/apps/poker.lua": {
       "hash": "2788ccf2",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 25712
@@ -533,12 +820,21 @@
         "full",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "pocket"
+      ],
       "bytes": 21388
     },
     "cave/casino/ui.lua": {
       "hash": "2966545d",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "casino",
+        "desktop",
         "pocket"
       ],
       "bytes": 23583
@@ -549,12 +845,22 @@
         "full",
         "pocket"
       ],
+      "roles": [
+        "casino",
+        "desktop",
+        "pocket"
+      ],
       "bytes": 18962
     },
     "cave/casino/games.lua": {
       "hash": "426af385",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "casino",
+        "desktop",
         "pocket"
       ],
       "bytes": 71155
@@ -565,12 +871,22 @@
         "full",
         "pocket"
       ],
+      "roles": [
+        "casino",
+        "desktop",
+        "pocket"
+      ],
       "bytes": 26321
     },
     "cave/casino/dice_tables.lua": {
       "hash": "3e5d1609",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "casino",
+        "desktop",
         "pocket"
       ],
       "bytes": 40310
@@ -581,12 +897,22 @@
         "full",
         "pocket"
       ],
+      "roles": [
+        "casino",
+        "desktop",
+        "pocket"
+      ],
       "bytes": 41330
     },
     "cave/casino/kiosk.lua": {
       "hash": "19509244",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "casino",
+        "desktop",
         "pocket"
       ],
       "bytes": 38194
@@ -597,20 +923,53 @@
         "full",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "pocket"
+      ],
       "bytes": 40244
     },
     "cave/desktop/os.lua": {
-      "hash": "4c400e0c",
+      "hash": "62592b6d",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 36401
+      "roles": [
+        "desktop"
+      ],
+      "bytes": 36403
+    },
+    "cave/tv/os.lua": {
+      "hash": "2f8a0e26",
+      "targets": [
+        "full",
+        "server"
+      ],
+      "roles": [
+        "cave_tv"
+      ],
+      "bytes": 17094
+    },
+    "cave/tv/youtube.lua": {
+      "hash": "5b71a4f3",
+      "targets": [
+        "full",
+        "server"
+      ],
+      "roles": [
+        "cave_tv"
+      ],
+      "bytes": 64291
     },
     "cave/apps/uno.lua": {
       "hash": "7acdfbea",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 23757
@@ -621,6 +980,9 @@
         "full",
         "server"
       ],
+      "roles": [
+        "hub"
+      ],
       "bytes": 18211
     },
     "cave/server/shop.lua": {
@@ -629,12 +991,19 @@
         "full",
         "server"
       ],
+      "roles": [
+        "shop"
+      ],
       "bytes": 81534
     },
     "cave/apps/shop.lua": {
       "hash": "5407c8a5",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 22947
@@ -645,6 +1014,9 @@
         "full",
         "server"
       ],
+      "roles": [
+        "hub"
+      ],
       "bytes": 11228
     },
     "cave/server/storage_node.lua": {
@@ -653,31 +1025,44 @@
         "full",
         "server"
       ],
+      "roles": [
+        "storage"
+      ],
       "bytes": 10482
     },
     "cave/apps/music.lua": {
-      "hash": "0b025200",
+      "hash": "143e5df7",
       "targets": [
         "full",
         "pocket"
       ],
-      "bytes": 134991
+      "roles": [
+        "desktop",
+        "pocket"
+      ],
+      "bytes": 147106
     },
     "cave/server/music_box.lua": {
-      "hash": "129f9c1a",
+      "hash": "2dbddbde",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 58406
+      "roles": [
+        "music_box"
+      ],
+      "bytes": 127573
     },
     "cave/server/music_vault.lua": {
-      "hash": "4204ec0b",
+      "hash": "703b70ef",
       "targets": [
         "full",
         "server"
       ],
-      "bytes": 57149
+      "roles": [
+        "music_vault"
+      ],
+      "bytes": 61432
     },
     "cave/server/werewolf.lua": {
       "hash": "5f9da623",
@@ -685,12 +1070,19 @@
         "full",
         "server"
       ],
+      "roles": [
+        "hub"
+      ],
       "bytes": 26387
     },
     "cave/apps/werewolf.lua": {
       "hash": "697811e9",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 15876
@@ -701,12 +1093,19 @@
         "full",
         "server"
       ],
+      "roles": [
+        "hub"
+      ],
       "bytes": 46494
     },
     "cave/apps/caveopoly.lua": {
       "hash": "55ba541f",
       "targets": [
         "full",
+        "pocket"
+      ],
+      "roles": [
+        "desktop",
         "pocket"
       ],
       "bytes": 31449
@@ -717,6 +1116,9 @@
         "full",
         "server"
       ],
+      "roles": [
+        "hub"
+      ],
       "bytes": 10341
     },
     "cave/apps/tycoon.lua": {
@@ -725,16 +1127,32 @@
         "full",
         "pocket"
       ],
+      "roles": [
+        "desktop",
+        "pocket"
+      ],
       "bytes": 10203
     },
     "startup.lua": {
-      "hash": "48dc92b6",
+      "hash": "1c06ca17",
       "targets": [
         "full",
         "server",
         "pocket"
       ],
-      "bytes": 9969
+      "roles": [
+        "casino",
+        "cave_tv",
+        "desktop",
+        "gps",
+        "hub",
+        "music_box",
+        "pocket",
+        "shop",
+        "storage",
+        "worker"
+      ],
+      "bytes": 10079
     },
     "apps.json": {
       "hash": "79b5692d",
@@ -742,6 +1160,7 @@
         "full",
         "pocket"
       ],
+      "roles": [],
       "bytes": 577
     },
     "cave/tests/test_perft.lua": {
@@ -750,6 +1169,7 @@
         "full",
         "server"
       ],
+      "roles": [],
       "bytes": 1990
     },
     "cave/tests/test_chess.lua": {
@@ -758,6 +1178,7 @@
         "full",
         "server"
       ],
+      "roles": [],
       "bytes": 5379
     },
     "cave/tests/test_server_cluster.lua": {
@@ -766,6 +1187,7 @@
         "full",
         "server"
       ],
+      "roles": [],
       "bytes": 29618
     },
     "cave/tests/test_app_store.lua": {
@@ -773,6 +1195,7 @@
       "targets": [
         "full"
       ],
+      "roles": [],
       "bytes": 6665
     },
     "cave/tests/test_runner.lua": {
@@ -781,6 +1204,7 @@
         "full",
         "server"
       ],
+      "roles": [],
       "bytes": 1367
     }
   }

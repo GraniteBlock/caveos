@@ -1,26 +1,21 @@
 -- cave/server/music_vault.lua
--- CaveVault: ultra-lightweight standalone Song Vault (crunchy 12kHz DFPWM).
--- Zero CaveOS library dependencies! Total install footprint is ~30 KB so ~97%
--- of a default 1 MB computer stays free for storing songs (~3 songs each).
---
--- Connect ANY number of Vault computers in a long row using Wired Modems +
--- Networking Cable (or Ender/Wireless Modems). Every Vault automatically shares
--- its song list, shows combined free space, routes new [S] saves to whichever
--- computer in the row has the most free space, and streams songs across the row!
---
--- Storage rates:
---   12000 Hz (factor 4, crunchy):  1,500 B/s (~270 KB / 3 min, ~360 KB / 4 min)
---   16000 Hz (factor 3, lo-fi):    2,000 B/s (~360 KB / 3 min, ~480 KB / 4 min)
---   24000 Hz (factor 2, FM):       3,000 B/s (~540 KB / 3 min, ~720 KB / 4 min)
---   48000 Hz (factor 1, full):     6,000 B/s (~1.08 MB / 3 min, ~1.44 MB / 4 min)
+-- CaveVault: ultra-lean standalone Media Vault (Audio .cdf + Video .cvf + YT Search).
+-- Zero CaveOS dependencies (~60 KB footprint -> ~916 KB free / 1 MB PC, ~1.89 MB free / 2 MB PC).
 
 local VAULT_PROTO = "cave_music_vault"
-local VAULT_VERSION = "2.1.25"
+local VAULT_VERSION = "2.1.46"
 local UPDATE_URL = "https://raw.githubusercontent.com/GraniteBlock/caveos/main/cave/server/music_vault.lua"
 local SONGS_DIR = "/songs"
 local INDEX_PATH = "/songs/index.tbl"
 local CFG_PATH = "/songs/vault.tbl"
+local DEFAULT_SEARCH_API = "https://cavemusic.onrender.com/search?q={q}"
 local DEFAULT_STREAM_API = "https://cavemusic.onrender.com/stream?id={id}"
+local DEFAULT_VIDEO_API = "https://cavemusic.onrender.com/video?id={id}&w={w}&h={h}&fps={fps}"
+local VID_PRESETS = {
+    { id = "compact", label = "Compact", vw = 72,  vh = 26, fps = 5 },
+    { id = "balanced", label = "Balanced", vw = 100, vh = 36, fps = 10 },
+    { id = "hd", label = "HD 7x4", vw = 143, vh = 52, fps = 10 },
+}
 local RATES = { 12000, 16000, 24000, 48000 }
 local RATE_LABELS = { [12000] = "12k", [16000] = "16k", [24000] = "24k", [48000] = "48k" }
 local RATE_DESCS = { [12000] = "12k crunchy", [16000] = "16k lo-fi", [24000] = "24k FM", [48000] = "48k full" }
@@ -53,9 +48,7 @@ end
 
 local function urlEncode(s)
     s = tostring(s or "")
-    s = s:gsub("([^%w %-%_%.%~])", function(c)
-        return string.format("%%%02X", string.byte(c))
-    end)
+    s = s:gsub("([^%w %-%_%.%~])", function(c) return string.format("%%%02X", string.byte(c)) end)
     return (s:gsub(" ", "+"))
 end
 
@@ -70,36 +63,47 @@ local function extractYouTubeId(url)
     return nil
 end
 
-local function resolveUrl(rawUrl, streamApi)
-    local u = trim(rawUrl or "")
-    local ytId = extractYouTubeId(u)
-    if not ytId then return u, nil end
-    local tpl = trim(streamApi or "")
-    if tpl == "" then tpl = DEFAULT_STREAM_API end
-    if tpl:find("{id}", 1, true) then
-        return (tpl:gsub("{id}", urlEncode(ytId))), nil
-    elseif tpl:find("?", 1, true) then
-        return tpl .. "&id=" .. urlEncode(ytId), nil
-    else
-        return tpl .. urlEncode(ytId), nil
+local function applyTemplate(tpl, vars)
+    local out = trim(tpl or "")
+    for k, v in pairs(vars) do
+        out = out:gsub("{" .. k .. "}", urlEncode(tostring(v)))
     end
+    return out
 end
 
-local function guessTitle(url)
+local function resolveAudioUrl(rawUrl, streamApi)
+    local u = trim(rawUrl or "")
+    local ytId = extractYouTubeId(u)
+    if not ytId then return u end
+    local tpl = trim(streamApi or "")
+    if tpl == "" then tpl = DEFAULT_STREAM_API end
+    if tpl:find("{id}", 1, true) then return (tpl:gsub("{id}", urlEncode(ytId))) end
+    return tpl .. (tpl:find("?", 1, true) and "&id=" or "") .. urlEncode(ytId)
+end
+
+local function resolveVideoUrl(rawUrl, videoApi, vw, vh, fps)
+    local u = trim(rawUrl or "")
+    local ytId = extractYouTubeId(u)
+    if not ytId then return u end
+    local tpl = trim(videoApi or "")
+    if tpl == "" then tpl = DEFAULT_VIDEO_API end
+    local rw, rh, rf = tostring(tonumber(vw) or 72), tostring(tonumber(vh) or 26), tostring(tonumber(fps) or 5)
+    if tpl:find("{id}", 1, true) then return applyTemplate(tpl, { id = ytId, w = rw, h = rh, fps = rf }) end
+    return tpl .. (tpl:find("?", 1, true) and "&id=" or "") .. urlEncode(ytId) .. "&w=" .. rw .. "&h=" .. rh .. "&fps=" .. rf
+end
+
+local function guessTitle(url, kind)
     local ytId = extractYouTubeId(url)
-    if ytId then return "YT " .. ytId end
+    if ytId then return (kind == "video" and "YT Vid " or "YT ") .. ytId end
     local u = trim(url or ""):gsub("[?#].*$", "")
-    local tail = (u:match("([^/]+)$") or u):gsub("%.dfpwm$", ""):gsub("%%20", " "):gsub("[_%-]+", " ")
-    tail = trim(tail)
-    return tail ~= "" and trunc(tail, 28) or "Song"
+    local tail = trim((u:match("([^/]+)$") or u):gsub("%.dfpwm$", ""):gsub("%.cvf$", ""):gsub("%%20", " "):gsub("[_%-]+", " "))
+    return tail ~= "" and trunc(tail, 28) or (kind == "video" and "Video" or "Song")
 end
 
 local function safeId(seed)
-    local s = tostring(seed or (os.epoch and os.epoch("utc")) or math.floor(os.clock() * 1000))
-    s = s:gsub("[^%w_%-]", "")
+    local s = tostring(seed or (os.epoch and os.epoch("utc")) or math.floor(os.clock() * 1000)):gsub("[^%w_%-]", "")
     if #s > 16 then s = s:sub(1, 16) end
-    if s == "" then s = "s" .. tostring(math.random(1000, 9999)) end
-    return s
+    return s ~= "" and s or ("s" .. tostring(math.random(1000, 9999)))
 end
 
 local function ensureDir(d)
@@ -110,19 +114,18 @@ local function loadTbl(path, def)
     if not fs or not fs.exists(path) then return def end
     local fh = fs.open(path, "r")
     if not fh then return def end
-    local raw = fh.readAll()
-    fh.close()
+    local raw = fh.readAll(); fh.close()
     local ok, t = pcall(textutils.unserialize, raw)
-    if ok and type(t) == "table" then return t end
-    return def
+    return (ok and type(t) == "table") and t or def
 end
 
 local function saveTbl(path, tbl)
     ensureDir(fs.getDir(path))
+    local okS, txt = pcall(textutils.serialize, tbl, { compact = true })
+    if not okS or type(txt) ~= "string" then txt = textutils.serialize(tbl) end
     local fh = fs.open(path, "w")
     if not fh then return false end
-    fh.write(textutils.serialize(tbl))
-    fh.close()
+    fh.write(txt); fh.close()
     return true
 end
 
@@ -135,8 +138,7 @@ local function rateFactor(rate)
 end
 
 local function bytesPerSec(rate)
-    local factor = rateFactor(rate)
-    return math.floor(6000 / factor)
+    return math.floor(6000 / rateFactor(rate))
 end
 
 local function freeBytes()
@@ -147,43 +149,101 @@ local function freeBytes()
     return 0
 end
 
+local function u16be(s, p)
+    local a, b = string.byte(s, p, p + 1)
+    return b and (a * 256 + b) or nil
+end
+
+local function u32be(s, p)
+    local a, b, c, d = string.byte(s, p, p + 3)
+    return d and (((a * 256 + b) * 256 + c) * 256 + d) or nil
+end
+
+local function parseCvfHeader(data)
+    if type(data) ~= "string" or #data < 16 or data:sub(1, 4) ~= "CVF1" then return nil end
+    local vw, vh = u16be(data, 5), u16be(data, 7)
+    local fps, flags = string.byte(data, 9) or 10, string.byte(data, 10) or 0
+    local frames, audioBps = u32be(data, 11) or 0, u16be(data, 15) or 3000
+    if not vw or not vh or vw < 8 or vh < 4 or fps < 1 then return nil end
+    return {
+        vw = vw, vh = vh, fps = fps, flags = flags, frames = frames, audioBps = audioBps,
+        hasAudio = (math.floor(flags) % 2) == 1,
+        hasPalette = (math.floor(flags / 2) % 2) == 1,
+        isRle = (math.floor(flags / 4) % 2) == 1,
+    }
+end
+
+local function readCvfFrame(fh, hdr)
+    if hdr.hasPalette then
+        local pal = fh.read(48); if not pal or #pal < 48 then return nil end
+    end
+    local audio = ""
+    if hdr.hasAudio then
+        local ab = fh.read(2); if not ab or #ab < 2 then return nil end
+        local alen = u16be(ab, 1) or 0
+        if alen > 0 then
+            audio = fh.read(alen) or ""; if #audio < alen then return nil end
+        end
+    end
+    if hdr.isRle then
+        for _ = 1, 3 do
+            local lb = fh.read(2); if not lb or #lb < 2 then return nil end
+            local slen = u16be(lb, 1) or 0
+            if slen > 0 then
+                local sk = fh.read(slen); if not sk or #sk < slen then return nil end
+            end
+        end
+    else
+        local cells = hdr.vw * hdr.vh
+        local need = cells + math.ceil(cells / 2) * 2
+        local body = fh.read(need); if not body or #body < need then return nil end
+    end
+    return audio
+end
+
 local function findSpeakers()
     local list = {}
     if not peripheral or not peripheral.find then return list end
-    local found = { peripheral.find("speaker") }
-    for i = 1, #found do
-        if type(found[i]) == "table" and type(found[i].playAudio) == "function" then
-            list[#list + 1] = found[i]
-        end
+    for _, sp in ipairs({ peripheral.find("speaker") }) do
+        if type(sp) == "table" and type(sp.playAudio) == "function" then list[#list + 1] = sp end
     end
     return list
 end
 
 local function stopSpeakers(speakers)
-    for i = 1, #speakers do
-        if type(speakers[i].stop) == "function" then pcall(speakers[i].stop) end
-    end
+    for i = 1, #speakers do if type(speakers[i].stop) == "function" then pcall(speakers[i].stop) end end
 end
 
 local function openModems()
     local n = 0
     if not peripheral or not peripheral.getNames or not rednet then return 0 end
     for _, name in ipairs(peripheral.getNames()) do
-        if peripheral.getType(name) == "modem" then
-            if pcall(rednet.open, name) then n = n + 1 end
-        end
+        if peripheral.getType(name) == "modem" and pcall(rednet.open, name) then n = n + 1 end
     end
     return n
 end
 
 local function yieldOnce()
-    os.queueEvent("vault_y")
-    os.pullEvent("vault_y")
+    os.queueEvent("vault_y"); os.pullEvent("vault_y")
 end
 
--- ============================================================
--- Load Vault Config, Local Song Index & Row Cluster State
--- ============================================================
+local function fetchUrlOnce(url, binary, waitSec)
+    if not http or not http.request then return nil, "HTTP disabled" end
+    local okReq, retReq, errReq = pcall(http.request, { url = url, binary = (binary == true) })
+    if not (okReq and retReq ~= false) then
+        local ok2, ret2, err2 = pcall(http.request, url, nil, nil, (binary == true))
+        if not (ok2 and ret2 ~= false) then
+            return nil, trunc(tostring((ok2 and err2) or ret2 or errReq or retReq or "HTTP blocked"), 26)
+        end
+    end
+    local t = os.startTimer(waitSec or 45)
+    while true do
+        local ev, a, b = os.pullEvent()
+        if ev == "http_success" and a == url then return b, nil
+        elseif ev == "http_failure" and a == url then return nil, tostring(b or "HTTP failed")
+        elseif ev == "timer" and a == t then return nil, "Server timeout" end
+    end
+end
 
 local function getSelfPath()
     if shell and shell.getRunningProgram then
@@ -195,21 +255,12 @@ end
 
 local function readSelfSource()
     local sp = getSelfPath()
-    if fs.exists(sp) then
-        local fh = fs.open(sp, "r")
-        if fh then
-            local raw = fh.readAll()
-            fh.close()
-            if raw and #raw > 200 then return raw end
-        end
-    end
-    for _, p in ipairs({ "/cave/server/music_vault.lua", "/startup.lua" }) do
+    for _, p in ipairs({ sp, "/cave/server/music_vault.lua", "/startup.lua" }) do
         if fs.exists(p) then
             local fh = fs.open(p, "r")
             if fh then
-                local raw = fh.readAll()
-                fh.close()
-                if raw and raw:find("VAULT_PROTO", 1, true) then return raw end
+                local raw = fh.readAll(); fh.close()
+                if raw and #raw > 200 and raw:find("VAULT_PROTO", 1, true) then return raw end
             end
         end
     end
@@ -220,62 +271,47 @@ local function writeSelfSource(code)
     local sp = getSelfPath()
     local tmp = sp .. ".tmp"
     if fs.exists(tmp) then fs.delete(tmp) end
-    local fh = fs.open(tmp, "w")
-    if not fh then return false end
-    fh.write(code)
-    fh.close()
+    local fh = fs.open(tmp, "w"); if not fh then return false end
+    fh.write(code); fh.close()
     if fs.exists(sp) then fs.delete(sp) end
     fs.move(tmp, sp)
     return true
 end
 
-local wiredPCs = {}
-local stagedDisk = false
+local wiredPCs, stagedDisk = {}, false
 
 local function wakeAndStageConnected()
-    wiredPCs = {}
-    stagedDisk = false
+    wiredPCs, stagedDisk = {}, false
     if not peripheral or not peripheral.getNames then return end
-    local names = peripheral.getNames()
     local src = nil
-    for i = 1, #names do
-        local nm = names[i]
+    for _, nm in ipairs(peripheral.getNames()) do
         local t = peripheral.getType(nm)
         if t == "computer" then
             local p = peripheral.wrap(nm)
             if p then
-                local cid = nil
-                if p.getID then
-                    local okId, v = pcall(p.getID)
-                    if okId and v then cid = v end
-                end
+                local okId, cid = false, nil
+                if p.getID then okId, cid = pcall(p.getID) end
                 if p.isOn and p.turnOn then
                     local okOn, isOn = pcall(p.isOn)
                     if okOn and not isOn then pcall(p.turnOn) end
                 end
-                if cid and cid ~= MY_ID then
-                    wiredPCs[#wiredPCs + 1] = cid
-                end
+                if okId and cid and cid ~= MY_ID then wiredPCs[#wiredPCs + 1] = cid end
             end
         elseif t == "drive" then
             local d = peripheral.wrap(nm)
             if d and d.isDiskPresent and d.getMountPath then
                 local okP, has = pcall(d.isDiskPresent)
-                if okP and has then
-                    local okM, mnt = pcall(d.getMountPath)
-                    if okM and mnt and mnt ~= "" then
-                        if not src then src = readSelfSource() end
-                        if src then
-                            local target = "/" .. mnt .. "/music_vault.lua"
-                            local boot = "/" .. mnt .. "/startup.lua"
-                            local f1 = fs.open(target, "w")
-                            if f1 then f1.write(src); f1.close() end
-                            local f2 = fs.open(boot, "w")
-                            if f2 then
-                                f2.write("-- Auto-install CaveVault from floppy\nlocal src = fs.exists('/disk/music_vault.lua') and '/disk/music_vault.lua' or '/" .. mnt .. "/music_vault.lua'\nif fs.exists(src) then\n    if fs.exists('/startup.lua') then fs.delete('/startup.lua') end\n    fs.copy(src, '/startup.lua')\n    print('Installed CaveVault! Rebooting...')\n    os.sleep(0.5)\n    os.reboot()\nend\n")
-                                f2.close()
-                                stagedDisk = true
-                            end
+                local okM, mnt = false, nil
+                if okP and has then okM, mnt = pcall(d.getMountPath) end
+                if okM and mnt and mnt ~= "" then
+                    if not src then src = readSelfSource() end
+                    if src then
+                        local f1 = fs.open("/" .. mnt .. "/music_vault.lua", "w")
+                        if f1 then f1.write(src); f1.close() end
+                        local f2 = fs.open("/" .. mnt .. "/startup.lua", "w")
+                        if f2 then
+                            f2.write("-- Auto-install Cave Media Vault from floppy\nlocal src = fs.exists('/disk/music_vault.lua') and '/disk/music_vault.lua' or '/" .. mnt .. "/music_vault.lua'\nif fs.exists(src) then\n    if fs.exists('/startup.lua') then fs.delete('/startup.lua') end\n    fs.copy(src, '/startup.lua')\n    print('Installed Media Vault! Rebooting...')\n    os.sleep(0.5)\n    os.reboot()\nend\n")
+                            f2.close(); stagedDisk = true
                         end
                     end
                 end
@@ -294,20 +330,42 @@ end
 
 ensureDir(SONGS_DIR)
 local cfg = loadTbl(CFG_PATH, {})
-if type(cfg.name) ~= "string" or trim(cfg.name) == "" then
-    cfg.name = "Vault-" .. tostring(MY_ID)
-end
-cfg.rate = select(2, rateFactor(cfg.rate or 24000))
+if type(cfg.name) ~= "string" or trim(cfg.name) == "" then cfg.name = "Vault-" .. tostring(MY_ID) end
+cfg.rate = select(2, rateFactor(cfg.rate or 12000))
 cfg.volume = clamp(tonumber(cfg.volume) or 1.0, 0.0, 3.0)
+cfg.vidQuality = type(cfg.vidQuality) == "string" and cfg.vidQuality or "compact"
 cfg.streamApi = type(cfg.streamApi) == "string" and cfg.streamApi or DEFAULT_STREAM_API
+cfg.searchApi = type(cfg.searchApi) == "string" and cfg.searchApi or DEFAULT_SEARCH_API
+cfg.videoApi = type(cfg.videoApi) == "string" and cfg.videoApi or DEFAULT_VIDEO_API
 saveTbl(CFG_PATH, cfg)
 
 local index = loadTbl(INDEX_PATH, {})
-local peers = {} -- [vaultID] = { vaultID, name, free, rate, songs = {}, seen = clock, hops = n }
-local nextHop = {} -- [vaultID] = neighborID
-local seenMsgs = {}
-local seenOrder = {}
-local msgSeq = 0
+
+local function getVidPreset()
+    for i = 1, #VID_PRESETS do if VID_PRESETS[i].id == cfg.vidQuality then return VID_PRESETS[i] end end
+    return VID_PRESETS[1]
+end
+
+local function sweepOrphans()
+    if not fs or not fs.list then return 0 end
+    local keep = { ["index.tbl"] = true, ["vault.tbl"] = true }
+    for _, s in pairs(index) do
+        if type(s) == "table" and type(s.file) == "string" then
+            keep[s.file:match("([^/]+)$") or ""] = true
+        end
+    end
+    local swept = 0
+    for _, name in ipairs(fs.list(SONGS_DIR)) do
+        if not keep[name] and (name:match("%.tmp$") or name:match("%.cdf$") or name:match("%.cvf$")) then
+            local okD = pcall(fs.delete, SONGS_DIR .. "/" .. name)
+            if okD then swept = swept + 1 end
+        end
+    end
+    return swept
+end
+sweepOrphans()
+
+local peers, nextHop, seenMsgs, seenOrder, msgSeq = {}, {}, {}, {}, 0
 
 local function nextMsgId()
     msgSeq = msgSeq + 1
@@ -317,11 +375,9 @@ end
 local function markSeen(id)
     if not id then return false end
     if seenMsgs[id] then return true end
-    seenMsgs[id] = true
-    seenOrder[#seenOrder + 1] = id
+    seenMsgs[id] = true; seenOrder[#seenOrder + 1] = id
     if #seenOrder > 250 then
-        local old = table.remove(seenOrder, 1)
-        if old then seenMsgs[old] = nil end
+        local old = table.remove(seenOrder, 1); if old then seenMsgs[old] = nil end
     end
     return false
 end
@@ -329,19 +385,17 @@ end
 local function sendToVault(destID, payload)
     if not rednet or not rednet.isOpen or not rednet.isOpen() then return end
     payload.destID = destID
-    if payload.srcID == nil then payload.srcID = MY_ID end
-    if payload.msgId == nil then payload.msgId = nextMsgId() end
-    if payload.hops == nil then payload.hops = 0 end
-    if payload.maxHops == nil then payload.maxHops = 32 end
+    payload.srcID = payload.srcID or MY_ID
+    payload.msgId = payload.msgId or nextMsgId()
+    payload.hops = payload.hops or 0
+    payload.maxHops = payload.maxHops or 32
     markSeen(payload.msgId)
-    local hop = nextHop[destID] or destID
-    pcall(rednet.send, hop, payload, VAULT_PROTO)
+    pcall(rednet.send, nextHop[destID] or destID, payload, VAULT_PROTO)
 end
 
 local function relayBroadcast(payload)
     if not rednet or not rednet.isOpen or not rednet.isOpen() then return end
-    local hops = tonumber(payload.hops) or 0
-    local maxHops = tonumber(payload.maxHops) or 32
+    local hops, maxHops = tonumber(payload.hops) or 0, tonumber(payload.maxHops) or 32
     if hops >= maxHops then return end
     payload.hops = hops + 1
     pcall(rednet.broadcast, payload, VAULT_PROTO)
@@ -351,6 +405,7 @@ local function listLocalSongs()
     local out = {}
     for id, s in pairs(index) do
         if type(s) == "table" and s.file and fs.exists(s.file) then
+            if s.kind ~= "video" then s.kind = "audio" end
             out[#out + 1] = s
         else
             index[id] = nil
@@ -360,46 +415,20 @@ local function listLocalSongs()
     return out
 end
 
-local function saveSongList()
-    saveTbl(INDEX_PATH, index)
-end
+local function saveSongList() saveTbl(INDEX_PATH, index) end
 
 local function buildListPayload()
-    local songs = listLocalSongs()
-    local summary = {}
+    local songs, summary = listLocalSongs(), {}
     for i = 1, #songs do
         local s = songs[i]
-        summary[#summary + 1] = {
-            id = s.id,
-            title = s.title,
-            rate = s.rate,
-            factor = s.factor,
-            size = s.size,
-            duration = s.duration,
-            sourceUrl = s.sourceUrl,
-            ytId = s.ytId,
-        }
+        summary[i] = { id = s.id, kind = s.kind or "audio", title = s.title, rate = s.rate, factor = s.factor, size = s.size, duration = s.duration, vw = s.vw, vh = s.vh, fps = s.fps, sourceUrl = s.sourceUrl, ytId = s.ytId }
     end
-    return {
-        cmd = "vault_list",
-        vaultID = MY_ID,
-        srcID = MY_ID,
-        msgId = nextMsgId(),
-        hops = 0,
-        maxHops = 32,
-        name = cfg.name,
-        ver = VAULT_VERSION,
-        rate = cfg.rate,
-        free = freeBytes(),
-        songs = summary,
-    }
+    return { cmd = "vault_list", vaultID = MY_ID, srcID = MY_ID, msgId = nextMsgId(), hops = 0, maxHops = 32, name = cfg.name, ver = VAULT_VERSION, rate = cfg.rate, free = freeBytes(), songs = summary }
 end
 
 local function broadcastList()
     if rednet and rednet.isOpen and rednet.isOpen() then
-        local p = buildListPayload()
-        markSeen(p.msgId)
-        pcall(rednet.broadcast, p, VAULT_PROTO)
+        local p = buildListPayload(); markSeen(p.msgId); pcall(rednet.broadcast, p, VAULT_PROTO)
     end
 end
 
@@ -407,61 +436,27 @@ local function scanCluster()
     openModems()
     if rednet and rednet.isOpen and rednet.isOpen() then
         local p = { cmd = "list", from = MY_ID, srcID = MY_ID, msgId = nextMsgId(), hops = 0, maxHops = 32 }
-        markSeen(p.msgId)
-        pcall(rednet.broadcast, p, VAULT_PROTO)
+        markSeen(p.msgId); pcall(rednet.broadcast, p, VAULT_PROTO)
     end
 end
 
--- Returns combined song list across this Vault + all linked Vaults in the row,
--- plus total vault count and combined free bytes.
 local function getClusterSongs()
-    local all = {}
-    local localSongs = listLocalSongs()
-    local totalFree = freeBytes()
-    local vaultCount = 1
-
-    for i = 1, #localSongs do
-        local s = localSongs[i]
-        all[#all + 1] = {
-            id = s.id,
-            title = s.title,
-            rate = s.rate,
-            factor = s.factor,
-            size = s.size,
-            duration = s.duration,
-            file = s.file,
-            vaultID = MY_ID,
-            vaultName = cfg.name,
-            isLocal = true,
-        }
+    local all, totalFree, vaultCount = {}, freeBytes(), 1
+    for _, s in ipairs(listLocalSongs()) do
+        all[#all + 1] = { id = s.id, kind = s.kind or "audio", title = s.title, rate = s.rate, factor = s.factor, size = s.size, duration = s.duration, vw = s.vw, vh = s.vh, fps = s.fps, sourceUrl = s.sourceUrl, ytId = s.ytId, file = s.file, vaultID = MY_ID, vaultName = cfg.name, isLocal = true }
     end
-
     local now = os.clock()
     for pid, info in pairs(peers) do
         if pid ~= MY_ID and type(info) == "table" and (now - (info.seen or 0)) < 120 then
             vaultCount = vaultCount + 1
             totalFree = totalFree + (tonumber(info.free) or 0)
-            if type(info.songs) == "table" then
-                for i = 1, #info.songs do
-                    local s = info.songs[i]
-                    if type(s) == "table" and s.id then
-                        all[#all + 1] = {
-                            id = s.id,
-                            title = s.title or s.id,
-                            rate = s.rate or 12000,
-                            factor = s.factor or 4,
-                            size = s.size or 0,
-                            duration = s.duration or 0,
-                            vaultID = pid,
-                            vaultName = info.name or ("Vault-" .. pid),
-                            isLocal = false,
-                        }
-                    end
+            for _, s in ipairs(info.songs or {}) do
+                if type(s) == "table" and s.id then
+                    all[#all + 1] = { id = s.id, kind = (s.kind == "video") and "video" or "audio", title = s.title or s.id, rate = s.rate or 12000, factor = s.factor or 4, size = s.size or 0, duration = s.duration or 0, vw = s.vw, vh = s.vh, fps = s.fps, sourceUrl = s.sourceUrl, ytId = s.ytId, vaultID = pid, vaultName = info.name or ("Vault-" .. pid), isLocal = false }
                 end
             end
         end
     end
-
     table.sort(all, function(a, b)
         local ta, tb = tostring(a.title or ""):lower(), tostring(b.title or ""):lower()
         if ta ~= tb then return ta < tb end
@@ -471,237 +466,94 @@ local function getClusterSongs()
 end
 
 local function pickBestVaultForSave()
-    local bestID = MY_ID
-    local bestFree = freeBytes()
-    local now = os.clock()
+    local bestID, bestFree, now = MY_ID, freeBytes(), os.clock()
     for pid, info in pairs(peers) do
         if pid ~= MY_ID and type(info) == "table" and (now - (info.seen or 0)) < 120 then
             local pf = tonumber(info.free) or 0
-            if pf > bestFree then
-                bestFree = pf
-                bestID = pid
-            end
+            if pf > bestFree then bestFree, bestID = pf, pid end
         end
     end
     return bestID, bestFree
 end
 
--- ============================================================
--- Audio Import: Download 48kHz DFPWM -> Crunch to 12kHz/16kHz/24kHz
--- ============================================================
-
-local function convertAndSave(rawUrl, title, targetRate, onStatus)
-    if not http or not http.request then
-        return false, "HTTP disabled"
-    end
-    local okMod, dfpwm = pcall(require, "cc.audio.dfpwm")
-    if not okMod or type(dfpwm) ~= "table" or not dfpwm.make_decoder or not dfpwm.make_encoder then
-        return false, "Missing cc.audio.dfpwm"
-    end
-    local playUrl, rErr = resolveUrl(rawUrl, cfg.streamApi)
-    if not playUrl or not playUrl:match("^https?://.+") then
-        return false, rErr or "Bad http(s) URL"
-    end
-
-    local factor, normRate = rateFactor(targetRate or cfg.rate)
-    local id = safeId(extractYouTubeId(rawUrl) or tostring(math.random(10000, 99999)))
-    if index[id] then
-        id = safeId(id .. tostring(math.random(10, 99)))
-    end
-    local outPath = SONGS_DIR .. "/" .. id .. ".cdf"
-    local tmpPath = outPath .. ".tmp"
-
-    local function safeHttpReq(url, binary)
-        local okReq, retReq, errReq = pcall(http.request, { url = url, binary = (binary == true) })
-        if okReq and retReq ~= false then return true end
-        local firstErr = okReq and errReq or retReq
-        local ok2, ret2, err2 = pcall(http.request, url, nil, nil, (binary == true))
-        if ok2 and ret2 ~= false then return true end
-        return false, trunc(tostring((ok2 and err2) or ret2 or firstErr or "HTTP blocked"), 26)
-    end
-
-    local function fetchUrlOnce(url, binary, waitSec)
-        local okReq, reqErr = safeHttpReq(url, binary)
-        if not okReq then return nil, reqErr end
-        local t = os.startTimer(waitSec or 45)
-        while true do
-            local ev, a, b = os.pullEvent()
-            if ev == "http_success" and a == url then
-                return b, nil
-            elseif ev == "http_failure" and a == url then
-                return nil, tostring(b or "HTTP failed")
-            elseif ev == "timer" and a == t then
-                return nil, "Server timeout"
+local function searchYouTube(query)
+    local q = trim(query or "")
+    if q == "" then return nil, "Empty query" end
+    if not textutils or not textutils.unserializeJSON then return nil, "No JSON" end
+    local tpl = trim(cfg.searchApi or "")
+    if tpl == "" then tpl = DEFAULT_SEARCH_API end
+    local url = tpl:find("{q}", 1, true) and tpl:gsub("{q}", urlEncode(q)) or (tpl .. (tpl:find("?", 1, true) and "&q=" or "?q=") .. urlEncode(q))
+    local h, err = fetchUrlOnce(url, false, 20)
+    if not h then return nil, trunc(tostring(err or "Search failed"), 26) end
+    local okR, raw = pcall(h.readAll); pcall(h.close)
+    local okJ, data = false, nil
+    if okR and type(raw) == "string" then okJ, data = pcall(textutils.unserializeJSON, raw) end
+    if not okJ or type(data) ~= "table" then return nil, "Bad JSON" end
+    local items = (#data > 0) and data or (data.results or data.videos or data.songs or data.items or data.tracks or {})
+    local out = {}
+    for _, it in ipairs(items) do
+        if type(it) == "table" then
+            local vidId = trim(it.id or it.videoId or "")
+            local ytUrl = trim(it.youtubeUrl or "")
+            if ytUrl == "" and vidId ~= "" then ytUrl = "https://youtu.be/" .. vidId end
+            if ytUrl == "" then ytUrl = trim(it.url or it.streamUrl or "") end
+            local title = trim(it.title or it.name or "")
+            if title ~= "" and ytUrl ~= "" then
+                out[#out + 1] = { id = vidId, title = trunc(title, 34), author = trunc(trim(it.artist or it.channel or it.author or ""), 20), url = ytUrl, duration = tonumber(it.duration or it.lengthSeconds) }
             end
         end
     end
+    return out, nil
+end
 
-    local ytId = extractYouTubeId(rawUrl)
-    local apiBase = trim(cfg.streamApi or ""):match("^(https?://[^/]+)")
-    local chunkMode = nil
-    local handle = nil
-
-    if ytId and apiBase then
-        local prepUrl = apiBase .. "/prepare?id=" .. urlEncode(ytId)
-        local t0 = os.clock()
-        local retries = 0
+-- Shared /prepare + /chunk or direct stream downloader
+local function downloadHttpMedia(prepBaseUrl, chunkQueryFn, directUrl, ytId, onStatus, onChunk)
+    local chunkMode, handle = nil, nil
+    if ytId and prepBaseUrl then
+        local t0, retries = os.clock(), 0
         while true do
-            if onStatus then
-                onStatus(string.format("Converting... (%ds)", math.floor(os.clock() - t0)))
-            end
-            local hPrep, pErr = fetchUrlOnce(prepUrl, false, 40)
+            if onStatus then onStatus(string.format("Preparing... (%ds)", math.floor(os.clock() - t0))) end
+            local hPrep, pErr = fetchUrlOnce(prepBaseUrl, false, 40)
             if not hPrep then
                 local low = tostring(pErr or ""):lower()
-                if low:find("not found", 1, true) or low:find("404", 1, true) then
-                    break -- fallback to /stream
-                elseif retries < 2 then
-                    retries = retries + 1
-                    sleep(2.0)
-                else
-                    return false, trunc(tostring(pErr or "HTTP failed"), 26)
-                end
+                if low:find("not found", 1, true) or low:find("404", 1, true) then break
+                elseif retries < 2 then retries = retries + 1; sleep(2.0)
+                else return false, trunc(tostring(pErr or "HTTP fail"), 26) end
             else
-                local okR, rawPrep = pcall(hPrep.readAll)
-                pcall(hPrep.close)
+                local okR, rawPrep = pcall(hPrep.readAll); pcall(hPrep.close)
                 local okJ, parsed = false, nil
                 if okR and type(rawPrep) == "string" and textutils and textutils.unserializeJSON then
                     okJ, parsed = pcall(textutils.unserializeJSON, rawPrep)
                 end
-                if not okJ or type(parsed) ~= "table" then
-                    break -- fallback to /stream
-                end
+                if not okJ or type(parsed) ~= "table" then break end
                 if parsed.status == "ready" then
-                    chunkMode = {
-                        base = apiBase,
-                        id = ytId,
-                        size = tonumber(parsed.size) or 0,
-                        chunkSize = math.max(16384, math.min(262144, tonumber(parsed.chunkSize) or (64 * 1024))),
-                    }
+                    chunkMode = { size = tonumber(parsed.size) or 0, chunkSize = math.max(16384, math.min(262144, tonumber(parsed.chunkSize) or 65536)) }
                     break
                 elseif parsed.status == "error" then
                     return false, trunc(tostring(parsed.error or "Server error"), 26)
                 else
-                    if (os.clock() - t0) > 150 then
-                        return false, "Convert timeout (150s)"
-                    end
-                    retries = 0
-                    sleep(3.0)
+                    if (os.clock() - t0) > 160 then return false, "Convert timeout" end
+                    retries = 0; sleep(3.0)
                 end
             end
         end
-    end
-
-    if not chunkMode then
-        if onStatus then onStatus("Converting (~35-60s)...") end
-        local hStream, sErr = fetchUrlOnce(playUrl, true, 125)
-        if not hStream then
-            return false, trunc(tostring(sErr or "HTTP failed"), 26)
-        end
-        handle = hStream
-    end
-
-    if fs.exists(tmpPath) then fs.delete(tmpPath) end
-    local outFh = fs.open(tmpPath, "wb")
-    if not outFh then
-        if handle then pcall(handle.close) end
-        return false, "Disk full (free " .. freeBytes() .. "B)"
-    end
-
-    local decoder = dfpwm.make_decoder()
-    local encoder = dfpwm.make_encoder()
-    local carry = {}
-    local carryN = 0
-    local downBuf = {}
-    local downN = 0
-    local totalIn = 0
-    local totalOut = 0
-    local diskErr = nil
-    local lastYield = os.clock()
-
-    local function processChunk(chunk)
-        totalIn = totalIn + #chunk
-        if factor == 1 then
-            if freeBytes() < #chunk + 2048 then
-                diskErr = "Disk full"
-                return false
-            end
-            local okW = pcall(outFh.write, chunk)
-            if not okW then diskErr = "Disk full"; return false end
-            totalOut = totalOut + #chunk
-            return true
-        end
-        local okD, pcm = pcall(decoder, chunk)
-        if not okD or type(pcm) ~= "table" then
-            diskErr = "Bad DFPWM stream"
-            return false
-        end
-        local n = #pcm
-        for i = 1, n do
-            carryN = carryN + 1
-            carry[carryN] = pcm[i]
-            if carryN == factor then
-                local sum = 0
-                for k = 1, factor do sum = sum + carry[k] end
-                local avg = math.floor(sum / factor + 0.5)
-                if avg < -128 then avg = -128 elseif avg > 127 then avg = 127 end
-                downN = downN + 1
-                downBuf[downN] = avg
-                carryN = 0
-            end
-        end
-        local flushN = math.floor(downN / 8) * 8
-        if flushN > 0 then
-            local rem = downN - flushN
-            local nextBuf = {}
-            if rem > 0 then
-                for i = 1, rem do nextBuf[i] = downBuf[flushN + i] end
-                for i = flushN + 1, downN do downBuf[i] = nil end
-            end
-            local encoded = encoder(downBuf)
-            if encoded and #encoded > 0 then
-                if freeBytes() < #encoded + 2048 then
-                    diskErr = "Disk full"
-                    return false
-                end
-                local okW = pcall(outFh.write, encoded)
-                if not okW then diskErr = "Disk full"; return false end
-                totalOut = totalOut + #encoded
-            end
-            downBuf = nextBuf
-            downN = rem
-        end
-        return true
     end
 
     if chunkMode then
-        local off = 0
-        local cSize = chunkMode.chunkSize
-        local totalSize = chunkMode.size
-        local totalChunks = totalSize > 0 and math.max(1, math.ceil(totalSize / cSize)) or nil
+        local off, cSize, totalSize = 0, chunkMode.chunkSize, chunkMode.size
         while true do
             if totalSize > 0 and off >= totalSize then break end
-            local cIdx = math.floor(off / cSize) + 1
             if onStatus then
-                if totalChunks then
-                    local pct = math.min(100, math.floor(off * 100 / totalSize))
-                    onStatus(string.format("DL %d/%d (%d%%)", cIdx, totalChunks, pct))
-                else
-                    onStatus(string.format("DL chunk %d (%dKB)", cIdx, math.floor(off / 1024)))
-                end
+                onStatus(totalSize > 0 and string.format("DL %d%%", math.min(100, math.floor(off * 100 / totalSize))) or string.format("DL %dKB", math.floor(off / 1024)))
             end
-            local url = chunkMode.base .. "/chunk?id=" .. urlEncode(chunkMode.id) .. "&offset=" .. tostring(off) .. "&size=" .. tostring(cSize)
             local hCh, chErr = nil, nil
             for attempt = 1, 3 do
-                hCh, chErr = fetchUrlOnce(url, true, 40)
+                hCh, chErr = fetchUrlOnce(chunkQueryFn(off, cSize), true, 40)
                 if hCh then break end
                 if attempt < 3 then sleep(1.0) end
             end
-            if not hCh then
-                diskErr = "Chunk err: " .. trunc(tostring(chErr or "fail"), 14)
-                break
-            end
-            local xDone = nil
-            local xTotal = nil
+            if not hCh then return false, trunc(tostring(chErr or "Chunk fail"), 24) end
+            local xDone, xTotal = nil, nil
             if type(hCh.getResponseHeaders) == "function" then
                 local okH, hdrs = pcall(hCh.getResponseHeaders)
                 if okH and type(hdrs) == "table" then
@@ -712,183 +564,219 @@ local function convertAndSave(rawUrl, title, targetRate, onStatus)
                     end
                 end
             end
-            if xTotal and xTotal > 0 then
-                totalSize = xTotal
-                totalChunks = math.max(1, math.ceil(totalSize / cSize))
-            end
+            if xTotal and xTotal > 0 then totalSize = xTotal end
             local isDone = (xDone == nil) or (xDone == "1") or (xDone:lower() == "true")
-            local okR, data = pcall(hCh.readAll)
-            pcall(hCh.close)
+            local okR, data = pcall(hCh.readAll); pcall(hCh.close)
             if not okR or not data or #data == 0 then
                 if isDone then break end
-                if onStatus then onStatus(string.format("Waiting live (%dKB)...", math.floor(off / 1024))) end
                 sleep(1.5)
             else
                 off = off + #data
-                if not processChunk(data) then break end
+                local okW, errW = onChunk(data)
+                if not okW then return false, errW or "Write error" end
                 if isDone and #data < cSize then break end
                 yieldOnce()
             end
         end
-    else
-        if onStatus then onStatus("Crunching to " .. (RATE_LABELS[normRate] or "12k") .. "...") end
-        while true do
-            local okR, chunk = pcall(handle.read, 8192)
-            if not okR or not chunk or #chunk == 0 then break end
-            if not processChunk(chunk) then break end
-            if os.clock() - lastYield > 1.5 then
-                if onStatus then
-                    onStatus(string.format("Saved %dKB (free %dKB)", math.floor(totalOut / 1024), math.floor(freeBytes() / 1024)))
-                end
-                yieldOnce()
-                lastYield = os.clock()
-            end
-        end
-        pcall(handle.close)
+        return true, nil
     end
 
+    if onStatus then onStatus("Downloading stream...") end
+    local hStream, sErr = fetchUrlOnce(directUrl, true, 125)
+    if not hStream then return false, trunc(tostring(sErr or "HTTP failed"), 26) end
+    handle = hStream
+    local lastYield = os.clock()
+    while true do
+        local okR, chunk = pcall(handle.read, 16384)
+        if not okR or not chunk or #chunk == 0 then break end
+        local okW, errW = onChunk(chunk)
+        if not okW then pcall(handle.close); return false, errW or "Write error" end
+        if os.clock() - lastYield > 1.2 then yieldOnce(); lastYield = os.clock() end
+    end
+    pcall(handle.close)
+    return true, nil
+end
+
+local function convertAndSaveAudio(rawUrl, title, targetRate, onStatus)
+    local okMod, dfpwm = pcall(require, "cc.audio.dfpwm")
+    if not okMod or not dfpwm.make_decoder or not dfpwm.make_encoder then return false, "Missing cc.audio.dfpwm" end
+    local playUrl = resolveAudioUrl(rawUrl, cfg.streamApi)
+    if not playUrl or not playUrl:match("^https?://.+") then return false, "Bad URL" end
+
+    local factor, normRate = rateFactor(targetRate or cfg.rate)
+    local ytId = extractYouTubeId(rawUrl)
+    local id = safeId(ytId or math.random(10000, 99999))
+    if index[id] then id = safeId(id .. math.random(10, 99)) end
+    local outPath, tmpPath = SONGS_DIR .. "/" .. id .. ".cdf", SONGS_DIR .. "/" .. id .. ".cdf.tmp"
+    if fs.exists(tmpPath) then fs.delete(tmpPath) end
+    local outFh = fs.open(tmpPath, "wb")
+    if not outFh then return false, "Disk full (" .. freeBytes() .. "B)" end
+
+    local decoder, encoder = dfpwm.make_decoder(), dfpwm.make_encoder()
+    local carry, carryN, downBuf, downN, totalOut = {}, 0, {}, 0, 0
+    local apiBase = trim(cfg.streamApi or ""):match("^(https?://[^/]+)")
+    local prepUrl = (ytId and apiBase) and (apiBase .. "/prepare?id=" .. urlEncode(ytId)) or nil
+
+    local okDl, dlErr = downloadHttpMedia(prepUrl,
+        function(off, cSz) return apiBase .. "/chunk?id=" .. urlEncode(ytId) .. "&offset=" .. off .. "&size=" .. cSz end,
+        playUrl, ytId, onStatus,
+        function(chunk)
+            if factor == 1 then
+                if freeBytes() < #chunk + 2048 then return false, "Disk full" end
+                if not pcall(outFh.write, chunk) then return false, "Disk full" end
+                totalOut = totalOut + #chunk; return true
+            end
+            local okD, pcm = pcall(decoder, chunk)
+            if not okD or type(pcm) ~= "table" then return false, "Bad DFPWM" end
+            for i = 1, #pcm do
+                carryN = carryN + 1; carry[carryN] = pcm[i]
+                if carryN == factor then
+                    local sum = 0; for k = 1, factor do sum = sum + carry[k] end
+                    local avg = clamp(math.floor(sum / factor + 0.5), -128, 127)
+                    downN = downN + 1; downBuf[downN] = avg; carryN = 0
+                end
+            end
+            local flushN = math.floor(downN / 8) * 8
+            if flushN > 0 then
+                local rem, nextBuf = downN - flushN, {}
+                for i = 1, rem do nextBuf[i] = downBuf[flushN + i] end
+                for i = flushN + 1, downN do downBuf[i] = nil end
+                local encoded = encoder(downBuf)
+                if encoded and #encoded > 0 then
+                    if freeBytes() < #encoded + 2048 then return false, "Disk full" end
+                    if not pcall(outFh.write, encoded) then return false, "Disk full" end
+                    totalOut = totalOut + #encoded
+                end
+                downBuf, downN = nextBuf, rem
+            end
+            return true
+        end)
     pcall(outFh.close)
 
-    if diskErr then
+    if not okDl or totalOut == 0 then
         if fs.exists(tmpPath) then fs.delete(tmpPath) end
-        return false, diskErr .. " (" .. math.floor(totalOut / 1024) .. "KB)"
+        return false, dlErr or "Empty stream"
     end
-    if totalIn == 0 or totalOut == 0 then
-        if fs.exists(tmpPath) then fs.delete(tmpPath) end
-        return false, "Empty stream (YT err)"
-    end
-
     if fs.exists(outPath) then fs.delete(outPath) end
     fs.move(tmpPath, outPath)
 
-    local finalTitle = trim(title or "")
-    if finalTitle == "" then finalTitle = guessTitle(rawUrl) end
     local entry = {
-        id = id,
-        title = trunc(finalTitle, 28),
-        rate = normRate,
-        factor = factor,
-        size = totalOut,
+        id = id, kind = "audio",
+        title = trunc(trim(title) ~= "" and trim(title) or guessTitle(rawUrl, "audio"), 28),
+        rate = normRate, factor = factor, size = totalOut,
         duration = math.floor(totalOut / bytesPerSec(normRate)),
-        file = outPath,
-        sourceUrl = trim(rawUrl or ""),
-        ytId = extractYouTubeId(rawUrl or ""),
+        file = outPath, sourceUrl = trim(rawUrl or ""), ytId = ytId,
     }
-    index[id] = entry
-    saveSongList()
-    broadcastList()
+    index[id] = entry; saveSongList(); broadcastList()
+    return true, entry
+end
+
+local function convertAndSaveVideo(rawUrl, title, vw, vh, fps, onStatus)
+    local p = getVidPreset()
+    vw, vh, fps = tonumber(vw) or p.vw, tonumber(vh) or p.vh, tonumber(fps) or p.fps
+    local vidUrl = resolveVideoUrl(rawUrl, cfg.videoApi, vw, vh, fps)
+    if not vidUrl or not vidUrl:match("^https?://.+") then return false, "Bad video URL" end
+
+    local ytId = extractYouTubeId(rawUrl)
+    local id = safeId("v_" .. (ytId or math.random(10000, 99999)))
+    if index[id] then id = safeId(id .. math.random(10, 99)) end
+    local outPath, tmpPath = SONGS_DIR .. "/" .. id .. ".cvf", SONGS_DIR .. "/" .. id .. ".cvf.tmp"
+    if fs.exists(tmpPath) then fs.delete(tmpPath) end
+    local outFh = fs.open(tmpPath, "wb")
+    if not outFh then return false, "Disk full (" .. freeBytes() .. "B)" end
+
+    local totalOut, headerCheck = 0, ""
+    local apiBase = trim(cfg.videoApi or ""):match("^(https?://[^/]+)")
+    local prepUrl = (ytId and apiBase) and (apiBase .. "/video/prepare?id=" .. urlEncode(ytId) .. "&w=" .. vw .. "&h=" .. vh .. "&fps=" .. fps) or nil
+
+    local okDl, dlErr = downloadHttpMedia(prepUrl,
+        function(off, cSz) return apiBase .. "/video/chunk?id=" .. urlEncode(ytId) .. "&offset=" .. off .. "&size=" .. cSz .. "&w=" .. vw .. "&h=" .. vh .. "&fps=" .. fps end,
+        vidUrl, ytId, onStatus,
+        function(piece)
+            if #headerCheck < 16 then
+                headerCheck = headerCheck .. piece:sub(1, 16 - #headerCheck)
+                if #headerCheck >= 4 and headerCheck:sub(1, 4) ~= "CVF1" then return false, "Not CVF1 video" end
+            end
+            if freeBytes() < #piece + 2048 then return false, "Disk full" end
+            if not pcall(outFh.write, piece) then return false, "Disk full" end
+            totalOut = totalOut + #piece; return true
+        end)
+    pcall(outFh.close)
+
+    local hdr = parseCvfHeader(headerCheck)
+    if not okDl or not hdr or totalOut < 32 then
+        if fs.exists(tmpPath) then fs.delete(tmpPath) end
+        return false, dlErr or "Bad/empty CVF1 video"
+    end
+    if fs.exists(outPath) then fs.delete(outPath) end
+    fs.move(tmpPath, outPath)
+
+    local entry = {
+        id = id, kind = "video",
+        title = trunc(trim(title) ~= "" and trim(title) or guessTitle(rawUrl, "video"), 28),
+        rate = hdr.audioBps, factor = 1, size = totalOut,
+        duration = (hdr.frames > 0 and hdr.fps > 0) and math.floor(hdr.frames / hdr.fps) or 0,
+        vw = hdr.vw, vh = hdr.vh, fps = hdr.fps,
+        file = outPath, sourceUrl = trim(rawUrl or ""), ytId = ytId,
+    }
+    index[id] = entry; saveSongList(); broadcastList()
     return true, entry
 end
 
 -- ============================================================
--- Playback Engine (Local file OR streamed over cable from peer Vault!)
+-- Playback Engine (Local Audio or .cvf Audio Track / Row Stream)
 -- ============================================================
 
 local speakers = findSpeakers()
 openModems()
-local playState = {
-    song = nil,
-    fh = nil,          -- local file handle
-    memData = nil,     -- remote song bytes received over cable
-    memPos = 1,
-    decoder = nil,
-    factor = 4,
-    pending = nil,
-    waiting = false,
-    playing = false,
-}
+local playState = { song = nil, fh = nil, memData = nil, memPos = 1, decoder = nil, factor = 4, cvfHdr = nil, pending = nil, waiting = false, playing = false }
 
 local function stopLocal()
-    if playState.fh then
-        pcall(playState.fh.close)
-        playState.fh = nil
-    end
+    if playState.fh then pcall(playState.fh.close); playState.fh = nil end
     stopSpeakers(speakers)
-    playState.song = nil
-    playState.memData = nil
-    playState.memPos = 1
-    playState.decoder = nil
-    playState.pending = nil
-    playState.waiting = false
-    playState.playing = false
+    playState.song, playState.memData, playState.memPos, playState.decoder, playState.cvfHdr, playState.pending, playState.waiting, playState.playing = nil, nil, 1, nil, nil, nil, false, false
 end
 
 local function readNextBytes(n)
-    if playState.fh then
-        return playState.fh.read(n)
+    if playState.cvfHdr and playState.fh then
+        while true do
+            local aud = readCvfFrame(playState.fh, playState.cvfHdr)
+            if aud == nil then return nil end
+            if #aud > 0 then return aud end
+        end
+    elseif playState.fh then return playState.fh.read(n)
     elseif playState.memData then
         if playState.memPos > #playState.memData then return nil end
         local chunk = playState.memData:sub(playState.memPos, playState.memPos + n - 1)
-        playState.memPos = playState.memPos + #chunk
-        return chunk
+        playState.memPos = playState.memPos + #chunk; return chunk
     end
-    return nil
 end
 
 local function pumpLocalOne()
     if not playState.playing then return end
-    if #speakers == 0 then
-        speakers = findSpeakers()
-        if #speakers == 0 then
-            stopLocal()
-            return "No speaker attached"
-        end
-    end
+    if #speakers == 0 then speakers = findSpeakers(); if #speakers == 0 then stopLocal(); return "No speaker" end end
     if playState.pending then
         local ok, acc = pcall(speakers[1].playAudio, playState.pending, cfg.volume)
-        if not ok then
-            speakers = findSpeakers()
-            if #speakers == 0 then
-                stopLocal()
-                return "Speaker error"
-            end
-            return
-        end
-        if not acc then
-            playState.waiting = true
-            return
-        end
-        for i = 2, #speakers do
-            pcall(speakers[i].playAudio, playState.pending, cfg.volume)
-        end
-        playState.pending = nil
-        playState.waiting = false
+        if not ok then speakers = findSpeakers(); if #speakers == 0 then stopLocal(); return "Speaker err" end; return end
+        if not acc then playState.waiting = true; return end
+        for i = 2, #speakers do pcall(speakers[i].playAudio, playState.pending, cfg.volume) end
+        playState.pending, playState.waiting = nil, false
     end
-
     local factor = playState.factor
-    local readBytes = math.floor((2 * 1024) / factor)
-    if readBytes < 512 then readBytes = 512 end
-    local chunk = readNextBytes(readBytes)
-    if not chunk or #chunk == 0 then
-        stopLocal()
-        return "Finished"
-    end
+    local chunk = readNextBytes(math.max(512, math.floor(2048 / factor)))
+    if not chunk or #chunk == 0 then stopLocal(); return "Finished" end
     local pcm = playState.decoder(chunk)
-    if not pcm or #pcm == 0 then
-        stopLocal()
-        return "Bad audio"
-    end
-
+    if not pcm or #pcm == 0 then stopLocal(); return "Bad audio" end
     local outBuf = pcm
     if factor > 1 then
-        outBuf = {}
-        local j = 0
-        for i = 1, #pcm do
-            local s = pcm[i]
-            for _ = 1, factor do
-                j = j + 1
-                outBuf[j] = s
-            end
-        end
+        outBuf = {}; local j = 0
+        for i = 1, #pcm do local s = pcm[i]; for _ = 1, factor do j = j + 1; outBuf[j] = s end end
     end
     playState.pending = outBuf
     local ok, acc = pcall(speakers[1].playAudio, outBuf, cfg.volume)
     if ok and acc then
-        for i = 2, #speakers do
-            pcall(speakers[i].playAudio, outBuf, cfg.volume)
-        end
-        playState.pending = nil
-        playState.waiting = false
+        for i = 2, #speakers do pcall(speakers[i].playAudio, outBuf, cfg.volume) end
+        playState.pending, playState.waiting = nil, false
     else
         playState.waiting = true
     end
@@ -897,143 +785,92 @@ end
 local function pumpLocal()
     for _ = 1, 10 do
         if not playState.playing or playState.waiting then break end
-        local msg = pumpLocalOne()
-        if msg then return msg end
+        local msg = pumpLocalOne(); if msg then return msg end
     end
 end
 
 local function startLocalSong(song)
     stopLocal()
-    if not song or not song.file or not fs.exists(song.file) then
-        return "File missing"
-    end
-    speakers = findSpeakers()
-    if #speakers == 0 then return "Attach a speaker!" end
+    if not song or not song.file or not fs.exists(song.file) then return "File missing" end
+    speakers = findSpeakers(); if #speakers == 0 then return "Attach a speaker!" end
     local okMod, dfpwm = pcall(require, "cc.audio.dfpwm")
-    if not okMod or not dfpwm.make_decoder then return "Missing cc.audio.dfpwm" end
-    local fh = fs.open(song.file, "rb")
-    if not fh then return "Cannot read file" end
-    playState.song = song
-    playState.fh = fh
-    playState.decoder = dfpwm.make_decoder()
-    playState.factor = select(1, rateFactor(song.rate or 12000))
-    playState.playing = true
+    if not okMod or not dfpwm.make_decoder then return "Missing dfpwm" end
+    local fh = fs.open(song.file, "rb"); if not fh then return "Read error" end
+    if song.kind == "video" then
+        local hdr = parseCvfHeader(fh.read(16))
+        if not hdr or not hdr.hasAudio then pcall(fh.close); return "No audio (watch on CaveTV)" end
+        playState.cvfHdr = hdr; playState.factor = select(1, rateFactor(hdr.audioBps or 48000))
+    else
+        playState.factor = select(1, rateFactor(song.rate or 12000))
+    end
+    playState.song, playState.fh, playState.decoder, playState.playing = song, fh, dfpwm.make_decoder(), true
     pumpLocal()
-    return "Playing: " .. trunc(song.title, 18)
+    return (song.kind == "video" and "Audio: " or "Playing: ") .. trunc(song.title, 18)
 end
 
 local function startMemorySong(songMeta, rawData)
     stopLocal()
-    if not rawData or #rawData == 0 then return "Empty remote song" end
-    speakers = findSpeakers()
-    if #speakers == 0 then return "Attach a speaker!" end
+    if not rawData or #rawData == 0 then return "Empty item" end
+    if songMeta.kind == "video" then return "Watch video on CaveTV!" end
+    speakers = findSpeakers(); if #speakers == 0 then return "Attach a speaker!" end
     local okMod, dfpwm = pcall(require, "cc.audio.dfpwm")
-    if not okMod or not dfpwm.make_decoder then return "Missing cc.audio.dfpwm" end
-    playState.song = songMeta
-    playState.memData = rawData
-    playState.memPos = 1
-    playState.decoder = dfpwm.make_decoder()
-    playState.factor = select(1, rateFactor(songMeta.rate or 12000))
-    playState.playing = true
+    if not okMod or not dfpwm.make_decoder then return "Missing dfpwm" end
+    playState.song, playState.memData, playState.memPos, playState.decoder, playState.factor, playState.playing = songMeta, rawData, 1, dfpwm.make_decoder(), select(1, rateFactor(songMeta.rate or 12000)), true
     pumpLocal()
     return "Playing (row): " .. trunc(songMeta.title, 14)
 end
 
-local function findDuplicateInRow(rawUrl)
-    local u = trim(rawUrl or "")
-    local ytId = extractYouTubeId(u)
-    local songs = getClusterSongs()
-    for i = 1, #songs do
-        local s = songs[i]
-        if (ytId and s.ytId == ytId) or (u ~= "" and s.sourceUrl == u) then
-            return s
-        end
+local function findDuplicateInRow(rawUrl, kind)
+    local u, ytId, k = trim(rawUrl or ""), extractYouTubeId(rawUrl), (kind == "video") and "video" or "audio"
+    for _, s in ipairs(getClusterSongs()) do
+        if ((s.kind == "video") and "video" or "audio") == k and ((ytId and s.ytId == ytId) or (u ~= "" and s.sourceUrl == u)) then return s end
     end
-    return nil
 end
 
 local function findPeerOwningSong(id)
     local now = os.clock()
     for pid, info in pairs(peers) do
-        if pid ~= MY_ID and type(info) == "table" and (now - (info.seen or 0)) < 120 and type(info.songs) == "table" then
-            for i = 1, #info.songs do
-                if tostring(info.songs[i].id) == tostring(id) then
-                    return pid
-                end
-            end
+        if pid ~= MY_ID and type(info) == "table" and (now - (info.seen or 0)) < 120 then
+            for _, s in ipairs(info.songs or {}) do if tostring(s.id) == tostring(id) then return pid end end
         end
     end
-    return nil
 end
 
 local function sendSongChunks(targetID, id, finalTarget)
     local s = index[id]
     if not s or not s.file or not fs.exists(s.file) then
-        sendToVault(targetID, { cmd = "vault_error", id = id, error = "Song not found", finalTarget = finalTarget })
-        return
+        sendToVault(targetID, { cmd = "vault_error", id = id, error = "Media not found", finalTarget = finalTarget }); return
     end
     local fh = fs.open(s.file, "rb")
-    if not fh then
-        sendToVault(targetID, { cmd = "vault_error", id = id, error = "Read failed", finalTarget = finalTarget })
-        return
-    end
-    local data = fh.readAll() or ""
-    fh.close()
-    local CHUNK = 16384
+    if not fh then sendToVault(targetID, { cmd = "vault_error", id = id, error = "Read failed", finalTarget = finalTarget }); return end
+    local data = fh.readAll() or ""; fh.close()
+    local CHUNK = 32768
     local total = math.max(1, math.ceil(#data / CHUNK))
     for seq = 1, total do
-        local startPos = (seq - 1) * CHUNK + 1
-        local piece = data:sub(startPos, startPos + CHUNK - 1)
-        sendToVault(targetID, {
-            cmd = "vault_chunk",
-            vaultID = MY_ID,
-            id = s.id,
-            title = s.title,
-            rate = s.rate,
-            factor = s.factor,
-            seq = seq,
-            total = total,
-            data = piece,
-            finalTarget = finalTarget,
-        })
+        local p0 = (seq - 1) * CHUNK + 1
+        sendToVault(targetID, { cmd = "vault_chunk", vaultID = MY_ID, id = s.id, kind = s.kind or "audio", title = s.title, rate = s.rate, factor = s.factor, vw = s.vw, vh = s.vh, fps = s.fps, seq = seq, total = total, data = data:sub(p0, p0 + CHUNK - 1), finalTarget = finalTarget })
         if seq % 4 == 0 then os.sleep(0.05) end
     end
 end
 
 local function fetchAndPlayRemote(song, onStatus)
-    openModems()
-    if not rednet or not rednet.isOpen or not rednet.isOpen() then
-        return "No modem attached"
-    end
+    if song.kind == "video" then return "Watch videos from CaveTV!" end
+    openModems(); if not rednet or not rednet.isOpen or not rednet.isOpen() then return "No modem" end
     if onStatus then onStatus("Loading from #" .. song.vaultID .. "...") end
     sendToVault(song.vaultID, { cmd = "get", id = song.id, originID = MY_ID })
-    local pieces = {}
-    local expected = nil
-    local got = 0
-    local meta = { id = song.id, title = song.title, rate = song.rate, vaultID = song.vaultID }
-    local timer = os.startTimer(15)
+    local pieces, expected, got, timer = {}, nil, 0, os.startTimer(15)
+    local meta = { id = song.id, kind = song.kind, title = song.title, rate = song.rate, vaultID = song.vaultID }
     while true do
         local ev, p1, p2, p3 = os.pullEvent()
         if ev == "rednet_message" and p3 == VAULT_PROTO and type(p2) == "table" then
             if p2.cmd == "vault_chunk" and p2.id == song.id and p2.vaultID == song.vaultID then
                 expected = p2.total or 1
-                if p2.seq and not pieces[p2.seq] then
-                    pieces[p2.seq] = p2.data or ""
-                    got = got + 1
-                end
+                if p2.seq and not pieces[p2.seq] then pieces[p2.seq] = p2.data or ""; got = got + 1 end
                 timer = os.startTimer(15)
-                if got >= expected then
-                    return startMemorySong(meta, table.concat(pieces))
-                end
-            elseif p2.cmd == "vault_error" and p2.id == song.id then
-                return p2.error or "Remote read failed"
-            elseif p2.cmd == "vault_list" and p2.vaultID and p2.vaultID ~= MY_ID then
-                p2.seen = os.clock()
-                peers[p2.vaultID] = p2
-            end
-        elseif ev == "timer" and p1 == timer then
-            return "Vault #" .. song.vaultID .. " timeout"
-        end
+                if got >= expected then return startMemorySong(meta, table.concat(pieces)) end
+            elseif p2.cmd == "vault_error" and p2.id == song.id then return p2.error or "Remote fail"
+            elseif p2.cmd == "vault_list" and p2.vaultID and p2.vaultID ~= MY_ID then p2.seen = os.clock(); peers[p2.vaultID] = p2 end
+        elseif ev == "timer" and p1 == timer then return "Vault #" .. song.vaultID .. " timeout" end
     end
 end
 
@@ -1041,60 +878,39 @@ end
 -- Compact UI
 -- ============================================================
 
-local selected = 1
-local scroll = 0
-local status = "Ready (" .. (RATE_DESCS[cfg.rate] or "24k FM") .. ")"
-local running = true
+local selected, scroll, running = 1, 0, true
+local status = "Media Vault ready (" .. (RATE_DESCS[cfg.rate] or "12k crunchy") .. ")"
 
 local function draw()
     local w, h = term.getSize()
     local songs, vaultCount, totalFree = getClusterSongs()
-    local estLeft = math.floor(totalFree / (bytesPerSec(cfg.rate) * 210))
+    local vp = getVidPreset()
+    local audCount, vidCount = 0, 0
+    for i = 1, #songs do if songs[i].kind == "video" then vidCount = vidCount + 1 else audCount = audCount + 1 end end
 
-    term.setBackgroundColor(colors.black)
-    term.clear()
-
-    term.setCursorPos(1, 1)
-    term.setBackgroundColor(colors.gray)
-    term.setTextColor(colors.lime)
-    local hdr = (vaultCount > 1)
-        and (" Vault: " .. cfg.name .. " (" .. vaultCount .. " row) [" .. (RATE_LABELS[cfg.rate] or "24k") .. "]")
-        or (" Vault: " .. cfg.name .. " [" .. (RATE_LABELS[cfg.rate] or "24k") .. "]")
+    term.setBackgroundColor(colors.black); term.clear()
+    term.setCursorPos(1, 1); term.setBackgroundColor(colors.gray); term.setTextColor(colors.lime)
+    local hdr = string.format(" Media Vault: %s%s [%s|%s]", cfg.name, vaultCount > 1 and (" (" .. vaultCount .. " row)") or "", RATE_LABELS[cfg.rate] or "12k", vp.label)
     term.write(padRight(hdr, w))
 
-    term.setCursorPos(2, 2)
-    term.setBackgroundColor(colors.black)
-    term.setTextColor(colors.cyan)
-    term.write(trunc(string.format("%dKB free (~%d songs) | %d stored", math.floor(totalFree / 1024), estLeft, #songs), w - 2))
+    term.setCursorPos(2, 2); term.setBackgroundColor(colors.black); term.setTextColor(colors.cyan)
+    term.write(trunc(string.format("%dKB free (~%d songs) | %d Aud, %d Vid", math.floor(totalFree / 1024), math.floor(totalFree / (bytesPerSec(cfg.rate) * 180)), audCount, vidCount), w - 2))
 
-    local missingPCs = {}
-    local now = os.clock()
-    for i = 1, #wiredPCs do
-        local cid = wiredPCs[i]
-        local p = peers[cid]
-        if not p or (now - (p.seen or 0)) >= 120 then
-            missingPCs[#missingPCs + 1] = "#" .. tostring(cid)
-        end
+    local missingPCs, now = {}, os.clock()
+    for _, cid in ipairs(wiredPCs) do
+        local p = peers[cid]; if not p or (now - (p.seen or 0)) >= 120 then missingPCs[#missingPCs + 1] = "#" .. cid end
     end
     if #missingPCs > 0 then
-        term.setCursorPos(2, 3)
-        term.setTextColor(colors.orange)
-        local extra = stagedDisk and " (disk ready)" or " (need 1x wget)"
-        term.write(trunc("New PCs: " .. table.concat(missingPCs, ",") .. extra, w - 2))
+        term.setCursorPos(2, 3); term.setTextColor(colors.orange)
+        term.write(trunc("New PCs: " .. table.concat(missingPCs, ",") .. (stagedDisk and " (disk ready)" or " (1x wget)"), w - 2))
     elseif stagedDisk then
-        term.setCursorPos(2, 3)
-        term.setTextColor(colors.lime)
-        term.write(trunc("Floppy auto-installer ready!", w - 2))
+        term.setCursorPos(2, 3); term.setTextColor(colors.lime); term.write(trunc("Floppy auto-installer ready!", w - 2))
     end
 
-    local listTop = 4
-    local listBot = h - 3
+    local listTop, listBot = 4, h - 3
     local vis = math.max(1, listBot - listTop + 1)
-
     if #songs == 0 then
-        term.setCursorPos(2, listTop)
-        term.setTextColor(colors.lightGray)
-        term.write("Empty! Press [S] to store a song.")
+        term.setCursorPos(2, listTop); term.setTextColor(colors.lightGray); term.write("Empty! [Y] YouTube Search  [S] Save URL")
     else
         selected = clamp(selected, 1, #songs)
         if selected <= scroll then scroll = selected - 1 end
@@ -1103,273 +919,201 @@ local function draw()
             local idx = scroll + i
             if idx <= #songs then
                 local s = songs[idx]
-                local isSel = (idx == selected)
+                local isSel, isVid = (idx == selected), (s.kind == "video")
                 local isPlay = (playState.playing and playState.song and playState.song.id == s.id and playState.song.vaultID == s.vaultID)
                 local loc = (vaultCount > 1) and ("#" .. tostring(s.vaultID) .. " ") or ""
-                local tag = string.format(" %s%dK", loc, math.floor((s.size or 0) / 1024))
-                local line = (isPlay and "> " or "  ") .. padRight(s.title, w - #tag - 4) .. tag
+                local prefix = (isPlay and "> " or "  ") .. (isVid and "[VID] " or "[AUD] ")
+                local szTag = string.format(" %s%dK", loc, math.floor((s.size or 0) / 1024))
+                local line = prefix .. padRight(s.title, math.max(4, w - #szTag - #prefix - 2)) .. szTag
                 term.setCursorPos(2, listTop + i - 1)
                 term.setBackgroundColor(isSel and colors.lime or colors.black)
-                term.setTextColor(isSel and colors.black or (isPlay and colors.cyan or (s.isLocal and colors.white or colors.lightGray)))
+                term.setTextColor(isSel and colors.black or (isPlay and colors.cyan or (isVid and colors.magenta or (s.isLocal and colors.white or colors.lightGray))))
                 term.write(padRight(line, w - 2))
             end
         end
     end
 
-    term.setBackgroundColor(colors.black)
-    term.setCursorPos(2, h - 1)
-    term.setTextColor(colors.yellow)
-    term.write(trunc(status, w - 2))
-
-    term.setCursorPos(1, h)
-    term.setBackgroundColor(colors.gray)
-    term.setTextColor(colors.white)
-    local keysBar = (w >= 48)
-        and " [S]Save [P]Play [D]Del [U]Upd [F]Row [R]Rate [Q]X"
-        or " [S]Sv [P]Pl [D]Dl [U]Up [F]Row [R]Rt"
-    term.write(padRight(keysBar, w))
+    term.setBackgroundColor(colors.black); term.setCursorPos(2, h - 1); term.setTextColor(colors.yellow); term.write(trunc(status, w - 2))
+    term.setCursorPos(1, h); term.setBackgroundColor(colors.gray); term.setTextColor(colors.white)
+    term.write(padRight((w >= 50) and " [Y]YT [S]Save [P]Play [D]Del [V]VidQ [R]Rt [U]Up [F]Row" or " [Y]YT [S]Sv [P]Pl [D]Dl [V]Q [R]Rt", w))
 end
 
 local function prompt(label)
     local w = term.getSize()
-    term.setBackgroundColor(colors.black)
-    term.clear()
-    term.setCursorPos(2, 2)
-    term.setTextColor(colors.lime)
-    term.write(trunc(label, w - 2))
-    term.setCursorPos(2, 4)
-    term.setTextColor(colors.white)
-    term.setCursorBlink(true)
-    local ok, val = pcall(read)
-    term.setCursorBlink(false)
-    if not ok then return nil end
-    return trim(val or "")
+    term.setBackgroundColor(colors.black); term.clear()
+    term.setCursorPos(2, 2); term.setTextColor(colors.lime); term.write(trunc(label, w - 2))
+    term.setCursorPos(2, 4); term.setTextColor(colors.white); term.setCursorBlink(true)
+    local ok, val = pcall(read); term.setCursorBlink(false)
+    return ok and trim(val or "") or nil
 end
 
 local function showProgress(msg)
     local w, h = term.getSize()
-    term.setCursorPos(2, h - 1)
-    term.setBackgroundColor(colors.black)
-    term.setTextColor(colors.cyan)
-    term.write(padRight(msg, w - 2))
+    term.setCursorPos(2, h - 1); term.setBackgroundColor(colors.black); term.setTextColor(colors.cyan); term.write(padRight(msg, w - 2))
 end
 
--- Announce self, wake any connected PCs, stage floppy if present, & discover Vaults.
-wakeAndStageConnected()
-broadcastList()
-scanCluster()
+local function saveToCluster(rawUrl, title, kind, vw, vh, fps)
+    local vp = getVidPreset()
+    vw, vh, fps = vw or vp.vw, vh or vp.vh, fps or vp.fps
+    local bestID, bestFree = pickBestVaultForSave()
+    if bestID == MY_ID then
+        local ok, res = (kind == "video") and convertAndSaveVideo(rawUrl, title, vw, vh, fps, showProgress) or convertAndSaveAudio(rawUrl, title, cfg.rate, showProgress)
+        status = ok and string.format("Saved %s (%dKB)", trunc(res.title, 12), math.floor(res.size / 1024)) or ("Err: " .. trunc(tostring(res), 24))
+    else
+        showProgress("Routing -> Vault #" .. bestID .. " (" .. math.floor(bestFree / 1024) .. "KB)...")
+        sendToVault(bestID, { cmd = "save", kind = kind, url = rawUrl, title = title, rate = cfg.rate, vw = vw, vh = vh, fps = fps, originID = MY_ID, replyVia = MY_ID, forceLocal = true })
+        status = "Sent " .. kind .. " save -> #" .. bestID
+    end
+end
 
-local tickTimer = os.startTimer(0.20)
-local syncTimer = os.startTimer(30)
+local function openYouTubeSearchUi()
+    local q = prompt("YouTube Search (blank = cancel):")
+    if not q or q == "" then return end
+    showProgress("Searching YouTube...")
+    local results, sErr = searchYouTube(q)
+    if not results then status = "YT err: " .. trunc(tostring(sErr or "fail"), 24); return end
+    if #results == 0 then status = "No YT results for: " .. trunc(q, 14); return end
+    local rSel, rScroll = 1, 0
+    while true do
+        local w, h = term.getSize()
+        term.setBackgroundColor(colors.black); term.clear()
+        term.setCursorPos(1, 1); term.setBackgroundColor(colors.red); term.setTextColor(colors.white); term.write(padRight(" YouTube Search: " .. q, w))
+        local top, bot = 3, h - 2
+        local vis = math.max(1, bot - top + 1)
+        rSel = clamp(rSel, 1, #results)
+        if rSel <= rScroll then rScroll = rSel - 1 end
+        if rSel > rScroll + vis then rScroll = rSel - vis end
+        for i = 1, vis do
+            local idx = rScroll + i
+            if idx <= #results then
+                local it, isSel = results[idx], (idx == rSel)
+                local dur = it.duration and string.format(" %d:%02d", math.floor(it.duration / 60), it.duration % 60) or ""
+                local auth = (it.author ~= "") and (" - " .. it.author) or ""
+                local line = padRight(it.title .. auth, math.max(6, w - #dur - 3)) .. dur
+                term.setCursorPos(2, top + i - 1)
+                term.setBackgroundColor(isSel and colors.lime or colors.black)
+                term.setTextColor(isSel and colors.black or colors.white)
+                term.write(padRight(line, w - 2))
+            end
+        end
+        term.setCursorPos(1, h); term.setBackgroundColor(colors.gray); term.setTextColor(colors.white)
+        term.write(padRight(" [A]Save Audio  [V]Save Video (" .. getVidPreset().label .. ")  [B]Back", w))
+        local ev, p1, p2, p3 = os.pullEvent()
+        if ev == "key" then
+            if p1 == keys.up then rSel = math.max(1, rSel - 1)
+            elseif p1 == keys.down then rSel = math.min(#results, rSel + 1)
+            elseif p1 == keys.escape or p1 == keys.backspace then return end
+        elseif ev == "mouse_scroll" then rSel = clamp(rSel + p1, 1, #results)
+        elseif ev == "mouse_click" and p3 >= top and p3 <= bot then
+            local hitIdx = rScroll + (p3 - top + 1); if hitIdx >= 1 and hitIdx <= #results then rSel = hitIdx end
+        elseif ev == "char" then
+            local ch = tostring(p1):lower()
+            if ch == "b" or ch == "q" then return
+            elseif (ch == "a" or ch == "v") and results[rSel] then
+                saveToCluster(results[rSel].url, results[rSel].title, ch == "v" and "video" or "audio"); return
+            end
+        end
+    end
+end
+
+wakeAndStageConnected(); broadcastList(); scanCluster()
+local tickTimer, syncTimer = os.startTimer(0.20), os.startTimer(30)
 
 while running do
     draw()
     local ev, p1, p2, p3 = os.pullEvent()
-
     if ev == "speaker_audio_empty" then
-        if playState.playing then
-            playState.waiting = false
-            local msg = pumpLocal()
-            if msg then status = msg end
-        end
-
+        if playState.playing then playState.waiting = false; local msg = pumpLocal(); if msg then status = msg end end
     elseif ev == "timer" then
         if p1 == tickTimer then
-            if playState.playing then
-                playState.waiting = false
-                local msg = pumpLocal()
-                if msg then status = msg end
-            end
+            if playState.playing then playState.waiting = false; local msg = pumpLocal(); if msg then status = msg end end
             tickTimer = os.startTimer(0.20)
         elseif p1 == syncTimer then
-            scanCluster()
-            broadcastList()
-            syncTimer = os.startTimer(30)
+            scanCluster(); broadcastList(); syncTimer = os.startTimer(30)
         end
-
     elseif ev == "rednet_message" and p3 == VAULT_PROTO and type(p2) == "table" then
         local senderID, msg = p1, p2
-        local isDup = msg.msgId and markSeen(msg.msgId)
-        if senderID ~= MY_ID and not isDup then
-            -- Learn shortest next-hop back to the originating Vault for daisy-chained rows
-            local originVault = tonumber(msg.srcID or msg.vaultID)
-            local inHops = tonumber(msg.hops) or 0
+        if senderID ~= MY_ID and not (msg.msgId and markSeen(msg.msgId)) then
+            local originVault, inHops = tonumber(msg.srcID or msg.vaultID), tonumber(msg.hops) or 0
             if originVault and originVault ~= MY_ID then
                 local existing = peers[originVault]
-                if not nextHop[originVault] or not existing or inHops <= (existing.hops or 99) then
-                    nextHop[originVault] = senderID
-                end
+                if not nextHop[originVault] or not existing or inHops <= (existing.hops or 99) then nextHop[originVault] = senderID end
             end
-
-            -- Forward directed multi-hop packets across the chain if not meant for us
             local dest = tonumber(msg.destID)
             if dest and dest ~= MY_ID then
                 local hops = tonumber(msg.hops) or 0
                 if hops < (tonumber(msg.maxHops) or 32) then
-                    msg.hops = hops + 1
-                    local hop = nextHop[dest] or dest
-                    if hop ~= senderID then
-                        pcall(rednet.send, hop, msg, VAULT_PROTO)
-                    end
+                    msg.hops = hops + 1; local hop = nextHop[dest] or dest
+                    if hop ~= senderID then pcall(rednet.send, hop, msg, VAULT_PROTO) end
                 end
             elseif msg.cmd == "list" then
-                local reply = buildListPayload()
-                markSeen(reply.msgId)
-                pcall(rednet.broadcast, reply, VAULT_PROTO)
-                relayBroadcast(msg)
+                local reply = buildListPayload(); markSeen(reply.msgId); pcall(rednet.broadcast, reply, VAULT_PROTO); relayBroadcast(msg)
             elseif msg.cmd == "db_ping" then
-                local _, vaultCount, totalFree = getClusterSongs()
-                rednet.send(senderID, {
-                    cmd = "db_pong",
-                    vaultID = MY_ID,
-                    name = cfg.name,
-                    vaultCount = vaultCount,
-                    totalFree = totalFree,
-                    rate = cfg.rate,
-                }, VAULT_PROTO)
+                local _, vc, tf = getClusterSongs()
+                rednet.send(senderID, { cmd = "db_pong", vaultID = MY_ID, name = cfg.name, vaultCount = vc, totalFree = tf, rate = cfg.rate }, VAULT_PROTO)
             elseif msg.cmd == "db_list" then
-                local allSongs, vaultCount, totalFree = getClusterSongs()
-                rednet.send(senderID, {
-                    cmd = "db_list_reply",
-                    vaultID = MY_ID,
-                    vaultCount = vaultCount,
-                    totalFree = totalFree,
-                    songs = allSongs,
-                }, VAULT_PROTO)
+                local allSongs, vc, tf = getClusterSongs()
+                rednet.send(senderID, { cmd = "db_list_reply", vaultID = MY_ID, vaultCount = vc, totalFree = tf, songs = allSongs }, VAULT_PROTO)
             elseif msg.cmd == "vault_list" and msg.vaultID and msg.vaultID ~= MY_ID then
-                msg.seen = os.clock()
-                peers[msg.vaultID] = msg
-                relayBroadcast(msg)
+                msg.seen = os.clock(); peers[msg.vaultID] = msg; relayBroadcast(msg)
             elseif msg.cmd == "vault_update" and type(msg.code) == "string" and #msg.code > 500 then
                 relayBroadcast(msg)
-                local incomingVer = tostring(msg.ver or "")
-                if incomingVer ~= "" and incomingVer ~= VAULT_VERSION then
-                    status = "Updating to v" .. incomingVer .. "..."
-                    draw()
-                    if writeSelfSource(msg.code) then
-                        os.sleep(0.2)
-                        os.reboot()
-                    end
+                local iv = tostring(msg.ver or "")
+                if iv ~= "" and iv ~= VAULT_VERSION then
+                    status = "Updating to v" .. iv .. "..."; draw()
+                    if writeSelfSource(msg.code) then os.sleep(0.2); os.reboot() end
                 end
-            elseif msg.cmd == "vault_chunk" and msg.finalTarget and msg.finalTarget ~= MY_ID then
-                local ft = tonumber(msg.finalTarget)
-                if ft then
-                    msg.finalTarget = nil
-                    rednet.send(ft, msg, VAULT_PROTO)
-                end
-            elseif msg.cmd == "vault_error" and msg.finalTarget and msg.finalTarget ~= MY_ID then
-                local ft = tonumber(msg.finalTarget)
-                if ft then
-                    msg.finalTarget = nil
-                    rednet.send(ft, msg, VAULT_PROTO)
-                end
+            elseif (msg.cmd == "vault_chunk" or msg.cmd == "vault_error") and msg.finalTarget and msg.finalTarget ~= MY_ID then
+                local ft = tonumber(msg.finalTarget); if ft then msg.finalTarget = nil; rednet.send(ft, msg, VAULT_PROTO) end
             elseif msg.cmd == "get" and msg.id then
-                local reqId = tostring(msg.id)
-                local targetID = tonumber(msg.originID) or senderID
-                local relayBack = tonumber(msg.replyVia)
+                local reqId, targetID, relayBack = tostring(msg.id), tonumber(msg.originID) or senderID, tonumber(msg.replyVia)
                 if index[reqId] then
-                    status = "Serving song to #" .. targetID
-                    draw()
-                    if relayBack and relayBack ~= MY_ID then
-                        sendSongChunks(relayBack, reqId, targetID)
-                    else
-                        sendSongChunks(targetID, reqId, nil)
-                    end
-                    status = "Sent song to #" .. targetID
+                    status = "Serving -> #" .. targetID; draw()
+                    sendSongChunks((relayBack and relayBack ~= MY_ID) and relayBack or targetID, reqId, (relayBack and relayBack ~= MY_ID) and targetID or nil)
+                    status = "Sent -> #" .. targetID
                 else
                     local owner = findPeerOwningSong(reqId)
-                    if owner then
-                        status = "Proxying #" .. owner .. " -> #" .. targetID
-                        sendToVault(owner, { cmd = "get", id = reqId, originID = targetID, replyVia = msg.replyVia or MY_ID })
-                    else
-                        sendToVault(targetID, { cmd = "vault_error", id = reqId, error = "Song not in row" })
-                    end
+                    if owner then sendToVault(owner, { cmd = "get", id = reqId, originID = targetID, replyVia = msg.replyVia or MY_ID })
+                    else sendToVault(targetID, { cmd = "vault_error", id = reqId, error = "Media not in row" }) end
                 end
             elseif msg.cmd == "play" and msg.id then
-                local s = index[tostring(msg.id)]
-                if s then status = startLocalSong(s) end
+                local s = index[tostring(msg.id)]; if s then status = startLocalSong(s) end
                 rednet.send(senderID, { cmd = "vault_status", status = status }, VAULT_PROTO)
             elseif msg.cmd == "stop" then
-                stopLocal()
-                status = "Stopped by #" .. senderID
-                rednet.send(senderID, { cmd = "vault_status", status = status }, VAULT_PROTO)
+                stopLocal(); status = "Stopped by #" .. senderID; rednet.send(senderID, { cmd = "vault_status", status = status }, VAULT_PROTO)
             elseif msg.cmd == "delete" and msg.id then
-                local id = tostring(msg.id)
-                local s = index[id]
+                local id, s = tostring(msg.id), index[tostring(msg.id)]
                 if s then
                     if playState.song and playState.song.id == id and playState.song.vaultID == MY_ID then stopLocal() end
                     if s.file and fs.exists(s.file) then fs.delete(s.file) end
-                    index[id] = nil
-                    saveSongList()
-                    status = "Deleted " .. trunc(s.title, 14)
-                    broadcastList()
-                    rednet.send(senderID, buildListPayload(), VAULT_PROTO)
+                    index[id] = nil; saveSongList(); status = "Deleted " .. trunc(s.title, 14); broadcastList(); rednet.send(senderID, buildListPayload(), VAULT_PROTO)
                 else
-                    local owner = findPeerOwningSong(id)
-                    if owner then
-                        sendToVault(owner, { cmd = "delete", id = id })
-                    end
+                    local owner = findPeerOwningSong(id); if owner then sendToVault(owner, { cmd = "delete", id = id }) end
                 end
             elseif msg.cmd == "save" and msg.url then
-                local originID = tonumber(msg.originID) or senderID
-                local dup = findDuplicateInRow(msg.url)
+                local originID, kind = tonumber(msg.originID) or senderID, (msg.kind == "video") and "video" or "audio"
+                local dup = findDuplicateInRow(msg.url, kind)
                 if dup then
-                    status = "Already saved: " .. trunc(dup.title, 12)
-                    rednet.send(originID, {
-                        cmd = "vault_saved",
-                        ok = true,
-                        already = true,
-                        vaultID = dup.vaultID or MY_ID,
-                        song = dup,
-                        sourceUrl = trim(msg.url),
-                        free = freeBytes(),
-                    }, VAULT_PROTO)
+                    rednet.send(originID, { cmd = "vault_saved", ok = true, already = true, kind = kind, vaultID = dup.vaultID or MY_ID, song = dup, sourceUrl = trim(msg.url), free = freeBytes() }, VAULT_PROTO)
                 elseif not msg.forceLocal then
-                    local bestID, bestFree = pickBestVaultForSave()
+                    local bestID = pickBestVaultForSave()
                     if bestID ~= MY_ID then
-                        status = "Routing save -> #" .. bestID
-                        sendToVault(bestID, {
-                            cmd = "save",
-                            url = msg.url,
-                            title = msg.title,
-                            rate = msg.rate or cfg.rate,
-                            originID = originID,
-                            replyVia = MY_ID,
-                            forceLocal = true,
-                        })
+                        sendToVault(bestID, { cmd = "save", kind = kind, url = msg.url, title = msg.title, rate = msg.rate or cfg.rate, vw = msg.vw, vh = msg.vh, fps = msg.fps, originID = originID, replyVia = MY_ID, forceLocal = true })
                     else
-                        local ok, res = convertAndSave(msg.url, msg.title, msg.rate or cfg.rate, showProgress)
-                        if ok then
-                            status = "Saved: " .. trunc(res.title, 14)
-                            rednet.send(originID, { cmd = "vault_saved", ok = true, vaultID = MY_ID, song = res, sourceUrl = trim(msg.url), free = freeBytes() }, VAULT_PROTO)
-                        else
-                            status = "Err: " .. trunc(tostring(res), 20)
-                            rednet.send(originID, { cmd = "vault_saved", ok = false, vaultID = MY_ID, sourceUrl = trim(msg.url), error = tostring(res) }, VAULT_PROTO)
-                        end
+                        local ok, res = (kind == "video") and convertAndSaveVideo(msg.url, msg.title, msg.vw, msg.vh, msg.fps, showProgress) or convertAndSaveAudio(msg.url, msg.title, msg.rate or cfg.rate, showProgress)
+                        rednet.send(originID, { cmd = "vault_saved", ok = ok, kind = kind, vaultID = MY_ID, song = ok and res or nil, error = not ok and tostring(res) or nil, sourceUrl = trim(msg.url), free = freeBytes() }, VAULT_PROTO)
                     end
                 else
-                    local ok, res = convertAndSave(msg.url, msg.title, msg.rate or cfg.rate, showProgress)
+                    local ok, res = (kind == "video") and convertAndSaveVideo(msg.url, msg.title, msg.vw, msg.vh, msg.fps, showProgress) or convertAndSaveAudio(msg.url, msg.title, msg.rate or cfg.rate, showProgress)
                     local gw = tonumber(msg.replyVia) or senderID
-                    if ok then
-                        status = "Saved: " .. trunc(res.title, 14)
-                        local payload = { cmd = "vault_saved", ok = true, vaultID = MY_ID, song = res, sourceUrl = trim(msg.url), free = freeBytes(), finalTarget = (gw ~= originID) and originID or nil }
-                        sendToVault(gw, payload)
-                    else
-                        status = "Err: " .. trunc(tostring(res), 20)
-                        local payload = { cmd = "vault_saved", ok = false, vaultID = MY_ID, sourceUrl = trim(msg.url), error = tostring(res), finalTarget = (gw ~= originID) and originID or nil }
-                        sendToVault(gw, payload)
-                    end
+                    sendToVault(gw, { cmd = "vault_saved", ok = ok, kind = kind, vaultID = MY_ID, song = ok and res or nil, error = not ok and tostring(res) or nil, sourceUrl = trim(msg.url), free = freeBytes(), finalTarget = (gw ~= originID) and originID or nil })
                 end
             elseif msg.cmd == "vault_saved" then
                 if msg.finalTarget and msg.finalTarget ~= MY_ID then
-                    local dest = tonumber(msg.finalTarget)
-                    if dest then
-                        msg.finalTarget = nil
-                        rednet.send(dest, msg, VAULT_PROTO)
-                    end
+                    local dest = tonumber(msg.finalTarget); if dest then msg.finalTarget = nil; rednet.send(dest, msg, VAULT_PROTO) end
                 end
                 if msg.ok and msg.song then
-                    status = "Saved on #" .. tostring(msg.vaultID or senderID) .. ": " .. trunc(msg.song.title, 12)
+                    status = "Saved #" .. tostring(msg.vaultID or senderID) .. ": " .. trunc(msg.song.title, 12)
                     if peers[msg.vaultID or senderID] and msg.free then peers[msg.vaultID or senderID].free = msg.free end
                     scanCluster()
                 else
@@ -1377,140 +1121,105 @@ while running do
                 end
             end
         end
-
     elseif ev == "peripheral" or ev == "peripheral_detach" then
-        speakers = findSpeakers()
-        openModems()
-        wakeAndStageConnected()
-        scanCluster()
-
+        speakers = findSpeakers(); openModems(); wakeAndStageConnected(); scanCluster()
+    elseif ev == "mouse_scroll" then
+        selected = selected + p1
+    elseif ev == "mouse_click" then
+        local _, h = term.getSize()
+        if p3 >= 4 and p3 <= h - 3 then
+            local idx, songs = scroll + (p3 - 3), getClusterSongs()
+            if idx >= 1 and idx <= #songs then
+                if idx == selected then status = songs[selected].isLocal and startLocalSong(songs[selected]) or fetchAndPlayRemote(songs[selected], showProgress)
+                else selected = idx end
+            end
+        end
     elseif ev == "key" then
         if p1 == keys.up then selected = math.max(1, selected - 1)
         elseif p1 == keys.down then selected = selected + 1
         elseif p1 == keys.space or p1 == keys.enter then
             local songs = getClusterSongs()
-            if playState.playing then
-                stopLocal(); status = "Stopped"
-            elseif songs[selected] then
-                local s = songs[selected]
-                if s.isLocal then status = startLocalSong(s)
-                else status = fetchAndPlayRemote(s, showProgress) end
-            end
+            if playState.playing then stopLocal(); status = "Stopped"
+            elseif songs[selected] then status = songs[selected].isLocal and startLocalSong(songs[selected]) or fetchAndPlayRemote(songs[selected], showProgress) end
         end
-
     elseif ev == "char" then
         local ch = tostring(p1):lower()
-        if ch == "q" then
-            running = false
+        if ch == "q" then running = false
+        elseif ch == "y" then openYouTubeSearchUi()
         elseif ch == "f" then
-            wakeAndStageConnected()
-            scanCluster()
-            broadcastList()
-            status = "Scanning row & waking PCs..."
+            local sw = sweepOrphans(); wakeAndStageConnected(); scanCluster(); broadcastList()
+            status = sw > 0 and ("Scanned row + freed " .. sw .. " orphan(s)") or "Scanning row & waking PCs..."
+        elseif ch == "v" then
+            local cur = 1
+            for i = 1, #VID_PRESETS do if VID_PRESETS[i].id == cfg.vidQuality then cur = i end end
+            local nxt = VID_PRESETS[(cur % #VID_PRESETS) + 1]
+            cfg.vidQuality = nxt.id; saveTbl(CFG_PATH, cfg)
+            status = string.format("Video Q: %s (%dx%d @ %dfps)", nxt.label, nxt.vw, nxt.vh, nxt.fps)
         elseif ch == "u" then
-            showProgress("Updating Vault & pushing to row...")
+            showProgress("Updating Media Vault & pushing to row...")
             local newCode = nil
             if http and http.get then
                 local sep = UPDATE_URL:find("?", 1, true) and "&" or "?"
                 local res = http.get(UPDATE_URL .. sep .. "t=" .. tostring(os.epoch and os.epoch("utc") or math.floor(os.clock() * 1000)))
-                if res then
-                    local body = res.readAll()
-                    res.close()
-                    if body and #body > 500 and body:find("VAULT_PROTO", 1, true) then
-                        newCode = body
-                    end
-                end
+                if res then local body = res.readAll(); res.close(); if body and #body > 500 and body:find("VAULT_PROTO", 1, true) then newCode = body end end
             end
             if newCode then
                 local newVer = newCode:match('VAULT_VERSION%s*=%s*"([^"]+)"') or "latest"
                 openModems()
                 local up = { cmd = "vault_update", ver = newVer, code = newCode, srcID = MY_ID, msgId = nextMsgId(), hops = 0, maxHops = 32 }
-                markSeen(up.msgId)
-                pcall(rednet.broadcast, up, VAULT_PROTO)
-                os.sleep(0.3)
-                if newVer ~= VAULT_VERSION then
-                    writeSelfSource(newCode)
-                    os.reboot()
-                else
-                    status = "Row synced (v" .. VAULT_VERSION .. ")"
-                end
+                markSeen(up.msgId); pcall(rednet.broadcast, up, VAULT_PROTO); os.sleep(0.3)
+                if newVer ~= VAULT_VERSION then writeSelfSource(newCode); os.reboot()
+                else status = "Row synced (v" .. VAULT_VERSION .. ")" end
             else
                 local selfCode = readSelfSource()
-                if selfCode and pushUpdateToRow(selfCode) then
-                    status = "Pushed local v" .. VAULT_VERSION .. " to row"
-                else
-                    status = "Update failed (HTTP/modem)"
-                end
+                status = (selfCode and pushUpdateToRow(selfCode)) and ("Pushed local v" .. VAULT_VERSION) or "Update failed"
             end
         elseif ch == "s" then
-            local url = prompt("Paste YouTube or .dfpwm URL:")
+            local url = prompt("Paste YouTube, .dfpwm, or .cvf URL:")
             if url and url ~= "" then
-                local title = prompt("Song title (blank = auto):")
-                local bestID, bestFree = pickBestVaultForSave()
-                if bestID == MY_ID then
-                    local ok, res = convertAndSave(url, title, cfg.rate, showProgress)
-                    if ok then
-                        status = string.format("Saved %s (%dKB)", trunc(res.title, 12), math.floor(res.size / 1024))
-                    else
-                        status = "Err: " .. trunc(tostring(res), 22)
+                local kind = url:lower():match("%.cvf") and "video" or "audio"
+                if kind == "audio" then
+                    term.setBackgroundColor(colors.black); term.clear(); term.setCursorPos(2, 2); term.setTextColor(colors.lime)
+                    term.write("Save format for URL:"); term.setCursorPos(2, 4); term.setTextColor(colors.white)
+                    term.write("[A] Audio (.cdf)   [V] Video (" .. getVidPreset().label .. ")")
+                    while true do
+                        local kev, kc = os.pullEvent()
+                        if kev == "char" then
+                            local lk = tostring(kc):lower()
+                            if lk == "v" then kind = "video"; break elseif lk == "a" then kind = "audio"; break end
+                        elseif kev == "key" and (kc == keys.enter or kc == keys.escape) then break end
                     end
-                else
-                    showProgress("Saving to Vault #" .. bestID .. " (" .. math.floor(bestFree / 1024) .. "KB)...")
-                    sendToVault(bestID, { cmd = "save", url = url, title = title, rate = cfg.rate, originID = MY_ID, replyVia = MY_ID, forceLocal = true })
-                    status = "Sent save to Vault #" .. bestID
                 end
+                saveToCluster(url, prompt((kind == "video" and "Video" or "Song") .. " title (blank = auto):"), kind)
             end
         elseif ch == "p" then
             local songs = getClusterSongs()
-            if playState.playing then
-                stopLocal(); status = "Stopped"
-            elseif songs[selected] then
-                local s = songs[selected]
-                if s.isLocal then status = startLocalSong(s)
-                else status = fetchAndPlayRemote(s, showProgress) end
-            else
-                status = "No song selected"
-            end
+            if playState.playing then stopLocal(); status = "Stopped"
+            elseif songs[selected] then status = songs[selected].isLocal and startLocalSong(songs[selected]) or fetchAndPlayRemote(songs[selected], showProgress)
+            else status = "No media selected" end
         elseif ch == "d" then
-            local songs = getClusterSongs()
-            local s = songs[selected]
+            local songs = getClusterSongs(); local s = songs[selected]
             if s then
                 if playState.song and playState.song.id == s.id and playState.song.vaultID == s.vaultID then stopLocal() end
                 if s.isLocal then
                     if s.file and fs.exists(s.file) then fs.delete(s.file) end
-                    index[s.id] = nil
-                    saveSongList()
-                    broadcastList()
-                    status = "Deleted " .. trunc(s.title, 14)
+                    index[s.id] = nil; saveSongList(); broadcastList(); status = "Deleted " .. trunc(s.title, 14)
                 else
-                    sendToVault(s.vaultID, { cmd = "delete", id = s.id })
-                    status = "Deleted on #" .. s.vaultID
+                    sendToVault(s.vaultID, { cmd = "delete", id = s.id }); status = "Deleted on #" .. s.vaultID
                 end
                 selected = math.max(1, selected - 1)
             end
         elseif ch == "r" then
-            local cur = 1
-            for i = 1, #RATES do if RATES[i] == cfg.rate then cur = i end end
-            cfg.rate = RATES[(cur % #RATES) + 1]
-            saveTbl(CFG_PATH, cfg)
-            broadcastList()
-            status = "Rate: " .. (RATE_DESCS[cfg.rate] or "24k FM") .. " (" .. bytesPerSec(cfg.rate) .. " B/s)"
+            local cur = 1; for i = 1, #RATES do if RATES[i] == cfg.rate then cur = i end end
+            cfg.rate = RATES[(cur % #RATES) + 1]; saveTbl(CFG_PATH, cfg); broadcastList()
+            status = "Audio: " .. (RATE_DESCS[cfg.rate] or "12k") .. " (" .. bytesPerSec(cfg.rate) .. " B/s)"
         elseif ch == "n" then
-            local nm = prompt("Vault name:")
-            if nm and nm ~= "" then
-                cfg.name = trunc(nm, 18)
-                saveTbl(CFG_PATH, cfg)
-                broadcastList()
-                status = "Renamed: " .. cfg.name
-            end
+            local nm = prompt("Media Vault name:")
+            if nm and nm ~= "" then cfg.name = trunc(nm, 18); saveTbl(CFG_PATH, cfg); broadcastList(); status = "Renamed: " .. cfg.name end
         elseif ch == "+" or ch == "=" then
-            cfg.volume = clamp(math.floor((cfg.volume + 0.2) * 10 + 0.5) / 10, 0.0, 3.0)
-            saveTbl(CFG_PATH, cfg)
-            status = "Vol: " .. math.floor(cfg.volume * 100 + 0.5) .. "%"
+            cfg.volume = clamp(math.floor((cfg.volume + 0.2) * 10 + 0.5) / 10, 0.0, 3.0); saveTbl(CFG_PATH, cfg); status = "Vol: " .. math.floor(cfg.volume * 100) .. "%"
         elseif ch == "-" or ch == "_" then
-            cfg.volume = clamp(math.floor((cfg.volume - 0.2) * 10 + 0.5) / 10, 0.0, 3.0)
-            saveTbl(CFG_PATH, cfg)
-            status = "Vol: " .. math.floor(cfg.volume * 100 + 0.5) .. "%"
+            cfg.volume = clamp(math.floor((cfg.volume - 0.2) * 10 + 0.5) / 10, 0.0, 3.0); saveTbl(CFG_PATH, cfg); status = "Vol: " .. math.floor(cfg.volume * 100) .. "%"
         end
     end
 end

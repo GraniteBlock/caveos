@@ -78,21 +78,36 @@ function Updater.parseManifest(raw, role)
     end
 
     local remoteVer = tostring(manifest.version or config.version)
-    local isServer = (role == "hub" or role == "worker" or role == "gps" or role == "shop" or role == "storage" or role == "music_box")
+    local cleanRole = tostring(role or "pocket")
+    if cleanRole == "" then cleanRole = "pocket" end
+    local isServer = (cleanRole == "hub" or cleanRole == "worker" or cleanRole == "gps" or cleanRole == "shop" or cleanRole == "storage" or cleanRole == "music_box" or cleanRole == "music_vault" or cleanRole == "cave_tv")
     local targetBucket = isServer and "server" or "pocket"
     local baseUrl = (type(manifest.baseUrl) == "string" and manifest.baseUrl ~= "")
         and manifest.baseUrl:gsub("/+$", "")
         or config.updater.defaultBaseUrl
 
+    local manifestHasRoles = false
+    for _, entry in pairs(manifest.files) do
+        if type(entry) == "table" and type(entry.roles) == "table" then
+            manifestHasRoles = true
+            break
+        end
+    end
+
     local changed = {}
+    local stale = {}
     for relPath, entry in pairs(manifest.files) do
         if Storage.isSafeRelativePath(relPath) and type(entry) == "table" and type(entry.hash) == "string" then
             local applies = false
-            if type(entry.targets) == "table" then
+            if manifestHasRoles and type(entry.roles) == "table" then
+                for i = 1, #entry.roles do
+                    if entry.roles[i] == cleanRole then applies = true break end
+                end
+            elseif not manifestHasRoles and type(entry.targets) == "table" then
                 for i = 1, #entry.targets do
                     if entry.targets[i] == targetBucket then applies = true break end
                 end
-            else
+            elseif not manifestHasRoles then
                 applies = true
             end
             if applies then
@@ -105,14 +120,18 @@ function Updater.parseManifest(raw, role)
                         url = baseUrl .. "/" .. relPath,
                     }
                 end
+            elseif manifestHasRoles and relPath:sub(1, 5) == "cave/" and fs and fs.exists and fs.exists("/" .. relPath) and not fs.isDir("/" .. relPath) then
+                stale[#stale + 1] = relPath
             end
         end
     end
     table.sort(changed, function(a, b) return a.path < b.path end)
+    table.sort(stale)
 
     return {
         version = remoteVer,
         changed = changed,
+        stale = stale,
         baseUrl = baseUrl,
     }
 end
@@ -133,7 +152,9 @@ function Updater.check(role)
 end
 
 function Updater.applyUpdate(info, onProgress)
-    if not info or type(info.changed) ~= "table" or #info.changed == 0 then
+    local hasChanged = info and type(info.changed) == "table" and #info.changed > 0
+    local hasStale = info and type(info.stale) == "table" and #info.stale > 0
+    if not hasChanged and not hasStale then
         return true, 0
     end
     local stamp = string.format("%.0f", math.floor(Storage.nowEpoch()))
@@ -211,12 +232,43 @@ function Updater.applyUpdate(info, onProgress)
         end
     end
 
+    local pruned = 0
+    if info and type(info.stale) == "table" then
+        for i = 1, #info.stale do
+            local rel = info.stale[i]
+            if Storage.isSafeRelativePath(rel) and rel:sub(1, 5) == "cave/" then
+                local target = "/" .. rel
+                if fs and fs.exists and fs.exists(target) and not fs.isDir(target) then
+                    pcall(fs.delete, target)
+                    pruned = pruned + 1
+                end
+            end
+        end
+        if pruned > 0 and fs and fs.list and fs.isDir then
+            local function removeEmptyDirs(dir)
+                if not fs.exists(dir) or not fs.isDir(dir) then return end
+                local okL, list = pcall(fs.list, dir)
+                if not okL or type(list) ~= "table" then return end
+                for i = 1, #list do
+                    local child = dir .. "/" .. list[i]
+                    if fs.isDir(child) then removeEmptyDirs(child) end
+                end
+                local okL2, list2 = pcall(fs.list, dir)
+                if okL2 and type(list2) == "table" and #list2 == 0 and dir ~= "/cave" then
+                    pcall(fs.delete, dir)
+                end
+            end
+            removeEmptyDirs("/cave")
+        end
+    end
+
     Storage.saveTable(config.paths.updateState, {
         version = info.version,
         updatedAt = Storage.nowEpoch(),
         filesUpdated = #downloaded,
+        filesPruned = pruned,
     })
-    Storage.log("INFO", "OTA updated to v" .. info.version .. " (" .. #downloaded .. " files)")
+    Storage.log("INFO", "OTA updated to v" .. info.version .. " (" .. #downloaded .. " updated, " .. pruned .. " pruned)")
     return true, #downloaded
 end
 
@@ -246,7 +298,8 @@ function Updater.autoCheckAndUpdate(role, interactive)
         return false, err
     end
 
-    if #info.changed == 0 then
+    local staleCount = (type(info.stale) == "table") and #info.stale or 0
+    if #info.changed == 0 and staleCount == 0 then
         if interactive then
             term.setCursorPos(2, 4)
             term.setTextColor(colors.white)
