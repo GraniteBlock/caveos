@@ -3,7 +3,7 @@
 -- Zero CaveOS dependencies (~60 KB footprint -> ~916 KB free / 1 MB PC, ~1.89 MB free / 2 MB PC).
 
 local VAULT_PROTO = "cave_music_vault"
-local VAULT_VERSION = "2.1.49"
+local VAULT_VERSION = "2.1.50"
 local UPDATE_URL = "https://raw.githubusercontent.com/GraniteBlock/caveos/main/cave/server/music_vault.lua"
 local SONGS_DIR = "/songs"
 local INDEX_PATH = "/songs/index.tbl"
@@ -1003,17 +1003,42 @@ local function showProgress(msg)
     term.setCursorPos(2, h - 1); term.setBackgroundColor(colors.black); term.setTextColor(colors.cyan); term.write(padRight(msg, w - 2))
 end
 
-local function saveToCluster(rawUrl, title, kind, vw, vh, fps)
+local function saveSingleKindToCluster(rawUrl, title, kind, vw, vh, fps)
     local vp = getVidPreset()
     vw, vh, fps = vw or vp.vw, vh or vp.vh, fps or vp.fps
+    local dup = findDuplicateInRow(rawUrl, kind)
+    if dup then
+        status = "Already in #" .. tostring(dup.vaultID or MY_ID) .. " (" .. kind .. ")"
+        return true, dup
+    end
     local bestID, bestFree = pickBestVaultForSave()
     if bestID == MY_ID then
         local ok, res = (kind == "video") and convertAndSaveVideo(rawUrl, title, vw, vh, fps, showProgress) or convertAndSaveAudio(rawUrl, title, cfg.rate, showProgress)
         status = ok and string.format("Saved %s (%dKB)", trunc(res.title, 12), math.floor(res.size / 1024)) or ("Err: " .. trunc(tostring(res), 24))
+        return ok, res
     else
-        showProgress("Routing -> Vault #" .. bestID .. " (" .. math.floor(bestFree / 1024) .. "KB)...")
+        showProgress("Routing " .. kind .. " -> Vault #" .. bestID .. " (" .. math.floor(bestFree / 1024) .. "KB)...")
         sendToVault(bestID, { cmd = "save", kind = kind, url = rawUrl, title = title, rate = cfg.rate, vw = vw, vh = vh, fps = fps, originID = MY_ID, replyVia = MY_ID, forceLocal = true })
         status = "Sent " .. kind .. " save -> #" .. bestID
+        return true, nil
+    end
+end
+
+local function saveToCluster(rawUrl, title, kind, vw, vh, fps)
+    if kind == "both" then
+        local bestID, bestFree = pickBestVaultForSave()
+        if bestID == MY_ID then
+            saveSingleKindToCluster(rawUrl, title, "video", vw, vh, fps)
+            saveSingleKindToCluster(rawUrl, title, "audio", vw, vh, fps)
+            status = "Saved Video + Audio!"
+        else
+            local vp = getVidPreset()
+            showProgress("Routing Vid+Aud -> Vault #" .. bestID .. " (" .. math.floor(bestFree / 1024) .. "KB)...")
+            sendToVault(bestID, { cmd = "save", kind = "both", url = rawUrl, title = title, rate = cfg.rate, vw = vw or vp.vw, vh = vh or vp.vh, fps = fps or vp.fps, originID = MY_ID, replyVia = MY_ID, forceLocal = true })
+            status = "Sent Vid+Aud -> #" .. bestID
+        end
+    else
+        saveSingleKindToCluster(rawUrl, title, kind, vw, vh, fps)
     end
 end
 
@@ -1056,7 +1081,7 @@ local function openYouTubeSearchUi()
             end
             term.setBackgroundColor(colors.black); term.setCursorPos(1, h - 1); term.write(string.rep(" ", w))
             term.setCursorPos(1, h); term.setBackgroundColor(colors.gray); term.setTextColor(colors.white)
-            term.write(padRight(" [A]Save Audio  [V]Save Video (" .. getVidPreset().label .. ")  [B]Back", w))
+            term.write(padRight(" [S]Both(Vid+Aud) [V]Vid(" .. getVidPreset().label .. ") [A]Aud [B]Back", w))
         end
         local ev, p1, p2, p3 = os.pullEvent()
         if ev == "key" then
@@ -1069,8 +1094,9 @@ local function openYouTubeSearchUi()
         elseif ev == "char" then
             local ch = tostring(p1):lower()
             if ch == "b" or ch == "q" then return
-            elseif (ch == "a" or ch == "v") and results[rSel] then
-                saveToCluster(results[rSel].url, results[rSel].title, ch == "v" and "video" or "audio"); return
+            elseif (ch == "s" or ch == "a" or ch == "v") and results[rSel] then
+                local k = (ch == "s" and "both") or (ch == "v" and "video") or "audio"
+                saveToCluster(results[rSel].url, results[rSel].title, k); return
             end
         end
     end
@@ -1184,24 +1210,28 @@ while running do
                     local owner = findPeerOwningSong(id); if owner then sendToVault(owner, { cmd = "delete", id = id }) end
                 end
             elseif msg.cmd == "save" and msg.url then
-                local originID, kind = tonumber(msg.originID) or senderID, (msg.kind == "video") and "video" or "audio"
-                local dup = findDuplicateInRow(msg.url, kind)
-                if dup then
-                    rednet.send(originID, { cmd = "vault_saved", ok = true, already = true, kind = kind, vaultID = dup.vaultID or MY_ID, song = dup, sourceUrl = trim(msg.url), free = freeBytes() }, VAULT_PROTO)
-                elseif not msg.forceLocal then
-                    local bestID = pickBestVaultForSave()
-                    if bestID ~= MY_ID then
-                        sendToVault(bestID, { cmd = "save", kind = kind, url = msg.url, title = msg.title, rate = msg.rate or cfg.rate, vw = msg.vw, vh = msg.vh, fps = msg.fps, originID = originID, replyVia = MY_ID, forceLocal = true })
-                    else
-                        local ok, res = (kind == "video") and convertAndSaveVideo(msg.url, msg.title, msg.vw, msg.vh, msg.fps, showProgress) or convertAndSaveAudio(msg.url, msg.title, msg.rate or cfg.rate, showProgress)
-                        rednet.send(originID, { cmd = "vault_saved", ok = ok, kind = kind, vaultID = MY_ID, song = ok and res or nil, error = not ok and tostring(res) or nil, sourceUrl = trim(msg.url), free = freeBytes() }, VAULT_PROTO)
-                        dirty = true
-                    end
+                local originID = tonumber(msg.originID) or senderID
+                local rawKind = (msg.kind == "both" or msg.kind == "video") and msg.kind or "audio"
+                local bestID = not msg.forceLocal and pickBestVaultForSave() or MY_ID
+                if not msg.forceLocal and bestID ~= MY_ID then
+                    sendToVault(bestID, { cmd = "save", kind = rawKind, url = msg.url, title = msg.title, rate = msg.rate or cfg.rate, vw = msg.vw, vh = msg.vh, fps = msg.fps, originID = originID, replyVia = MY_ID, forceLocal = true })
                 else
-                    local ok, res = (kind == "video") and convertAndSaveVideo(msg.url, msg.title, msg.vw, msg.vh, msg.fps, showProgress) or convertAndSaveAudio(msg.url, msg.title, msg.rate or cfg.rate, showProgress)
+                    local kinds = (rawKind == "both") and { "video", "audio" } or { rawKind }
                     local gw = tonumber(msg.replyVia) or senderID
-                    sendToVault(gw, { cmd = "vault_saved", ok = ok, kind = kind, vaultID = MY_ID, song = ok and res or nil, error = not ok and tostring(res) or nil, sourceUrl = trim(msg.url), free = freeBytes(), finalTarget = (gw ~= originID) and originID or nil })
-                    dirty = true
+                    for _, kind in ipairs(kinds) do
+                        local dup = findDuplicateInRow(msg.url, kind)
+                        if dup then
+                            local rep = { cmd = "vault_saved", ok = true, already = true, kind = kind, vaultID = dup.vaultID or MY_ID, song = dup, sourceUrl = trim(msg.url), free = freeBytes() }
+                            if msg.forceLocal and gw ~= MY_ID then rep.finalTarget = (gw ~= originID) and originID or nil; sendToVault(gw, rep)
+                            else rednet.send(originID, rep, VAULT_PROTO) end
+                        else
+                            local ok, res = (kind == "video") and convertAndSaveVideo(msg.url, msg.title, msg.vw, msg.vh, msg.fps, showProgress) or convertAndSaveAudio(msg.url, msg.title, msg.rate or cfg.rate, showProgress)
+                            local rep = { cmd = "vault_saved", ok = ok, kind = kind, vaultID = MY_ID, song = ok and res or nil, error = not ok and tostring(res) or nil, sourceUrl = trim(msg.url), free = freeBytes() }
+                            if msg.forceLocal and gw ~= MY_ID then rep.finalTarget = (gw ~= originID) and originID or nil; sendToVault(gw, rep)
+                            else rednet.send(originID, rep, VAULT_PROTO) end
+                            dirty = true
+                        end
+                    end
                 end
             elseif msg.cmd == "vault_saved" then
                 if msg.finalTarget and msg.finalTarget ~= MY_ID then
@@ -1278,20 +1308,23 @@ while running do
         elseif ch == "s" then
             local url = prompt("Paste YouTube, .dfpwm, or .cvf URL:")
             if url and url ~= "" then
-                local kind = url:lower():match("%.cvf") and "video" or "audio"
-                if kind == "audio" then
+                local kind = url:lower():match("%.cvf") and "video" or "both"
+                if kind ~= "video" then
                     term.setBackgroundColor(colors.black); term.clear(); term.setCursorPos(2, 2); term.setTextColor(colors.lime)
                     term.write("Save format for URL:"); term.setCursorPos(2, 4); term.setTextColor(colors.white)
-                    term.write("[A] Audio (.cdf)   [V] Video (" .. getVidPreset().label .. ")")
+                    term.write("[B] Both (Vid+Aud)  [V] Video (" .. getVidPreset().label .. ")  [A] Audio")
                     while true do
                         local kev, kc = os.pullEvent()
                         if kev == "char" then
                             local lk = tostring(kc):lower()
-                            if lk == "v" then kind = "video"; break elseif lk == "a" then kind = "audio"; break end
+                            if lk == "b" then kind = "both"; break
+                            elseif lk == "v" then kind = "video"; break
+                            elseif lk == "a" then kind = "audio"; break end
                         elseif kev == "key" and (kc == keys.enter or kc == keys.escape) then break end
                     end
                 end
-                saveToCluster(url, prompt((kind == "video" and "Video" or "Song") .. " title (blank = auto):"), kind)
+                local tLbl = (kind == "both" and "Title") or (kind == "video" and "Video title") or "Song title"
+                saveToCluster(url, prompt(tLbl .. " (blank = auto):"), kind)
             end
             dirty = true
         elseif ch == "p" then
