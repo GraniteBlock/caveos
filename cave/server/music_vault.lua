@@ -3,7 +3,7 @@
 -- Zero CaveOS dependencies (~60 KB footprint -> ~916 KB free / 1 MB PC, ~1.89 MB free / 2 MB PC).
 
 local VAULT_PROTO = "cave_music_vault"
-local VAULT_VERSION = "2.1.53"
+local VAULT_VERSION = "2.1.55"
 local UPDATE_URL = "https://raw.githubusercontent.com/GraniteBlock/caveos/main/cave/server/music_vault.lua"
 local SONGS_DIR = "/songs"
 local INDEX_PATH = "/songs/index.tbl"
@@ -227,16 +227,30 @@ local function stopSpeakers(speakers)
     for i = 1, #speakers do if type(speakers[i].stop) == "function" then pcall(speakers[i].stop) end end
 end
 
+local isHost, wiredModemCount, wirelessModemCount = false, 0, 0
+
 local function openModems()
-    local n = 0
-    if not peripheral or not peripheral.getNames or not rednet then return 0 end
+    local n, wired, wireless = 0, 0, 0
+    if not peripheral or not peripheral.getNames or not rednet then
+        isHost, wiredModemCount, wirelessModemCount = false, 0, 0
+        return 0, 0, 0
+    end
     for _, name in ipairs(peripheral.getNames()) do
         if peripheral.getType(name) == "modem" then
             if not (rednet.isOpen and rednet.isOpen(name)) then pcall(rednet.open, name) end
             n = n + 1
+            local okW, m = pcall(peripheral.wrap, name)
+            local wl = false
+            if okW and m and type(m.isWireless) == "function" then
+                local okI, r = pcall(m.isWireless)
+                if okI and r then wl = true end
+            end
+            if wl then wireless = wireless + 1 else wired = wired + 1 end
         end
     end
-    return n
+    isHost = (wireless > 0)
+    wiredModemCount, wirelessModemCount = wired, wireless
+    return n, wired, wireless
 end
 
 local function yieldOnce()
@@ -472,7 +486,7 @@ local function buildListPayload()
         local s = songs[i]
         summary[i] = { id = s.id, kind = s.kind or "audio", title = s.title, rate = s.rate, factor = s.factor, size = s.size, duration = s.duration, vw = s.vw, vh = s.vh, fps = s.fps, sourceUrl = s.sourceUrl, ytId = s.ytId }
     end
-    return { cmd = "vault_list", vaultID = MY_ID, srcID = MY_ID, msgId = nextMsgId(), hops = 0, maxHops = 32, name = cfg.name, ver = VAULT_VERSION, rate = cfg.rate, vidQuality = cfg.vidQuality, cfgTs = cfg.cfgTs or 0, free = freeBytes(), songs = summary }
+    return { cmd = "vault_list", vaultID = MY_ID, srcID = MY_ID, msgId = nextMsgId(), hops = 0, maxHops = 32, name = cfg.name, ver = VAULT_VERSION, isHost = isHost, rate = cfg.rate, vidQuality = cfg.vidQuality, cfgTs = cfg.cfgTs or 0, free = freeBytes(), songs = summary }
 end
 
 local function broadcastList()
@@ -500,6 +514,7 @@ end
 local function getClusterSongs()
     local all, totalFree, vaultCount = {}, freeBytes(), 1
     local peerIDs = { MY_ID }
+    local hostIDs = isHost and { MY_ID } or {}
     for _, s in ipairs(listLocalSongs()) do
         all[#all + 1] = { id = s.id, kind = s.kind or "audio", title = s.title, rate = s.rate, factor = s.factor, size = s.size, duration = s.duration, vw = s.vw, vh = s.vh, fps = s.fps, sourceUrl = s.sourceUrl, ytId = s.ytId, file = s.file, vaultID = MY_ID, vaultName = cfg.name, isLocal = true }
     end
@@ -508,6 +523,7 @@ local function getClusterSongs()
         if pid ~= MY_ID and type(info) == "table" and (now - (info.seen or 0)) < 300 then
             vaultCount = vaultCount + 1
             peerIDs[#peerIDs + 1] = pid
+            if info.isHost then hostIDs[#hostIDs + 1] = pid end
             totalFree = totalFree + (tonumber(info.free) or 0)
             for _, s in ipairs(info.songs or {}) do
                 if type(s) == "table" and s.id then
@@ -517,12 +533,24 @@ local function getClusterSongs()
         end
     end
     table.sort(peerIDs)
+    table.sort(hostIDs)
     table.sort(all, function(a, b)
         local ta, tb = tostring(a.title or ""):lower(), tostring(b.title or ""):lower()
         if ta ~= tb then return ta < tb end
         return (a.vaultID or 0) < (b.vaultID or 0)
     end)
-    return all, vaultCount, totalFree, peerIDs
+    return all, vaultCount, totalFree, peerIDs, hostIDs
+end
+
+local function pickPrimaryHostID()
+    local best = isHost and MY_ID or nil
+    local now = os.clock()
+    for pid, info in pairs(peers) do
+        if pid ~= MY_ID and type(info) == "table" and info.isHost and (now - (info.seen or 0)) < 300 then
+            if not best or pid < best then best = pid end
+        end
+    end
+    return best
 end
 
 local function pickBestVaultForSave()
@@ -530,7 +558,7 @@ local function pickBestVaultForSave()
     for pid, info in pairs(peers) do
         if pid ~= MY_ID and type(info) == "table" and (now - (info.seen or 0)) < 300 then
             local pf = tonumber(info.free) or 0
-            if pf > bestFree then bestFree, bestID = pf, pid end
+            if pf > bestFree or (pf == bestFree and pid < bestID) then bestFree, bestID = pf, pid end
         end
     end
     return bestID, bestFree
@@ -565,6 +593,8 @@ local function searchYouTube(query)
     end
     return out, nil
 end
+
+local incomingStores, pendingStoreAcks = {}, {}
 
 -- Shared /prepare + /chunk or direct stream downloader
 local function downloadHttpMedia(prepBaseUrl, chunkQueryFn, directUrl, ytId, onStatus, onChunk)
@@ -609,47 +639,131 @@ local function downloadHttpMedia(prepBaseUrl, chunkQueryFn, directUrl, ytId, onS
     end
 
     if chunkMode then
-        local off, cSize, totalSize = 0, chunkMode.chunkSize, chunkMode.size
-        while true do
-            if totalSize > 0 and off >= totalSize then break end
-            if onStatus then
-                local dlPct = (totalSize > 0) and math.min(100, math.floor(off * 100 / totalSize)) or 0
-                local lbl = totalSize > 0 and string.format("DL %d%% (%d/%dKB)", dlPct, math.floor(off / 1024), math.floor(totalSize / 1024)) or string.format("DL %dKB", math.floor(off / 1024))
-                onStatus(lbl, 50 + math.floor(dlPct * 0.5))
+        local cSize, totalSize = chunkMode.chunkSize, chunkMode.size
+        local MAX_INFLIGHT = (totalSize > 0) and 4 or 1
+        local nextReqOff, nextFlushOff, bytesDone = 0, 0, 0
+        local inFlight, inFlightN, readyBuf, retryQ = {}, 0, {}, {}
+        local hitEof, lastEnd = false, 0
+
+        local function startAsyncChunk(off, sz, tries)
+            local url = chunkQueryFn(off, sz)
+            local okReq, retReq = pcall(http.request, { url = url, binary = true })
+            if not (okReq and retReq ~= false) then
+                local ok2, ret2 = pcall(http.request, url, nil, nil, true)
+                if not (ok2 and ret2 ~= false) then return false end
             end
-            local hCh, chErr = nil, nil
-            for attempt = 1, 3 do
-                hCh, chErr = fetchUrlOnce(chunkQueryFn(off, cSize), true, 40)
-                if hCh then break end
-                if attempt < 3 then sleep(1.0) end
-            end
-            if not hCh then return false, trunc(tostring(chErr or "Chunk fail"), 24) end
-            local xDone, xTotal = nil, nil
-            if type(hCh.getResponseHeaders) == "function" then
-                local okH, hdrs = pcall(hCh.getResponseHeaders)
-                if okH and type(hdrs) == "table" then
-                    for k, v in pairs(hdrs) do
-                        local lk = tostring(k):lower()
-                        if lk == "x-done" then xDone = tostring(v)
-                        elseif lk == "x-total-size" then xTotal = tonumber(v) end
+            inFlight[url] = { offset = off, size = sz, retries = tries or 0, startedAt = os.clock() }
+            inFlightN = inFlightN + 1
+            return true
+        end
+
+        local function pumpRequests()
+            while inFlightN < MAX_INFLIGHT do
+                if #retryQ > 0 then
+                    local r = table.remove(retryQ, 1)
+                    if not startAsyncChunk(r.offset, r.size, r.retries) then
+                        return false, "HTTP blocked"
                     end
+                elseif not hitEof and (totalSize <= 0 or nextReqOff < totalSize) then
+                    local sz = (totalSize > 0) and math.min(cSize, totalSize - nextReqOff) or cSize
+                    if not startAsyncChunk(nextReqOff, sz, 0) then
+                        return false, "HTTP blocked"
+                    end
+                    nextReqOff = nextReqOff + sz
+                else
+                    break
                 end
             end
-            if xTotal and xTotal > 0 then totalSize = xTotal end
-            local isDone = (xDone == nil) or (xDone == "1") or (xDone:lower() == "true")
-            local okR, data = pcall(hCh.readAll); pcall(hCh.close)
-            if not okR or not data or #data == 0 then
-                if isDone then break end
-                sleep(1.5)
-            else
-                off = off + #data
-                local okW, errW = onChunk(data, chunkMode.sampleRate)
-                if not okW then return false, errW or "Write error" end
-                if isDone and #data < cSize then break end
-                yieldOnce()
+            return true, nil
+        end
+
+        local okP, errP = pumpRequests()
+        if not okP then return false, errP end
+        local watchTimer = os.startTimer(2.0)
+
+        while true do
+            if totalSize > 0 and nextFlushOff >= totalSize then return true, nil end
+            if hitEof and inFlightN == 0 and #retryQ == 0 and readyBuf[nextFlushOff] == nil then
+                return (nextFlushOff >= lastEnd), (nextFlushOff >= lastEnd) and nil or "Incomplete download"
+            end
+            if onStatus then
+                local dlPct = (totalSize > 0) and math.min(100, math.floor(bytesDone * 100 / totalSize)) or 0
+                local lbl = totalSize > 0
+                    and string.format("DL %d%% (%d/%dKB) x%d", dlPct, math.floor(bytesDone / 1024), math.floor(totalSize / 1024), math.max(1, inFlightN))
+                    or string.format("DL %dKB", math.floor(bytesDone / 1024))
+                onStatus(lbl, 50 + math.floor(dlPct * 0.5))
+            end
+
+            local ev, a, b, c = os.pullEvent()
+            if ev == "http_success" and inFlight[a] then
+                local meta = inFlight[a]; inFlight[a] = nil; inFlightN = inFlightN - 1
+                local xDone, xTotal = nil, nil
+                if type(b.getResponseHeaders) == "function" then
+                    local okH, hdrs = pcall(b.getResponseHeaders)
+                    if okH and type(hdrs) == "table" then
+                        for k, v in pairs(hdrs) do
+                            local lk = tostring(k):lower()
+                            if lk == "x-done" then xDone = tostring(v)
+                            elseif lk == "x-total-size" then xTotal = tonumber(v) end
+                        end
+                    end
+                end
+                if xTotal and xTotal > 0 then totalSize = xTotal end
+                local isDone = (xDone == nil) or (xDone == "1") or (xDone:lower() == "true")
+                local okR, data = pcall(b.readAll); pcall(b.close)
+                if not okR or not data or #data == 0 then
+                    if isDone then
+                        hitEof = true
+                        if meta.offset > lastEnd then lastEnd = meta.offset end
+                    elseif meta.retries < 3 then
+                        retryQ[#retryQ + 1] = { offset = meta.offset, size = meta.size, retries = meta.retries + 1 }
+                    else
+                        return false, "Empty chunk"
+                    end
+                else
+                    readyBuf[meta.offset] = data
+                    bytesDone = bytesDone + #data
+                    if meta.offset + #data > lastEnd then lastEnd = meta.offset + #data end
+                    if isDone and #data < meta.size then hitEof = true end
+                    while readyBuf[nextFlushOff] ~= nil do
+                        local piece = readyBuf[nextFlushOff]
+                        readyBuf[nextFlushOff] = nil
+                        nextFlushOff = nextFlushOff + #piece
+                        local okW, errW = onChunk(piece, chunkMode.sampleRate)
+                        if not okW then return false, errW or "Write error" end
+                    end
+                end
+                local okNext, errNext = pumpRequests()
+                if not okNext then return false, errNext end
+            elseif ev == "http_failure" and inFlight[a] then
+                if type(c) == "table" and c.close then pcall(c.close) end
+                local meta = inFlight[a]; inFlight[a] = nil; inFlightN = inFlightN - 1
+                if meta.retries < 3 then
+                    retryQ[#retryQ + 1] = { offset = meta.offset, size = meta.size, retries = meta.retries + 1 }
+                    local okNext, errNext = pumpRequests()
+                    if not okNext then return false, errNext end
+                else
+                    return false, trunc(tostring(b or "Chunk fail"), 24)
+                end
+            elseif ev == "rednet_message" and c == VAULT_PROTO and type(b) == "table" and b.cmd == "vault_store_ack" and b.txId then
+                pendingStoreAcks[b.txId] = b
+            elseif ev == "timer" and a == watchTimer then
+                local nowC = os.clock()
+                for u, meta in pairs(inFlight) do
+                    if (nowC - meta.startedAt) > 40 then
+                        inFlight[u] = nil; inFlightN = inFlightN - 1
+                        if meta.retries < 3 then
+                            retryQ[#retryQ + 1] = { offset = meta.offset, size = meta.size, retries = meta.retries + 1 }
+                        else
+                            return false, "Chunk timeout"
+                        end
+                    end
+                end
+                local okNext, errNext = pumpRequests()
+                if not okNext then return false, errNext end
+                watchTimer = os.startTimer(2.0)
             end
         end
-        return true, nil
     end
 
     if onStatus then onStatus("Downloading stream...") end
@@ -668,7 +782,110 @@ local function downloadHttpMedia(prepBaseUrl, chunkQueryFn, directUrl, ytId, onS
     return true, nil
 end
 
-local function convertAndSaveAudio(rawUrl, title, targetRate, onStatus)
+local function waitStoreAck(txId, timeoutSec)
+    if pendingStoreAcks[txId] then
+        local r = pendingStoreAcks[txId]; pendingStoreAcks[txId] = nil; return r
+    end
+    local tm = os.startTimer(timeoutSec or 8.0)
+    while true do
+        local ev, p1, p2, p3 = os.pullEvent()
+        if ev == "rednet_message" and p3 == VAULT_PROTO and type(p2) == "table" then
+            if p2.cmd == "vault_store_ack" and p2.txId == txId then
+                pendingStoreAcks[txId] = nil; return p2
+            elseif p2.cmd == "vault_store_ack" and p2.txId then
+                pendingStoreAcks[p2.txId] = p2
+            elseif p2.cmd == "vault_list" and p2.vaultID and p2.vaultID ~= MY_ID then
+                p2.seen = os.clock(); peers[p2.vaultID] = p2; if p2.msgId then relayBroadcast(p2) end
+            end
+        elseif ev == "timer" and p1 == tm then
+            return { ok = false, error = "Node write timeout" }
+        end
+    end
+end
+
+local function openMediaWriter(destID, id, kind, ext)
+    local outPath, tmpPath = SONGS_DIR .. "/" .. id .. "." .. ext, SONGS_DIR .. "/" .. id .. "." .. ext .. ".tmp"
+    if not destID or destID == MY_ID then
+        if fs.exists(tmpPath) then fs.delete(tmpPath) end
+        local fh = fs.open(tmpPath, "wb")
+        if not fh then return nil, "Disk full (" .. refreshFreeBytes() .. "B)" end
+        return {
+            isRemote = false,
+            write = function(bytes)
+                if refreshFreeBytes() < #bytes + 2048 then return false, "Disk full" end
+                if not pcall(fh.write, bytes) then return false, "Disk full" end
+                return true
+            end,
+            abort = function()
+                pcall(fh.close)
+                if fs.exists(tmpPath) then fs.delete(tmpPath) end
+                refreshFreeBytes()
+            end,
+            commit = function(entry)
+                pcall(fh.close)
+                if fs.exists(outPath) then fs.delete(outPath) end
+                fs.move(tmpPath, outPath)
+                entry.file = outPath
+                entry.vaultID = MY_ID
+                index[id] = entry; saveSongList(); broadcastList()
+                return true, entry, freeBytes()
+            end,
+        }
+    end
+    local txId = MY_ID .. "_" .. math.random(100000, 999999) .. "_" .. math.floor(os.clock() * 1000)
+    pendingStoreAcks[txId] = nil
+    sendToVault(destID, { cmd = "vault_store_begin", txId = txId, id = id, kind = kind, ext = ext, originHostID = MY_ID })
+    local ack = waitStoreAck(txId, 5.0)
+    if not ack or not ack.ok then
+        return nil, (ack and ack.error) or ("Node #" .. tostring(destID) .. " busy")
+    end
+    local buf, seq, sentCount, STORE_CHUNK = "", 0, 0, 32768
+    local function sendBuf(force)
+        while #buf >= STORE_CHUNK or (force and #buf > 0) do
+            if pendingStoreAcks[txId] and pendingStoreAcks[txId].ok == false then
+                local e = pendingStoreAcks[txId].error or "Node disk full"
+                pendingStoreAcks[txId] = nil
+                return false, e
+            end
+            local take = math.min(#buf, STORE_CHUNK)
+            local piece = buf:sub(1, take)
+            buf = buf:sub(take + 1)
+            seq = seq + 1; sentCount = sentCount + 1
+            sendToVault(destID, { cmd = "vault_store_chunk", txId = txId, seq = seq, data = piece })
+            if sentCount % 4 == 0 then yieldOnce() end
+        end
+        return true
+    end
+    return {
+        isRemote = true,
+        write = function(bytes)
+            buf = buf .. bytes
+            return sendBuf(false)
+        end,
+        abort = function()
+            pendingStoreAcks[txId] = nil
+            sendToVault(destID, { cmd = "vault_store_abort", txId = txId })
+        end,
+        commit = function(entry)
+            local okF, errF = sendBuf(true)
+            if not okF then
+                sendToVault(destID, { cmd = "vault_store_abort", txId = txId })
+                return false, errF
+            end
+            entry.file = outPath
+            entry.vaultID = destID
+            sendToVault(destID, { cmd = "vault_store_end", txId = txId, id = id, entry = entry })
+            local endAck = waitStoreAck(txId, 12.0)
+            if not endAck or not endAck.ok then
+                return false, (endAck and endAck.error) or "Node commit failed"
+            end
+            if peers[destID] and endAck.free then peers[destID].free = endAck.free end
+            return true, entry, endAck.free
+        end,
+    }
+end
+
+local function convertAndSaveAudio(rawUrl, title, targetRate, onStatus, destID)
     local okMod, dfpwm = pcall(require, "cc.audio.dfpwm")
     if not okMod or not dfpwm.make_decoder or not dfpwm.make_encoder then return false, "Missing cc.audio.dfpwm" end
     local playUrl = resolveAudioUrl(rawUrl, cfg.streamApi)
@@ -678,10 +895,8 @@ local function convertAndSaveAudio(rawUrl, title, targetRate, onStatus)
     local ytId = extractYouTubeId(rawUrl)
     local id = safeId(ytId or math.random(10000, 99999))
     if index[id] then id = safeId(id .. math.random(10, 99)) end
-    local outPath, tmpPath = SONGS_DIR .. "/" .. id .. ".cdf", SONGS_DIR .. "/" .. id .. ".cdf.tmp"
-    if fs.exists(tmpPath) then fs.delete(tmpPath) end
-    local outFh = fs.open(tmpPath, "wb")
-    if not outFh then return false, "Disk full (" .. freeBytes() .. "B)" end
+    local writer, wErr = openMediaWriter(destID, id, "audio", "cdf")
+    if not writer then return false, wErr or "Disk full" end
 
     local decoder, encoder = dfpwm.make_decoder(), dfpwm.make_encoder()
     local carry, carryN, downBuf, downN, totalOut = {}, 0, {}, 0, 0
@@ -693,8 +908,8 @@ local function convertAndSaveAudio(rawUrl, title, targetRate, onStatus)
         playUrl, ytId, onStatus,
         function(chunk, serverRate)
             if factor == 1 or (serverRate and tonumber(serverRate) == normRate) then
-                if refreshFreeBytes() < #chunk + 2048 then return false, "Disk full" end
-                if not pcall(outFh.write, chunk) then return false, "Disk full" end
+                local okW, errW = writer.write(chunk)
+                if not okW then return false, errW or "Write failed" end
                 totalOut = totalOut + #chunk; return true
             end
             local okD, pcm = pcall(decoder, chunk)
@@ -714,36 +929,33 @@ local function convertAndSaveAudio(rawUrl, title, targetRate, onStatus)
                 for i = flushN + 1, downN do downBuf[i] = nil end
                 local encoded = encoder(downBuf)
                 if encoded and #encoded > 0 then
-                    if refreshFreeBytes() < #encoded + 2048 then return false, "Disk full" end
-                    if not pcall(outFh.write, encoded) then return false, "Disk full" end
+                    local okW, errW = writer.write(encoded)
+                    if not okW then return false, errW or "Write failed" end
                     totalOut = totalOut + #encoded
                 end
                 downBuf, downN = nextBuf, rem
             end
             return true
         end)
-    pcall(outFh.close)
 
     if not okDl or totalOut == 0 then
-        if fs.exists(tmpPath) then fs.delete(tmpPath) end
-        refreshFreeBytes()
+        writer.abort()
         return false, dlErr or "Empty stream"
     end
-    if fs.exists(outPath) then fs.delete(outPath) end
-    fs.move(tmpPath, outPath)
 
     local entry = {
         id = id, kind = "audio",
         title = trunc(trim(title) ~= "" and trim(title) or guessTitle(rawUrl, "audio"), 28),
         rate = normRate, factor = factor, size = totalOut,
         duration = math.floor(totalOut / bytesPerSec(normRate)),
-        file = outPath, sourceUrl = trim(rawUrl or ""), ytId = ytId,
+        sourceUrl = trim(rawUrl or ""), ytId = ytId,
     }
-    index[id] = entry; saveSongList(); broadcastList()
-    return true, entry
+    local okC, resC, destFree = writer.commit(entry)
+    if not okC then return false, tostring(resC or "Commit failed") end
+    return true, resC, destFree
 end
 
-local function convertAndSaveVideo(rawUrl, title, vw, vh, fps, onStatus)
+local function convertAndSaveVideo(rawUrl, title, vw, vh, fps, onStatus, destID)
     vw, vh, fps = fitVideoDims(vw, vh, fps)
     local _, ar = rateFactor(cfg.rate)
     local vidUrl = resolveVideoUrl(rawUrl, cfg.videoApi, vw, vh, fps, ar)
@@ -752,10 +964,8 @@ local function convertAndSaveVideo(rawUrl, title, vw, vh, fps, onStatus)
     local ytId = extractYouTubeId(rawUrl)
     local id = safeId("v_" .. (ytId or math.random(10000, 99999)))
     if index[id] then id = safeId(id .. math.random(10, 99)) end
-    local outPath, tmpPath = SONGS_DIR .. "/" .. id .. ".cvf", SONGS_DIR .. "/" .. id .. ".cvf.tmp"
-    if fs.exists(tmpPath) then fs.delete(tmpPath) end
-    local outFh = fs.open(tmpPath, "wb")
-    if not outFh then return false, "Disk full (" .. refreshFreeBytes() .. "B)" end
+    local writer, wErr = openMediaWriter(destID, id, "video", "cvf")
+    if not writer then return false, wErr or "Disk full" end
 
     local totalOut, headerCheck = 0, ""
     local apiBase = trim(cfg.videoApi or ""):match("^(https?://[^/]+)")
@@ -769,20 +979,16 @@ local function convertAndSaveVideo(rawUrl, title, vw, vh, fps, onStatus)
                 headerCheck = headerCheck .. piece:sub(1, 16 - #headerCheck)
                 if #headerCheck >= 4 and headerCheck:sub(1, 4) ~= "CVF1" then return false, "Not CVF1 video" end
             end
-            if refreshFreeBytes() < #piece + 2048 then return false, "Disk full" end
-            if not pcall(outFh.write, piece) then return false, "Disk full" end
+            local okW, errW = writer.write(piece)
+            if not okW then return false, errW or "Write failed" end
             totalOut = totalOut + #piece; return true
         end)
-    pcall(outFh.close)
 
     local hdr = parseCvfHeader(headerCheck)
     if not okDl or not hdr or totalOut < 32 then
-        if fs.exists(tmpPath) then fs.delete(tmpPath) end
-        refreshFreeBytes()
+        writer.abort()
         return false, dlErr or "Bad/empty CVF1 video"
     end
-    if fs.exists(outPath) then fs.delete(outPath) end
-    fs.move(tmpPath, outPath)
 
     local audFac, audHz = rateFactor(hdr.audioBps)
     local entry = {
@@ -791,10 +997,11 @@ local function convertAndSaveVideo(rawUrl, title, vw, vh, fps, onStatus)
         rate = audHz, factor = audFac, size = totalOut,
         duration = (hdr.frames > 0 and hdr.fps > 0) and math.floor(hdr.frames / hdr.fps) or 0,
         vw = hdr.vw, vh = hdr.vh, fps = hdr.fps,
-        file = outPath, sourceUrl = trim(rawUrl or ""), ytId = ytId,
+        sourceUrl = trim(rawUrl or ""), ytId = ytId,
     }
-    index[id] = entry; saveSongList(); broadcastList()
-    return true, entry
+    local okC, resC, destFree = writer.commit(entry)
+    if not okC then return false, tostring(resC or "Commit failed") end
+    return true, resC, destFree
 end
 
 -- ============================================================
@@ -923,7 +1130,7 @@ local function sendSongChunks(targetID, id, finalTarget)
     for seq = 1, total do
         local p0 = (seq - 1) * CHUNK + 1
         sendToVault(targetID, { cmd = "vault_chunk", vaultID = MY_ID, id = s.id, kind = s.kind or "audio", title = s.title, rate = s.rate, factor = s.factor, vw = s.vw, vh = s.vh, fps = s.fps, seq = seq, total = total, data = data:sub(p0, p0 + CHUNK - 1), finalTarget = finalTarget })
-        if seq % 4 == 0 then os.sleep(0.05) end
+        if seq % 6 == 0 then yieldOnce() end
     end
 end
 
@@ -957,18 +1164,20 @@ local status = "Media Vault ready (" .. (RATE_DESCS[cfg.rate] or "12k crunchy") 
 
 local function draw()
     local w, h = term.getSize()
-    local songs, vaultCount, totalFree = getClusterSongs()
+    local songs, vaultCount, totalFree, _, hostIDs = getClusterSongs()
     local vp = getVidPreset()
     local audCount, vidCount = 0, 0
     for i = 1, #songs do if songs[i].kind == "video" then vidCount = vidCount + 1 else audCount = audCount + 1 end end
 
     term.setBackgroundColor(colors.black)
-    term.setCursorPos(1, 1); term.setBackgroundColor(colors.gray); term.setTextColor(colors.lime)
-    local hdr = string.format(" Media Vault: %s%s [%s|%s]", cfg.name, vaultCount > 1 and (" (" .. vaultCount .. " row)") or "", RATE_LABELS[cfg.rate] or "12k", vp.label)
+    term.setCursorPos(1, 1); term.setBackgroundColor(colors.gray); term.setTextColor(isHost and colors.yellow or colors.lime)
+    local roleTag = isHost and "HOST" or "NODE"
+    local hdr = string.format(" %s [%s%s] [%s|%s]", trunc(cfg.name, 14), roleTag, vaultCount > 1 and ("|" .. vaultCount) or "", RATE_LABELS[cfg.rate] or "12k", vp.label)
     term.write(padRight(hdr, w))
 
     term.setCursorPos(1, 2); term.setBackgroundColor(colors.black); term.setTextColor(colors.cyan)
-    term.write(padRight(string.format(" %dKB free (~%d songs) | %d Aud, %d Vid", math.floor(totalFree / 1024), math.floor(totalFree / (bytesPerSec(cfg.rate) * 180)), audCount, vidCount), w))
+    local hTag = (#hostIDs > 0) and (" | " .. #hostIDs .. "H") or " | No Ender"
+    term.write(padRight(string.format(" %dKB free | %d Aud, %d Vid%s", math.floor(totalFree / 1024), audCount, vidCount, hTag), w))
 
     local missingPCs, now, blank = {}, os.clock(), string.rep(" ", w)
     for _, cid in ipairs(wiredPCs) do
@@ -1044,31 +1253,33 @@ local function saveSingleKindToCluster(rawUrl, title, kind, vw, vh, fps)
         status = "Already in #" .. tostring(dup.vaultID or MY_ID) .. " (" .. kind .. ")"
         return true, dup
     end
-    local bestID, bestFree = pickBestVaultForSave()
-    if bestID == MY_ID then
-        local ok, res = (kind == "video") and convertAndSaveVideo(rawUrl, title, vw, vh, fps, showProgress) or convertAndSaveAudio(rawUrl, title, cfg.rate, showProgress)
-        status = ok and string.format("Saved %s (%dKB)", trunc(res.title, 12), math.floor(res.size / 1024)) or ("Err: " .. trunc(tostring(res), 24))
-        return ok, res
-    else
-        showProgress("Routing " .. kind .. " -> Vault #" .. bestID .. " (" .. math.floor(bestFree / 1024) .. "KB)...")
-        sendToVault(bestID, { cmd = "save", kind = kind, url = rawUrl, title = title, rate = cfg.rate, vw = vw, vh = vh, fps = fps, originID = MY_ID, replyVia = MY_ID, forceLocal = true })
-        status = "Sent " .. kind .. " save -> #" .. bestID
+    local primaryHost = pickPrimaryHostID()
+    if not isHost and primaryHost and primaryHost ~= MY_ID then
+        showProgress("Delegating " .. kind .. " download -> Host #" .. primaryHost .. "...")
+        sendToVault(primaryHost, { cmd = "save", kind = kind, url = rawUrl, title = title, rate = cfg.rate, vw = vw, vh = vh, fps = fps, originID = MY_ID, targetHostID = primaryHost })
+        status = "Sent " .. kind .. " -> Host #" .. primaryHost
         return true, nil
     end
+    local bestID, bestFree = pickBestVaultForSave()
+    local label = (bestID == MY_ID) and "local" or ("Node #" .. bestID .. " " .. math.floor(bestFree / 1024) .. "KB")
+    local function onLocalProg(msg, _) showProgress("[" .. label .. "] " .. tostring(msg)) end
+    local ok, res = (kind == "video") and convertAndSaveVideo(rawUrl, title, vw, vh, fps, onLocalProg, bestID) or convertAndSaveAudio(rawUrl, title, cfg.rate, onLocalProg, bestID)
+    status = ok and string.format("Saved %s -> #%d (%dKB)", trunc(res.title, 10), bestID, math.floor(res.size / 1024)) or ("Err: " .. trunc(tostring(res), 24))
+    return ok, res
 end
 
 local function saveToCluster(rawUrl, title, kind, vw, vh, fps)
     vw, vh, fps = fitVideoDims(vw, vh, fps)
     if kind == "both" then
-        local bestID, bestFree = pickBestVaultForSave()
-        if bestID == MY_ID then
-            saveSingleKindToCluster(rawUrl, title, "video", vw, vh, fps)
-            saveSingleKindToCluster(rawUrl, title, "audio", vw, vh, fps)
-            status = "Saved Video + Audio!"
+        local primaryHost = pickPrimaryHostID()
+        if not isHost and primaryHost and primaryHost ~= MY_ID then
+            showProgress("Delegating Vid+Aud -> Host #" .. primaryHost .. "...")
+            sendToVault(primaryHost, { cmd = "save", kind = "both", url = rawUrl, title = title, rate = cfg.rate, vw = vw, vh = vh, fps = fps, originID = MY_ID, targetHostID = primaryHost })
+            status = "Sent Vid+Aud -> Host #" .. primaryHost
         else
-            showProgress("Routing Vid+Aud -> Vault #" .. bestID .. " (" .. math.floor(bestFree / 1024) .. "KB)...")
-            sendToVault(bestID, { cmd = "save", kind = "both", url = rawUrl, title = title, rate = cfg.rate, vw = vw, vh = vh, fps = fps, originID = MY_ID, replyVia = MY_ID, forceLocal = true })
-            status = "Sent Vid+Aud -> #" .. bestID
+            local okV = saveSingleKindToCluster(rawUrl, title, "video", vw, vh, fps)
+            local okA = saveSingleKindToCluster(rawUrl, title, "audio", vw, vh, fps)
+            if okV and okA then status = "Saved Video + Audio!" end
         end
     else
         saveSingleKindToCluster(rawUrl, title, kind, vw, vh, fps)
@@ -1182,16 +1393,16 @@ while running do
                 else pcall(rednet.broadcast, reply, VAULT_PROTO) end
                 relayBroadcast(msg)
             elseif msg.cmd == "db_ping" then
-                local _, vc, tf, peerIDs = getClusterSongs()
+                local _, vc, tf, peerIDs, hostIDs = getClusterSongs()
                 local targetID = tonumber(msg.originID) or senderID
-                local rep = { cmd = "db_pong", vaultID = MY_ID, name = cfg.name, vaultCount = vc, totalFree = tf, vaultIDs = peerIDs, rate = cfg.rate }
+                local rep = { cmd = "db_pong", vaultID = MY_ID, name = cfg.name, isHost = isHost, vaultCount = vc, totalFree = tf, vaultIDs = peerIDs, hostIDs = hostIDs, rate = cfg.rate }
                 if inHops > 0 then sendToVault(targetID, rep)
                 else pcall(rednet.send, senderID, rep, VAULT_PROTO) end
                 if msg.msgId then relayBroadcast(msg) end
             elseif msg.cmd == "db_list" then
-                local allSongs, vc, tf, peerIDs = getClusterSongs()
+                local allSongs, vc, tf, peerIDs, hostIDs = getClusterSongs()
                 local targetID = tonumber(msg.originID) or senderID
-                local rep = { cmd = "db_list_reply", vaultID = MY_ID, vaultCount = vc, totalFree = tf, vaultIDs = peerIDs, songs = allSongs }
+                local rep = { cmd = "db_list_reply", vaultID = MY_ID, isHost = isHost, vaultCount = vc, totalFree = tf, vaultIDs = peerIDs, hostIDs = hostIDs, songs = allSongs }
                 if inHops > 0 then sendToVault(targetID, rep)
                 else pcall(rednet.send, senderID, rep, VAULT_PROTO) end
                 if msg.msgId then relayBroadcast(msg) end
@@ -1250,40 +1461,108 @@ while running do
                 else
                     local owner = findPeerOwningSong(id); if owner then sendToVault(owner, { cmd = "delete", id = id }) end
                 end
+            elseif msg.cmd == "vault_store_ack" and msg.txId then
+                pendingStoreAcks[msg.txId] = msg
+            elseif msg.cmd == "vault_store_begin" and msg.txId and msg.id then
+                local txId, id = tostring(msg.txId), safeId(msg.id)
+                local ext = (msg.ext == "cvf") and "cvf" or "cdf"
+                local outPath, tmpPath = SONGS_DIR .. "/" .. id .. "." .. ext, SONGS_DIR .. "/" .. id .. "." .. ext .. ".tmp"
+                if fs.exists(tmpPath) then fs.delete(tmpPath) end
+                local fh = fs.open(tmpPath, "wb")
+                local replyHost = tonumber(msg.originHostID) or senderID
+                if not fh then
+                    sendToVault(replyHost, { cmd = "vault_store_ack", txId = txId, ok = false, error = "Disk full (" .. refreshFreeBytes() .. "B)" })
+                else
+                    incomingStores[txId] = { fh = fh, id = id, tmpPath = tmpPath, outPath = outPath, fromID = replyHost, failed = false }
+                    status = "Receiving #" .. id .. " from H#" .. replyHost; dirty = true
+                    sendToVault(replyHost, { cmd = "vault_store_ack", txId = txId, ok = true })
+                end
+            elseif msg.cmd == "vault_store_chunk" and msg.txId then
+                local st = incomingStores[tostring(msg.txId)]
+                if st and not st.failed then
+                    local d = msg.data or ""
+                    if refreshFreeBytes() < #d + 2048 or not pcall(st.fh.write, d) then
+                        st.failed = true
+                        pcall(st.fh.close)
+                        if fs.exists(st.tmpPath) then fs.delete(st.tmpPath) end
+                        incomingStores[tostring(msg.txId)] = nil
+                        refreshFreeBytes()
+                        sendToVault(st.fromID, { cmd = "vault_store_ack", txId = tostring(msg.txId), ok = false, error = "Node disk full" })
+                    end
+                end
+            elseif msg.cmd == "vault_store_abort" and msg.txId then
+                local st = incomingStores[tostring(msg.txId)]
+                if st then
+                    pcall(st.fh.close)
+                    if fs.exists(st.tmpPath) then fs.delete(st.tmpPath) end
+                    incomingStores[tostring(msg.txId)] = nil
+                    refreshFreeBytes()
+                    status = "Store aborted"; dirty = true
+                end
+            elseif msg.cmd == "vault_store_end" and msg.txId then
+                local txId = tostring(msg.txId)
+                local st = incomingStores[txId]
+                incomingStores[txId] = nil
+                if st and not st.failed and type(msg.entry) == "table" then
+                    pcall(st.fh.close)
+                    if fs.exists(st.outPath) then fs.delete(st.outPath) end
+                    fs.move(st.tmpPath, st.outPath)
+                    local entry = msg.entry
+                    entry.id = st.id
+                    entry.file = st.outPath
+                    entry.vaultID = MY_ID
+                    index[st.id] = entry; saveSongList(); broadcastList()
+                    local nf = refreshFreeBytes()
+                    status = "Stored " .. trunc(entry.title or st.id, 14) .. " (via H#" .. st.fromID .. ")"; dirty = true
+                    sendToVault(st.fromID, { cmd = "vault_store_ack", txId = txId, ok = true, free = nf })
+                else
+                    if st then pcall(st.fh.close); if fs.exists(st.tmpPath) then fs.delete(st.tmpPath) end end
+                    refreshFreeBytes()
+                    sendToVault(senderID, { cmd = "vault_store_ack", txId = txId, ok = false, error = "Store failed" })
+                end
             elseif msg.cmd == "save" and msg.url then
                 local originID = tonumber(msg.originID) or senderID
+                local targetHost = tonumber(msg.targetHostID)
                 local rawKind = (msg.kind == "both" or msg.kind == "video") and msg.kind or "audio"
-                local bestID = not msg.forceLocal and pickBestVaultForSave() or MY_ID
-                if not msg.forceLocal and bestID ~= MY_ID then
-                    sendToVault(bestID, { cmd = "save", kind = rawKind, url = msg.url, title = msg.title, rate = msg.rate or cfg.rate, vw = msg.vw, vh = msg.vh, fps = msg.fps, originID = originID, replyVia = MY_ID, forceLocal = true })
-                else
+                local primary = pickPrimaryHostID()
+                local handleHere = false
+                if targetHost then
+                    handleHere = (targetHost == MY_ID)
+                elseif isHost then
+                    handleHere = (primary == nil or primary == MY_ID)
+                elseif not primary then
+                    handleHere = true
+                end
+                if handleHere then
                     local kinds = (rawKind == "both") and { "video", "audio" } or { rawKind }
-                    local gw = tonumber(msg.replyVia) or senderID
                     for _, kind in ipairs(kinds) do
                         local dup = findDuplicateInRow(msg.url, kind)
                         if dup then
                             local rep = { cmd = "vault_saved", ok = true, already = true, kind = kind, vaultID = dup.vaultID or MY_ID, song = dup, sourceUrl = trim(msg.url), free = freeBytes() }
-                            if msg.forceLocal and gw ~= MY_ID then rep.finalTarget = (gw ~= originID) and originID or nil; sendToVault(gw, rep)
-                            else rednet.send(originID, rep, VAULT_PROTO) end
+                            if originID ~= MY_ID then sendToVault(originID, rep) end
                         else
+                            local destID = pickBestVaultForSave()
                             local lastProg = 0
                             local function onRemoteProg(label, pct)
-                                showProgress(label)
+                                local tag = (destID == MY_ID) and label or ("->N#" .. destID .. " " .. tostring(label))
+                                showProgress(tag)
                                 local nowC = os.clock()
-                                if (nowC - lastProg) >= 1.8 then
+                                if originID ~= MY_ID and (nowC - lastProg) >= 1.8 then
                                     lastProg = nowC
-                                    local pMsg = { cmd = "vault_progress", vaultID = MY_ID, kind = kind, label = kind .. ": " .. tostring(label), pct = tonumber(pct) or 0 }
-                                    if msg.forceLocal and gw ~= MY_ID then pMsg.finalTarget = (gw ~= originID) and originID or nil; sendToVault(gw, pMsg)
-                                    else pcall(rednet.send, originID, pMsg, VAULT_PROTO) end
+                                    pcall(rednet.send, originID, { cmd = "vault_progress", vaultID = MY_ID, destVaultID = destID, kind = kind, label = kind .. ": " .. tag, pct = tonumber(pct) or 0 }, VAULT_PROTO)
                                 end
                             end
-                            local ok, res = (kind == "video") and convertAndSaveVideo(msg.url, msg.title, msg.vw, msg.vh, msg.fps, onRemoteProg) or convertAndSaveAudio(msg.url, msg.title, msg.rate or cfg.rate, onRemoteProg)
-                            local rep = { cmd = "vault_saved", ok = ok, kind = kind, vaultID = MY_ID, song = ok and res or nil, error = not ok and tostring(res) or nil, sourceUrl = trim(msg.url), free = freeBytes() }
-                            if msg.forceLocal and gw ~= MY_ID then rep.finalTarget = (gw ~= originID) and originID or nil; sendToVault(gw, rep)
-                            else rednet.send(originID, rep, VAULT_PROTO) end
+                            local ok, res, destFree = (kind == "video")
+                                and convertAndSaveVideo(msg.url, msg.title, msg.vw, msg.vh, msg.fps, onRemoteProg, destID)
+                                or convertAndSaveAudio(msg.url, msg.title, msg.rate or cfg.rate, onRemoteProg, destID)
+                            local rep = { cmd = "vault_saved", ok = ok, kind = kind, vaultID = destID, hostID = MY_ID, song = ok and res or nil, error = not ok and tostring(res) or nil, sourceUrl = trim(msg.url), free = destFree or freeBytes() }
+                            if originID ~= MY_ID then sendToVault(originID, rep) end
+                            status = ok and ("Saved #" .. destID .. ": " .. trunc(res.title, 12)) or ("Save err: " .. trunc(tostring(res or "fail"), 14))
                             dirty = true
                         end
                     end
+                elseif not isHost and primary and not targetHost then
+                    sendToVault(primary, { cmd = "save", kind = rawKind, url = msg.url, title = msg.title, rate = msg.rate or cfg.rate, vw = msg.vw, vh = msg.vh, fps = msg.fps, originID = originID, targetHostID = primary })
                 end
             elseif msg.cmd == "vault_saved" then
                 if msg.finalTarget and msg.finalTarget ~= MY_ID then
@@ -1300,7 +1579,12 @@ while running do
             end
         end
     elseif ev == "peripheral" or ev == "peripheral_detach" then
-        speakers = findSpeakers(); openModems(); wakeAndStageConnected(); scanCluster(); dirty = true
+        local wasHost = isHost
+        speakers = findSpeakers(); openModems(); wakeAndStageConnected(); broadcastList(); scanCluster()
+        if isHost ~= wasHost then
+            status = isHost and "Ender Modem attached: HOST Vault!" or "Ender removed: NODE Vault"
+        end
+        dirty = true
     elseif ev == "mouse_scroll" then
         selected = selected + p1; dirty = true
     elseif ev == "mouse_click" then

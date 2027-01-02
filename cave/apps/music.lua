@@ -1140,8 +1140,10 @@ function MusicApp.run(settings, theme)
     local function syncAllSourcesNonBlocking(pushLocal)
         if not openRednetModems() or not rednet then return end
         state.lastCatalogSyncAt = os.clock()
-        pcall(rednet.broadcast, { cmd = "db_ping" }, VAULT_PROTOCOL)
-        pcall(rednet.broadcast, { cmd = "db_list" }, VAULT_PROTOCOL)
+        local myId = os.getComputerID()
+        local nowMs = tostring(math.floor(os.clock() * 1000))
+        pcall(rednet.broadcast, { cmd = "db_ping", srcID = myId, originID = myId, msgId = myId .. "_mp_" .. nowMs, hops = 0, maxHops = 32 }, VAULT_PROTOCOL)
+        pcall(rednet.broadcast, { cmd = "db_list", srcID = myId, originID = myId, msgId = myId .. "_ml_" .. nowMs, hops = 0, maxHops = 32 }, VAULT_PROTOCOL)
         if not state.hubID and rednet.lookup then
             local found = rednet.lookup(config.network.hubProtocol, config.network.serverHostname)
             if found then state.hubID = found end
@@ -3108,7 +3110,10 @@ function MusicApp.run(settings, theme)
                 end
             elseif proto == VAULT_PROTOCOL and type(msg) == "table" then
                 if msg.cmd == "db_pong" then
-                    state.vaultGatewayID = msg.vaultID or senderID
+                    if msg.isHost or not state.vaultGatewayIsHost then
+                        state.vaultGatewayID = msg.vaultID or senderID
+                        state.vaultGatewayIsHost = (msg.isHost == true)
+                    end
                     state.vaultPingTimer = nil
                     if #state.pendingVaultSaves > 0 then
                         local list = state.pendingVaultSaves
@@ -3123,7 +3128,10 @@ function MusicApp.run(settings, theme)
                         setToast("Sending to Vault #" .. state.vaultGatewayID, 2.0)
                     end
                 elseif msg.cmd == "db_list_reply" and type(msg.songs) == "table" then
-                    state.vaultGatewayID = msg.vaultID or senderID
+                    if msg.isHost or not state.vaultGatewayIsHost then
+                        state.vaultGatewayID = msg.vaultID or senderID
+                        state.vaultGatewayIsHost = (msg.isHost == true)
+                    end
                     state.vaultSongs = msg.songs
                     local mapped = {}
                     for i = 1, #msg.songs do

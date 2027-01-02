@@ -1,9 +1,9 @@
 {
-  "version": "2.1.53",
+  "version": "2.1.55",
   "baseUrl": "https://raw.githubusercontent.com/GraniteBlock/caveos/main",
   "files": {
     "install.lua": {
-      "hash": "7622470a",
+      "hash": "3ce23a04",
       "targets": [
         "full",
         "server",
@@ -21,7 +21,7 @@
       "bytes": 39251
     },
     "cave/shared/config.lua": {
-      "hash": "5e4ac48b",
+      "hash": "38def14e",
       "targets": [
         "full",
         "server",
@@ -941,7 +941,7 @@
       "bytes": 36403
     },
     "cave/tv/os.lua": {
-      "hash": "10f394ce",
+      "hash": "100d2c1e",
       "targets": [
         "full",
         "server"
@@ -949,10 +949,10 @@
       "roles": [
         "cave_tv"
       ],
-      "bytes": 19853
+      "bytes": 20578
     },
     "cave/tv/youtube.lua": {
-      "hash": "7ccede3a",
+      "hash": "5ceb5451",
       "targets": [
         "full",
         "server"
@@ -960,7 +960,7 @@
       "roles": [
         "cave_tv"
       ],
-      "bytes": 81328
+      "bytes": 86543
     },
     "cave/apps/uno.lua": {
       "hash": "7acdfbea",
@@ -1031,7 +1031,7 @@
       "bytes": 10482
     },
     "cave/apps/music.lua": {
-      "hash": "143e5df7",
+      "hash": "6825c810",
       "targets": [
         "full",
         "pocket"
@@ -1040,7 +1040,7 @@
         "desktop",
         "pocket"
       ],
-      "bytes": 147106
+      "bytes": 147726
     },
     "cave/server/music_box.lua": {
       "hash": "2dbddbde",
@@ -1054,7 +1054,7 @@
       "bytes": 127573
     },
     "cave/server/music_vault.lua": {
-      "hash": "2a368631",
+      "hash": "53ae959c",
       "targets": [
         "full",
         "server"
@@ -1062,7 +1062,7 @@
       "roles": [
         "music_vault"
       ],
-      "bytes": 71509
+      "bytes": 85714
     },
     "cave/server/werewolf.lua": {
       "hash": "5f9da623",

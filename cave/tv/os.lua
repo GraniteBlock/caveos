@@ -182,6 +182,7 @@ function CaveTV.run()
 
     local vaultCount = 0
     local vaultIdList = {}
+    local vaultHostList = {}
     local vaultScanSeq = 0
     local mediaCount = 0
     local vaultFreeKB = 0
@@ -196,10 +197,12 @@ function CaveTV.run()
             songs = msg.songs,
             vaultCount = tonumber(msg.vaultCount) or 1,
             vaultIDs = (type(msg.vaultIDs) == "table") and msg.vaultIDs or nil,
+            hostIDs = (type(msg.hostIDs) == "table") and msg.hostIDs or nil,
+            isHost = (msg.isHost == true),
             totalFree = tonumber(msg.totalFree) or 0,
             seen = os.clock(),
         }
-        local seenSong, seenVault, idList = {}, {}, {}
+        local seenSong, seenVault, idList, seenHost, hList = {}, {}, {}, {}, {}
         local count = 0
         local maxVC = 0
         local maxFree = 0
@@ -211,13 +214,24 @@ function CaveTV.run()
                 idList[#idList + 1] = n
             end
         end
+        local function addHost(v)
+            local n = tonumber(v)
+            if n and not seenHost[n] then
+                seenHost[n] = true
+                hList[#hList + 1] = n
+            end
+        end
         for id, rep in pairs(vaultReplies) do
             if (now - rep.seen) < 180 then
                 addVid(id)
+                if rep.isHost then addHost(id) end
                 if rep.vaultCount > maxVC then maxVC = rep.vaultCount end
                 if rep.totalFree > maxFree then maxFree = rep.totalFree end
                 if type(rep.vaultIDs) == "table" then
                     for _, rv in ipairs(rep.vaultIDs) do addVid(rv) end
+                end
+                if type(rep.hostIDs) == "table" then
+                    for _, rh in ipairs(rep.hostIDs) do addHost(rh) end
                 end
                 for _, s in ipairs(rep.songs) do
                     if type(s) == "table" and s.id then
@@ -229,7 +243,9 @@ function CaveTV.run()
             end
         end
         table.sort(idList)
+        table.sort(hList)
         vaultIdList = idList
+        vaultHostList = hList
         vaultCount = math.max(#idList, maxVC)
         mediaCount = count
         vaultFreeKB = math.floor(maxFree / 1024)
@@ -271,7 +287,8 @@ function CaveTV.run()
         end
 
         local spkTag = (#speakers > 0) and (#speakers .. " Spk") or "0 Spk"
-        local vTag = (vaultCount > 0) and (vaultCount .. " Vaults (" .. mediaCount .. " media, " .. vaultFreeKB .. "KB free)") or "No Media Vault detected"
+        local hInfo = (#vaultHostList > 0) and (#vaultHostList .. "H, ") or ""
+        local vTag = (vaultCount > 0) and (vaultCount .. " Vaults (" .. hInfo .. mediaCount .. " media, " .. vaultFreeKB .. "KB free)") or "No Media Vault detected"
         writeAt(d, 2, 2, trunc(spkTag .. " | " .. vTag, w - 2), colors.lightBlue, colors.black)
 
         if not monObj and not isMon then
