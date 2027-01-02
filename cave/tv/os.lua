@@ -181,6 +181,8 @@ function CaveTV.run()
     local nativeTerm = term.current()
 
     local vaultCount = 0
+    local vaultIdList = {}
+    local vaultScanSeq = 0
     local mediaCount = 0
     local vaultFreeKB = 0
     local vaultReplies = {}
@@ -193,27 +195,42 @@ function CaveTV.run()
         vaultReplies[vid] = {
             songs = msg.songs,
             vaultCount = tonumber(msg.vaultCount) or 1,
+            vaultIDs = (type(msg.vaultIDs) == "table") and msg.vaultIDs or nil,
             totalFree = tonumber(msg.totalFree) or 0,
             seen = os.clock(),
         }
-        local seenSong = {}
+        local seenSong, seenVault, idList = {}, {}, {}
         local count = 0
         local maxVC = 0
         local maxFree = 0
         local now = os.clock()
+        local function addVid(v)
+            local n = tonumber(v)
+            if n and not seenVault[n] then
+                seenVault[n] = true
+                idList[#idList + 1] = n
+            end
+        end
         for id, rep in pairs(vaultReplies) do
             if (now - rep.seen) < 180 then
+                addVid(id)
                 if rep.vaultCount > maxVC then maxVC = rep.vaultCount end
                 if rep.totalFree > maxFree then maxFree = rep.totalFree end
+                if type(rep.vaultIDs) == "table" then
+                    for _, rv in ipairs(rep.vaultIDs) do addVid(rv) end
+                end
                 for _, s in ipairs(rep.songs) do
                     if type(s) == "table" and s.id then
+                        if s.vaultID then addVid(s.vaultID) end
                         local k = tostring(s.vaultID or id) .. ":" .. tostring(s.id)
                         if not seenSong[k] then seenSong[k] = true; count = count + 1 end
                     end
                 end
             end
         end
-        vaultCount = math.max(1, maxVC)
+        table.sort(idList)
+        vaultIdList = idList
+        vaultCount = math.max(#idList, maxVC)
         mediaCount = count
         vaultFreeKB = math.floor(maxFree / 1024)
     end
@@ -221,7 +238,10 @@ function CaveTV.run()
     local function scanVaults()
         openAllModems()
         if rednet and rednet.isOpen and rednet.isOpen() then
-            pcall(rednet.broadcast, { cmd = "db_list" }, VAULT_PROTO)
+            vaultScanSeq = vaultScanSeq + 1
+            local myId = os.getComputerID()
+            local mid = tostring(myId) .. "_os_" .. tostring(vaultScanSeq) .. "_" .. tostring(math.floor(os.clock() * 1000))
+            pcall(rednet.broadcast, { cmd = "db_list", srcID = myId, originID = myId, msgId = mid, hops = 0, maxHops = 32 }, VAULT_PROTO)
         end
     end
     scanVaults()
@@ -256,6 +276,10 @@ function CaveTV.run()
 
         if not monObj and not isMon then
             writeAt(d, 2, 3, "Tip: Attach 7x4 (or 8x5) Adv Monitor + Speaker + Modem", colors.orange, colors.black)
+        elseif #vaultIdList > 0 and statusMsg == "Select a tile with mouse/touch or Enter" then
+            local ids = {}
+            for i = 1, #vaultIdList do ids[i] = "#" .. tostring(vaultIdList[i]) end
+            writeAt(d, 2, 3, trunc("Vault IDs: " .. table.concat(ids, ","), w - 2), colors.lightGray, colors.black)
         else
             writeAt(d, 2, 3, trunc(statusMsg, w - 2), colors.lightGray, colors.black)
         end

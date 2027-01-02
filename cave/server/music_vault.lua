@@ -3,7 +3,7 @@
 -- Zero CaveOS dependencies (~60 KB footprint -> ~916 KB free / 1 MB PC, ~1.89 MB free / 2 MB PC).
 
 local VAULT_PROTO = "cave_music_vault"
-local VAULT_VERSION = "2.1.51"
+local VAULT_VERSION = "2.1.53"
 local UPDATE_URL = "https://raw.githubusercontent.com/GraniteBlock/caveos/main/cave/server/music_vault.lua"
 local SONGS_DIR = "/songs"
 local INDEX_PATH = "/songs/index.tbl"
@@ -81,15 +81,20 @@ local function resolveAudioUrl(rawUrl, streamApi)
     return tpl .. (tpl:find("?", 1, true) and "&id=" or "") .. urlEncode(ytId)
 end
 
-local function resolveVideoUrl(rawUrl, videoApi, vw, vh, fps)
+local function resolveVideoUrl(rawUrl, videoApi, vw, vh, fps, ar)
     local u = trim(rawUrl or "")
     local ytId = extractYouTubeId(u)
     if not ytId then return u end
     local tpl = trim(videoApi or "")
     if tpl == "" then tpl = DEFAULT_VIDEO_API end
     local rw, rh, rf = tostring(tonumber(vw) or 72), tostring(tonumber(vh) or 26), tostring(tonumber(fps) or 5)
-    if tpl:find("{id}", 1, true) then return applyTemplate(tpl, { id = ytId, w = rw, h = rh, fps = rf }) end
-    return tpl .. (tpl:find("?", 1, true) and "&id=" or "") .. urlEncode(ytId) .. "&w=" .. rw .. "&h=" .. rh .. "&fps=" .. rf
+    local out = tpl:find("{id}", 1, true)
+        and applyTemplate(tpl, { id = ytId, w = rw, h = rh, fps = rf })
+        or (tpl .. (tpl:find("?", 1, true) and "&id=" or "") .. urlEncode(ytId) .. "&w=" .. rw .. "&h=" .. rh .. "&fps=" .. rf)
+    if ar and not out:find("[?&]ar=", 1) then
+        out = out .. (out:find("?", 1, true) and "&ar=" or "?ar=") .. tostring(tonumber(ar) or 12000)
+    end
+    return out
 end
 
 local function guessTitle(url, kind)
@@ -131,6 +136,11 @@ end
 
 local function rateFactor(rate)
     rate = tonumber(rate) or 12000
+    -- Map CVF1 header bytes/sec (1500/2000/3000/6000) to sample rate Hz
+    if rate <= 1500 then return 4, 12000 end
+    if rate <= 2000 then return 3, 16000 end
+    if rate <= 3000 then return 2, 24000 end
+    if rate <= 6000 then return 1, 48000 end
     if rate <= 12000 then return 4, 12000 end
     if rate <= 16000 then return 3, 16000 end
     if rate <= 24000 then return 2, 24000 end
@@ -368,6 +378,15 @@ local function getVidPreset()
     return VID_PRESETS[1]
 end
 
+local function fitVideoDims(reqW, reqH, reqFps)
+    local p = getVidPreset()
+    local rw, rh, rf = tonumber(reqW), tonumber(reqH), tonumber(reqFps)
+    local vw = (rw and rw >= 16) and math.min(math.floor(rw), p.vw) or p.vw
+    local vh = (rh and rh >= 10) and math.min(math.floor(rh), p.vh) or p.vh
+    local fps = (rf and rf >= 1) and math.min(math.floor(rf), p.fps) or p.fps
+    return clamp(vw, 16, 164), clamp(vh, 10, 81), clamp(fps, 1, 20)
+end
+
 local function sweepOrphans()
     if not fs or not fs.list then return 0 end
     local keep = { ["index.tbl"] = true, ["vault.tbl"] = true }
@@ -480,6 +499,7 @@ end
 
 local function getClusterSongs()
     local all, totalFree, vaultCount = {}, freeBytes(), 1
+    local peerIDs = { MY_ID }
     for _, s in ipairs(listLocalSongs()) do
         all[#all + 1] = { id = s.id, kind = s.kind or "audio", title = s.title, rate = s.rate, factor = s.factor, size = s.size, duration = s.duration, vw = s.vw, vh = s.vh, fps = s.fps, sourceUrl = s.sourceUrl, ytId = s.ytId, file = s.file, vaultID = MY_ID, vaultName = cfg.name, isLocal = true }
     end
@@ -487,6 +507,7 @@ local function getClusterSongs()
     for pid, info in pairs(peers) do
         if pid ~= MY_ID and type(info) == "table" and (now - (info.seen or 0)) < 300 then
             vaultCount = vaultCount + 1
+            peerIDs[#peerIDs + 1] = pid
             totalFree = totalFree + (tonumber(info.free) or 0)
             for _, s in ipairs(info.songs or {}) do
                 if type(s) == "table" and s.id then
@@ -495,12 +516,13 @@ local function getClusterSongs()
             end
         end
     end
+    table.sort(peerIDs)
     table.sort(all, function(a, b)
         local ta, tb = tostring(a.title or ""):lower(), tostring(b.title or ""):lower()
         if ta ~= tb then return ta < tb end
         return (a.vaultID or 0) < (b.vaultID or 0)
     end)
-    return all, vaultCount, totalFree
+    return all, vaultCount, totalFree, peerIDs
 end
 
 local function pickBestVaultForSave()
@@ -565,7 +587,11 @@ local function downloadHttpMedia(prepBaseUrl, chunkQueryFn, directUrl, ytId, onS
                 end
                 if not okJ or type(parsed) ~= "table" then break end
                 if parsed.status == "ready" then
-                    chunkMode = { size = tonumber(parsed.size) or 0, chunkSize = math.max(16384, math.min(262144, tonumber(parsed.chunkSize) or 65536)) }
+                    chunkMode = {
+                        size = tonumber(parsed.size) or 0,
+                        chunkSize = math.max(16384, math.min(262144, tonumber(parsed.chunkSize) or 65536)),
+                        sampleRate = tonumber(parsed.sampleRate) or tonumber(parsed.ar),
+                    }
                     if onStatus then onStatus("Cloud ready! Downloading...", 50) end
                     break
                 elseif parsed.status == "error" then
@@ -617,7 +643,7 @@ local function downloadHttpMedia(prepBaseUrl, chunkQueryFn, directUrl, ytId, onS
                 sleep(1.5)
             else
                 off = off + #data
-                local okW, errW = onChunk(data)
+                local okW, errW = onChunk(data, chunkMode.sampleRate)
                 if not okW then return false, errW or "Write error" end
                 if isDone and #data < cSize then break end
                 yieldOnce()
@@ -660,13 +686,13 @@ local function convertAndSaveAudio(rawUrl, title, targetRate, onStatus)
     local decoder, encoder = dfpwm.make_decoder(), dfpwm.make_encoder()
     local carry, carryN, downBuf, downN, totalOut = {}, 0, {}, 0, 0
     local apiBase = trim(cfg.streamApi or ""):match("^(https?://[^/]+)")
-    local prepUrl = (ytId and apiBase) and (apiBase .. "/prepare?id=" .. urlEncode(ytId)) or nil
+    local prepUrl = (ytId and apiBase) and (apiBase .. "/prepare?id=" .. urlEncode(ytId) .. "&ar=" .. normRate) or nil
 
     local okDl, dlErr = downloadHttpMedia(prepUrl,
-        function(off, cSz) return apiBase .. "/chunk?id=" .. urlEncode(ytId) .. "&offset=" .. off .. "&size=" .. cSz end,
+        function(off, cSz) return apiBase .. "/chunk?id=" .. urlEncode(ytId) .. "&ar=" .. normRate .. "&offset=" .. off .. "&size=" .. cSz end,
         playUrl, ytId, onStatus,
-        function(chunk)
-            if factor == 1 then
+        function(chunk, serverRate)
+            if factor == 1 or (serverRate and tonumber(serverRate) == normRate) then
                 if refreshFreeBytes() < #chunk + 2048 then return false, "Disk full" end
                 if not pcall(outFh.write, chunk) then return false, "Disk full" end
                 totalOut = totalOut + #chunk; return true
@@ -718,9 +744,9 @@ local function convertAndSaveAudio(rawUrl, title, targetRate, onStatus)
 end
 
 local function convertAndSaveVideo(rawUrl, title, vw, vh, fps, onStatus)
-    local p = getVidPreset()
-    vw, vh, fps = tonumber(vw) or p.vw, tonumber(vh) or p.vh, tonumber(fps) or p.fps
-    local vidUrl = resolveVideoUrl(rawUrl, cfg.videoApi, vw, vh, fps)
+    vw, vh, fps = fitVideoDims(vw, vh, fps)
+    local _, ar = rateFactor(cfg.rate)
+    local vidUrl = resolveVideoUrl(rawUrl, cfg.videoApi, vw, vh, fps, ar)
     if not vidUrl or not vidUrl:match("^https?://.+") then return false, "Bad video URL" end
 
     local ytId = extractYouTubeId(rawUrl)
@@ -733,10 +759,10 @@ local function convertAndSaveVideo(rawUrl, title, vw, vh, fps, onStatus)
 
     local totalOut, headerCheck = 0, ""
     local apiBase = trim(cfg.videoApi or ""):match("^(https?://[^/]+)")
-    local prepUrl = (ytId and apiBase) and (apiBase .. "/video/prepare?id=" .. urlEncode(ytId) .. "&w=" .. vw .. "&h=" .. vh .. "&fps=" .. fps) or nil
+    local prepUrl = (ytId and apiBase) and (apiBase .. "/video/prepare?id=" .. urlEncode(ytId) .. "&w=" .. vw .. "&h=" .. vh .. "&fps=" .. fps .. "&ar=" .. ar) or nil
 
     local okDl, dlErr = downloadHttpMedia(prepUrl,
-        function(off, cSz) return apiBase .. "/video/chunk?id=" .. urlEncode(ytId) .. "&offset=" .. off .. "&size=" .. cSz .. "&w=" .. vw .. "&h=" .. vh .. "&fps=" .. fps end,
+        function(off, cSz) return apiBase .. "/video/chunk?id=" .. urlEncode(ytId) .. "&offset=" .. off .. "&size=" .. cSz .. "&w=" .. vw .. "&h=" .. vh .. "&fps=" .. fps .. "&ar=" .. ar end,
         vidUrl, ytId, onStatus,
         function(piece)
             if #headerCheck < 16 then
@@ -758,10 +784,11 @@ local function convertAndSaveVideo(rawUrl, title, vw, vh, fps, onStatus)
     if fs.exists(outPath) then fs.delete(outPath) end
     fs.move(tmpPath, outPath)
 
+    local audFac, audHz = rateFactor(hdr.audioBps)
     local entry = {
         id = id, kind = "video",
         title = trunc(trim(title) ~= "" and trim(title) or guessTitle(rawUrl, "video"), 28),
-        rate = hdr.audioBps, factor = 1, size = totalOut,
+        rate = audHz, factor = audFac, size = totalOut,
         duration = (hdr.frames > 0 and hdr.fps > 0) and math.floor(hdr.frames / hdr.fps) or 0,
         vw = hdr.vw, vh = hdr.vh, fps = hdr.fps,
         file = outPath, sourceUrl = trim(rawUrl or ""), ytId = ytId,
@@ -877,7 +904,7 @@ end
 local function findPeerOwningSong(id)
     local now = os.clock()
     for pid, info in pairs(peers) do
-        if pid ~= MY_ID and type(info) == "table" and (now - (info.seen or 0)) < 120 then
+        if pid ~= MY_ID and type(info) == "table" and (now - (info.seen or 0)) < 300 then
             for _, s in ipairs(info.songs or {}) do if tostring(s.id) == tostring(id) then return pid end end
         end
     end
@@ -916,7 +943,7 @@ local function fetchAndPlayRemote(song, onStatus)
                 timer = os.startTimer(15)
                 if got >= expected then return startMemorySong(meta, table.concat(pieces)) end
             elseif p2.cmd == "vault_error" and p2.id == song.id then return p2.error or "Remote fail"
-            elseif p2.cmd == "vault_list" and p2.vaultID and p2.vaultID ~= MY_ID then p2.seen = os.clock(); peers[p2.vaultID] = p2 end
+            elseif p2.cmd == "vault_list" and p2.vaultID and p2.vaultID ~= MY_ID then p2.seen = os.clock(); peers[p2.vaultID] = p2; if p2.msgId then relayBroadcast(p2) end end
         elseif ev == "timer" and p1 == timer then return "Vault #" .. song.vaultID .. " timeout" end
     end
 end
@@ -945,7 +972,7 @@ local function draw()
 
     local missingPCs, now, blank = {}, os.clock(), string.rep(" ", w)
     for _, cid in ipairs(wiredPCs) do
-        local p = peers[cid]; if not p or (now - (p.seen or 0)) >= 120 then missingPCs[#missingPCs + 1] = "#" .. cid end
+        local p = peers[cid]; if not p or (now - (p.seen or 0)) >= 300 then missingPCs[#missingPCs + 1] = "#" .. cid end
     end
     term.setCursorPos(1, 3)
     if #missingPCs > 0 then
@@ -1011,8 +1038,7 @@ local function showProgress(msg)
 end
 
 local function saveSingleKindToCluster(rawUrl, title, kind, vw, vh, fps)
-    local vp = getVidPreset()
-    vw, vh, fps = vw or vp.vw, vh or vp.vh, fps or vp.fps
+    vw, vh, fps = fitVideoDims(vw, vh, fps)
     local dup = findDuplicateInRow(rawUrl, kind)
     if dup then
         status = "Already in #" .. tostring(dup.vaultID or MY_ID) .. " (" .. kind .. ")"
@@ -1032,6 +1058,7 @@ local function saveSingleKindToCluster(rawUrl, title, kind, vw, vh, fps)
 end
 
 local function saveToCluster(rawUrl, title, kind, vw, vh, fps)
+    vw, vh, fps = fitVideoDims(vw, vh, fps)
     if kind == "both" then
         local bestID, bestFree = pickBestVaultForSave()
         if bestID == MY_ID then
@@ -1039,9 +1066,8 @@ local function saveToCluster(rawUrl, title, kind, vw, vh, fps)
             saveSingleKindToCluster(rawUrl, title, "audio", vw, vh, fps)
             status = "Saved Video + Audio!"
         else
-            local vp = getVidPreset()
             showProgress("Routing Vid+Aud -> Vault #" .. bestID .. " (" .. math.floor(bestFree / 1024) .. "KB)...")
-            sendToVault(bestID, { cmd = "save", kind = "both", url = rawUrl, title = title, rate = cfg.rate, vw = vw or vp.vw, vh = vh or vp.vh, fps = fps or vp.fps, originID = MY_ID, replyVia = MY_ID, forceLocal = true })
+            sendToVault(bestID, { cmd = "save", kind = "both", url = rawUrl, title = title, rate = cfg.rate, vw = vw, vh = vh, fps = fps, originID = MY_ID, replyVia = MY_ID, forceLocal = true })
             status = "Sent Vid+Aud -> #" .. bestID
         end
     else
@@ -1156,11 +1182,19 @@ while running do
                 else pcall(rednet.broadcast, reply, VAULT_PROTO) end
                 relayBroadcast(msg)
             elseif msg.cmd == "db_ping" then
-                local _, vc, tf = getClusterSongs()
-                rednet.send(senderID, { cmd = "db_pong", vaultID = MY_ID, name = cfg.name, vaultCount = vc, totalFree = tf, rate = cfg.rate }, VAULT_PROTO)
+                local _, vc, tf, peerIDs = getClusterSongs()
+                local targetID = tonumber(msg.originID) or senderID
+                local rep = { cmd = "db_pong", vaultID = MY_ID, name = cfg.name, vaultCount = vc, totalFree = tf, vaultIDs = peerIDs, rate = cfg.rate }
+                if inHops > 0 then sendToVault(targetID, rep)
+                else pcall(rednet.send, senderID, rep, VAULT_PROTO) end
+                if msg.msgId then relayBroadcast(msg) end
             elseif msg.cmd == "db_list" then
-                local allSongs, vc, tf = getClusterSongs()
-                rednet.send(senderID, { cmd = "db_list_reply", vaultID = MY_ID, vaultCount = vc, totalFree = tf, songs = allSongs }, VAULT_PROTO)
+                local allSongs, vc, tf, peerIDs = getClusterSongs()
+                local targetID = tonumber(msg.originID) or senderID
+                local rep = { cmd = "db_list_reply", vaultID = MY_ID, vaultCount = vc, totalFree = tf, vaultIDs = peerIDs, songs = allSongs }
+                if inHops > 0 then sendToVault(targetID, rep)
+                else pcall(rednet.send, senderID, rep, VAULT_PROTO) end
+                if msg.msgId then relayBroadcast(msg) end
             elseif msg.cmd == "vault_list" and msg.vaultID and msg.vaultID ~= MY_ID then
                 msg.seen = os.clock(); peers[msg.vaultID] = msg; relayBroadcast(msg); dirty = true
                 local rTs = tonumber(msg.cfgTs) or 0
